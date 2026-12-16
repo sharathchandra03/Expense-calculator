@@ -429,6 +429,27 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab }: QuickAddModa
     }
   }
 
+  // Switching Expense / Income / Transfer keeps whatever has been typed so far.
+  const switchPrimary = (next: PrimaryMode) => {
+    if (next === primary) return
+    const src: any = primary === 'expense' ? expenseForm.getValues() : primary === 'income' ? incomeForm.getValues() : transferForm.getValues()
+    const common = { amount: src.amount, description: src.description, date: src.date, time: src.time }
+    const opts = { shouldDirty: true }
+    const apply = (form: any, values: Record<string, any>) =>
+      Object.entries(values).forEach(([k, v]) => { if (v !== undefined) form.setValue(k, v, opts) })
+    if (next === 'transfer') {
+      apply(transferForm, { ...common, fromAccountId: src.accountId ?? src.fromAccountId })
+    } else {
+      const target = next === 'expense' ? expenseForm : incomeForm
+      const sameKind = primary !== 'transfer'
+      apply(target, {
+        ...common,
+        accountId: sameKind ? src.accountId : src.fromAccountId,
+        isRecurring: sameKind ? src.isRecurring : undefined,
+      })
+    }
+    setPrimary(next)
+  }
   const primaryForm = primary === 'expense' ? expenseForm : primary === 'income' ? incomeForm : transferForm
   const primarySubmit = primary === 'expense' ? onExpenseSubmit : primary === 'income' ? onIncomeSubmit : onTransferSubmit
 
@@ -457,7 +478,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab }: QuickAddModa
             <TransactionScreen
               key="transaction"
               primary={primary}
-              setPrimary={setPrimary}
+              setPrimary={switchPrimary}
               form={primaryForm}
               onSubmit={primarySubmit}
               accounts={accounts}
@@ -635,8 +656,6 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   const date = form.watch('date') || ''
   const time = form.watch('time') || ''
 
-  // Reset local state when switching tabs so stale tags/receipts don't leak over
-  useEffect(() => { setTags([]); setReceiptPreview(null) }, [primary])
 
   // Tag the user is being asked to confirm deletion for (null = none).
   const [tagToDelete, setTagToDelete] = useState<string | null>(null)

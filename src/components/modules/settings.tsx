@@ -373,6 +373,12 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
               })}
             />
             <ToggleRow
+              label="Carry Forward Balance"
+              description="Add last months' leftover money to the next month's balance"
+              value={config.carryOverEnabled}
+              onChange={(v) => setCfg('carryOverEnabled', v)}
+            />
+            <ToggleRow
               label="Haptics"
               description="Subtle taps when you interact with the app"
               value={config.hapticsEnabled}

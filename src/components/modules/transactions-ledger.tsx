@@ -76,7 +76,16 @@ export function TransactionsLedger({ onNavigateToTab }: { onNavigateToTab?: (tab
   // Monthly totals
   const monthIncome = monthTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
   const monthExpense = monthTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-  const monthTotal = monthIncome - monthExpense
+  // Carry forward: net of everything before the viewed month (opt-in in Settings)
+  const carryOverEnabled = getConfigValue('carryOverEnabled')
+  const monthStart = new Date(currentMonth.year, currentMonth.month, 1).getTime()
+  const carriedForward = carryOverEnabled
+    ? safeTransactions.reduce((s, t) => {
+        if (new Date(t.date + 'T00:00:00').getTime() >= monthStart) return s
+        return t.type === 'income' ? s + t.amount : t.type === 'expense' ? s - t.amount : s
+      }, 0)
+    : 0
+  const monthTotal = monthIncome - monthExpense + carriedForward
 
   // Group month transactions by date
   const monthGrouped: { [key: string]: Transaction[] } = {}
@@ -278,7 +287,15 @@ export function TransactionsLedger({ onNavigateToTab }: { onNavigateToTab?: (tab
       </div>
 
       {/* Monthly Summary Bar */}
-      <div className="grid grid-cols-3 px-5 py-3.5 border-b border-border/40">
+      <div className={cn("grid px-5 py-3.5 border-b border-border/40", carryOverEnabled ? "grid-cols-4" : "grid-cols-3")}>
+        {carryOverEnabled && (
+          <div className="text-center">
+            <p className="text-[10px] text-muted-foreground mb-0.5">Carried fwd</p>
+            <p className={cn("text-[13px] font-semibold", carriedForward >= 0 ? "text-foreground" : "text-destructive")}>
+              {carriedForward < 0 ? '-' : ''}{formatCurrency(Math.abs(carriedForward))}
+            </p>
+          </div>
+        )}
         <div className="text-center">
           <p className="text-[10px] text-muted-foreground mb-0.5">Income</p>
           <p className="text-[13px] font-semibold text-emerald-500">{formatCurrency(monthIncome)}</p>
@@ -288,7 +305,7 @@ export function TransactionsLedger({ onNavigateToTab }: { onNavigateToTab?: (tab
           <p className="text-[13px] font-semibold text-foreground">{formatCurrency(monthExpense)}</p>
         </div>
         <div className="text-center">
-          <p className="text-[10px] text-muted-foreground mb-0.5">Net</p>
+          <p className="text-[10px] text-muted-foreground mb-0.5">{carryOverEnabled ? "Balance" : "Net"}</p>
           <p className={cn("text-[13px] font-semibold", monthTotal >= 0 ? "text-emerald-500" : "text-destructive")}>
             {monthTotal < 0 ? '-' : '+'}{formatCurrency(Math.abs(monthTotal))}
           </p>
