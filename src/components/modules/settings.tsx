@@ -10,7 +10,9 @@ import {
   ArrowLeft, ChevronRight, Check, Crown, Trash2,
   Download, Upload, HardDriveDownload, Paperclip,
   HelpCircle, MessageSquare, BellOff,
+  Smartphone, Palette, SlidersHorizontal, Bell, Database, Cloud, ShieldCheck, LifeBuoy, LayoutGrid, AlertTriangle,
 } from 'lucide-react'
+import { ProfileAvatar, useProfileIdentity } from '@/components/ui/fintech'
 import { useAppLock } from '@/providers/AppLockProvider'
 import { AppConfig, getAppConfig, updateAppConfig } from '@/lib/app-config'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/category-icons'
@@ -82,6 +84,7 @@ const APP_ICONS: { id: AppConfig['appIcon']; glyph: string; bg: string; fg: stri
 
 export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void } = {}) {
   const { theme, setTheme: setProviderTheme } = useTheme()
+  const profile = useProfileIdentity()
   const [currency, setCurrency] = useState('INR')
   const [config, setConfig] = useState<AppConfig>(getAppConfig)
   const [toast, setToast] = useState<string | null>(null)
@@ -210,15 +213,32 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Header ── */}
-      <header className="sticky top-0 z-20 flex items-center gap-3 bg-background/95 px-4 py-3 backdrop-blur">
+      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
+        <div className="relative flex items-center gap-3">
+          <button
+            onClick={goBack}
+            aria-label="Back"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25"
+          >
+            <ArrowLeft className="h-5 w-5 text-white" />
+          </button>
+          <div>
+            <h1 className="text-[22px] font-bold leading-tight">Settings</h1>
+            <p className="text-[12px] text-white/70">Make PennyFlow yours</p>
+          </div>
+        </div>
         <button
-          onClick={goBack}
-          aria-label="Back"
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary hover:bg-accent transition-colors"
+          onClick={() => navigate('more')}
+          className="relative mt-5 flex w-full items-center gap-3 rounded-2xl bg-white/15 p-3 text-left backdrop-blur"
         >
-          <ArrowLeft className="h-5 w-5 text-foreground" />
+          <ProfileAvatar name={profile.displayName} avatar={profile.avatar} size={44} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold">{profile.displayName === 'Guest' ? 'Guest User' : profile.displayName}</p>
+            <p className="text-[12px] text-white/70">Currency {currency} · {themeLabel}</p>
+          </div>
+          <ChevronRight className="h-4 w-4 text-white/70" />
         </button>
-        <h1 className="text-[22px] font-bold text-foreground">Settings</h1>
       </header>
 
       {/* ── Save toast ── */}
@@ -236,10 +256,10 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         )}
       </AnimatePresence>
 
-      <div className="space-y-7 px-4 pb-10 pt-2">
+      <div className="space-y-6 px-4 pb-10 pt-6">
         {/* ─────────────── App Icon ─────────────── */}
         <Section title="App Icon">
-          <div className="flex gap-4">
+          <div className="flex justify-between gap-3 rounded-[20px] border border-border bg-card p-4 shadow-card">
             {APP_ICONS.map(icon => {
               const active = config.appIcon === icon.id
               return (
@@ -509,10 +529,31 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 
 /* ─────────────────────────── Sub-components ─────────────────────────── */
 
+const SECTION_STYLE: Record<string, { icon: React.ElementType; tint: string; fg: string }> = {
+  'App Icon': { icon: Smartphone, tint: 'bg-violet-500/12', fg: 'text-violet-500' },
+  'Appearance': { icon: Palette, tint: 'bg-pink-500/12', fg: 'text-pink-500' },
+  'Preferences': { icon: SlidersHorizontal, tint: 'bg-sky-500/12', fg: 'text-sky-500' },
+  'Notifications': { icon: Bell, tint: 'bg-amber-500/12', fg: 'text-amber-500' },
+  'Backup, Restore & Export': { icon: Database, tint: 'bg-emerald-500/12', fg: 'text-emerald-500' },
+  'Cloud Sync': { icon: Cloud, tint: 'bg-cyan-500/12', fg: 'text-cyan-500' },
+  'Security': { icon: ShieldCheck, tint: 'bg-indigo-500/12', fg: 'text-indigo-500' },
+  'Support & Feedback': { icon: LifeBuoy, tint: 'bg-orange-500/12', fg: 'text-orange-500' },
+  'More': { icon: LayoutGrid, tint: 'bg-fuchsia-500/12', fg: 'text-fuchsia-500' },
+  'Danger Zone': { icon: AlertTriangle, tint: 'bg-red-500/12', fg: 'text-red-500' },
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  const st = SECTION_STYLE[title]
   return (
     <section className="space-y-3">
-      <h2 className="px-1 text-[17px] font-bold text-foreground">{title}</h2>
+      <div className="flex items-center gap-2.5 px-1">
+        {st && (
+          <span className={cn('flex h-8 w-8 items-center justify-center rounded-[10px]', st.tint)}>
+            <st.icon className={cn('h-4 w-4', st.fg)} strokeWidth={2.1} />
+          </span>
+        )}
+        <h2 className={cn('text-[15px] font-semibold tracking-tight', title === 'Danger Zone' ? 'text-red-500' : 'text-foreground')}>{title}</h2>
+      </div>
       {children}
     </section>
   )
@@ -520,7 +561,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-2xl bg-card border border-border/50">
+    <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
       {children}
     </div>
   )
@@ -528,9 +569,9 @@ function Card({ children }: { children: React.ReactNode }) {
 
 function RowShell({ children, onClick, last }: { children: React.ReactNode; onClick?: () => void; last?: boolean }) {
   const className = cn(
-    'flex w-full items-center gap-3 px-4 py-3.5 text-left',
+    'flex w-full min-h-[56px] items-center gap-3 px-4 py-3 text-left',
     onClick && 'hover:bg-accent/60 active:bg-accent transition-colors',
-    !last && 'border-b border-border/40',
+    !last && 'border-b border-border',
   )
   if (onClick) {
     return <button onClick={onClick} className={className}>{children}</button>

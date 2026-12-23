@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { motion } from 'framer-motion'
+import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
 import { Heart, Shield, Smartphone, Database, Zap, Wallet, BarChart3, Receipt, Users, Lock, Cloud, Lightbulb, PieChart, Tag, ArrowLeftRight, Github, Linkedin, Globe } from 'lucide-react'
 
 export function AboutApp() {
@@ -83,7 +84,7 @@ export function AboutApp() {
             { icon: Wallet, text: 'Expense & Income tracking', color: 'text-blue-500', bg: 'bg-blue-500/10' },
             { icon: BarChart3, text: 'Budget with smart alerts', color: 'text-purple-500', bg: 'bg-purple-500/10' },
             { icon: Lightbulb, text: 'Goals & auto-contribution', color: 'text-amber-500', bg: 'bg-amber-500/10' },
-            { icon: Receipt, text: 'Bills & subscriptions', color: 'text-rose-500', bg: 'bg-rose-500/10' },
+            { icon: CurrencyReceiptIcon, text: 'Bills & subscriptions', color: 'text-rose-500', bg: 'bg-rose-500/10' },
             { icon: PieChart, text: 'Debt payoff planner', color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
             { icon: Heart, text: 'Lending tracker', color: 'text-pink-500', bg: 'bg-pink-500/10' },
             { icon: BarChart3, text: 'Investment portfolio', color: 'text-emerald-500', bg: 'bg-emerald-500/10' },

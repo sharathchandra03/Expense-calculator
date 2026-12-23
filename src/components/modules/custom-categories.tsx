@@ -1,5 +1,6 @@
 'use client'
 
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import React, { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, CustomCategory, generateUUID } from '@/db/schema'
@@ -175,20 +176,16 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
       </div>
 
       {/* Expense / Income tabs */}
-      <div className="flex gap-1 p-1 rounded-2xl bg-secondary/60 mb-4">
-        {(['expense', 'income'] as CategoryType[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={cn(
-              'flex-1 py-2.5 rounded-xl text-[13px] font-semibold capitalize transition-all',
-              tab === t ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Category type"
+        className="mb-4"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'expense' as CategoryType, label: 'Expense', color: '#f43f5e' },
+          { value: 'income' as CategoryType, label: 'Income', color: '#10b981' },
+        ]}
+      />
 
       {/* Default category row */}
       <button
@@ -217,22 +214,17 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
       {/* Layout toggle */}
       {!editingOrder && (
         <div className="flex items-center justify-end mb-3">
-          <div className="flex gap-1 p-1 rounded-full bg-secondary/60">
-            <button
-              onClick={() => setLayout('grid')}
-              className={cn('p-1.5 rounded-full transition-colors', layout === 'grid' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground')}
-              aria-label="Grid view"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setLayout('list')}
-              className={cn('p-1.5 rounded-full transition-colors', layout === 'list' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground')}
-              aria-label="List view"
-            >
-              <List className="w-4 h-4" />
-            </button>
-          </div>
+          <SegmentedControl
+            ariaLabel="Layout"
+            size="sm"
+            fill={false}
+            value={layout}
+            onChange={setLayout}
+            options={[
+              { value: 'grid' as typeof layout, label: <LayoutGrid className="h-4 w-4" aria-label="Grid view" /> },
+              { value: 'list' as typeof layout, label: <List className="h-4 w-4" aria-label="List view" /> },
+            ]}
+          />
         </div>
       )}
 
@@ -491,20 +483,16 @@ function CategoryForm({
       </div>
 
       {/* Type tabs */}
-      <div className="flex gap-1 p-1 rounded-2xl bg-secondary/60 mb-5">
-        {(['expense', 'income'] as CategoryType[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setType(t)}
-            className={cn(
-              'flex-1 py-2.5 rounded-xl text-[13px] font-semibold capitalize transition-all',
-              type === t ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Category type"
+        className="mb-5"
+        value={type}
+        onChange={setType}
+        options={[
+          { value: 'expense' as CategoryType, label: 'Expense', color: '#f43f5e' },
+          { value: 'income' as CategoryType, label: 'Income', color: '#10b981' },
+        ]}
+      />
 
       {/* Name + live preview */}
       <div className="flex items-center gap-4 mb-7">

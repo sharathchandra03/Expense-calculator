@@ -7,15 +7,17 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { formatCurrency, cn } from '@/lib/utils'
 import {
   TrendingDown, Calculator, Calendar, Zap, Target, Download, Plus, Trash2, Save,
-  Edit2, Check, X, CreditCard, Home, Car, GraduationCap, Banknote, CircleDollarSign,
+  Edit2, Check, X, CreditCard, Home, Car, GraduationCap, Banknote, 
   History, Wallet, PiggyBank, Flag, ChevronRight, Sparkles,
 } from 'lucide-react'
+import { CurrencyIcon } from '@/components/ui/currency-icon'
 import { DebtService, DebtStrategy } from '@/services/DebtService'
 import { AccountSelect } from '@/components/ui/account-select'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 interface DebtInput {
   name: string
@@ -33,11 +35,11 @@ const DEBT_KINDS: Array<{ value: DebtKind; label: string; icon: React.ElementTyp
   { value: 'home_loan', label: 'Home', icon: Home },
   { value: 'auto_loan', label: 'Auto', icon: Car },
   { value: 'student_loan', label: 'Student', icon: GraduationCap },
-  { value: 'other', label: 'Other', icon: CircleDollarSign },
+  { value: 'other', label: 'Other', icon: CurrencyIcon },
 ]
 
 function kindIcon(kind?: DebtKind): React.ElementType {
-  return DEBT_KINDS.find(k => k.value === kind)?.icon || CircleDollarSign
+  return DEBT_KINDS.find(k => k.value === kind)?.icon || CurrencyIcon
 }
 
 const emptyInput: DebtInput = {
@@ -180,27 +182,15 @@ export function DebtPlanner() {
 
       {/* ===== SEGMENTED TABS ===== */}
       {hasDebts && (
-        <div className="relative flex p-1 bg-secondary rounded-2xl">
-          {(['debts', 'plan'] as Tab[]).map(t => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className="relative flex-1 py-2.5 text-xs font-bold rounded-xl transition-colors"
-            >
-              {tab === t && (
-                <motion.span
-                  layoutId="debt-tab-pill"
-                  className="absolute inset-0 bg-card rounded-xl shadow-sm"
-                  transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-                />
-              )}
-              <span className={cn('relative flex items-center justify-center gap-1.5', tab === t ? 'text-foreground' : 'text-muted-foreground')}>
-                {t === 'debts' ? <TrendingDown className="w-3.5 h-3.5" /> : <Calculator className="w-3.5 h-3.5" />}
-                {t === 'debts' ? `My Debts (${safeDebts.length})` : 'Payoff Plan'}
-              </span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          ariaLabel="Debt view"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'debts' as Tab, label: <><TrendingDown className="h-3.5 w-3.5" />My Debts ({safeDebts.length})</> },
+            { value: 'plan' as Tab, label: <><Calculator className="h-3.5 w-3.5" />Payoff Plan</> },
+          ]}
+        />
       )}
 
       {/* ===================================================================== */}

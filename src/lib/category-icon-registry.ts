@@ -22,8 +22,8 @@ import {
   // Family & Home
   Users, Baby, Home, PawPrint, Heart, Dog, Cat, Flower2, TreePine, Bed,
   // Bills & Finance
-  Receipt, FileText, CreditCard, Landmark, Wallet, PiggyBank, Banknote,
-  Coins, TrendingUp, TrendingDown, DollarSign, Percent, Calculator,
+  FileText, CreditCard, Landmark, Wallet, PiggyBank, Banknote,
+  Coins, TrendingUp, TrendingDown, Percent, Calculator,
   // Health
   HeartPulse, Pill, Stethoscope, Activity, Dumbbell, Cross, Syringe,
   // Entertainment
@@ -42,6 +42,7 @@ import {
   Umbrella, Sun, Gift as GiftIcon, HandCoins, Repeat, Undo2, Trophy,
   type LucideIcon,
 } from 'lucide-react'
+import { CurrencyIcon, CurrencyReceiptIcon } from '@/components/ui/currency-icon'
 
 export interface IconSection {
   title: string
@@ -127,7 +128,7 @@ export const ICON_SECTIONS: IconSection[] = [
   {
     title: 'Bills & Finance',
     icons: [
-      { key: 'bill.receipt', Icon: Receipt },
+      { key: 'bill.receipt', Icon: CurrencyReceiptIcon },
       { key: 'bill.file', Icon: FileText },
       { key: 'bill.card', Icon: CreditCard },
       { key: 'bill.bank', Icon: Landmark },
@@ -137,7 +138,7 @@ export const ICON_SECTIONS: IconSection[] = [
       { key: 'bill.coins', Icon: Coins },
       { key: 'bill.trendup', Icon: TrendingUp },
       { key: 'bill.trenddown', Icon: TrendingDown },
-      { key: 'bill.dollar', Icon: DollarSign },
+      { key: 'bill.dollar', Icon: CurrencyIcon },
       { key: 'bill.percent', Icon: Percent },
       { key: 'bill.calc', Icon: Calculator },
       { key: 'bill.handcoins', Icon: HandCoins },

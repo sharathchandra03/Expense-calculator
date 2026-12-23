@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/toast-notification'
 import { useCategoryItems } from '@/components/modules/custom-categories'
 import { CategorySheet } from '@/components/modules/quick-add-modal'
 import { ImportService } from '@/services/ImportService'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 type TxType = 'income' | 'expense'
 
@@ -220,26 +221,17 @@ export function TransactionEditSheet({
 
           <div className="flex-1 overflow-y-auto px-5 pb-4">
             {/* Type toggle */}
-            <div className="grid grid-cols-2 gap-1 rounded-full bg-secondary/70 p-1.5">
-              {(['expense', 'income'] as TxType[]).map(t => {
-                const active = type === t
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => switchType(t)}
-                    disabled={isTransfer || isImported}
-                    className={cn(
-                      'relative h-10 rounded-full text-[14px] font-bold capitalize transition-colors disabled:cursor-not-allowed',
-                      active ? 'text-white shadow-sm' : 'text-muted-foreground'
-                    )}
-                    style={active ? { background: ACCENT[t] } : undefined}
-                  >
-                    {t}
-                  </button>
-                )
-              })}
-            </div>
+            <SegmentedControl
+              ariaLabel="Transaction type"
+              size="lg"
+              value={type}
+              onChange={switchType}
+              disabled={isTransfer || isImported}
+              options={[
+                { value: 'expense' as TxType, label: 'Expense', color: ACCENT.expense },
+                { value: 'income' as TxType, label: 'Income', color: ACCENT.income },
+              ]}
+            />
             {isImported && (
               <p className="mt-2 flex items-start gap-1.5 text-[12px] text-muted-foreground">
                 <Lock className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />

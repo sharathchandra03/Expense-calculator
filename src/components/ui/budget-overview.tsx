@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ChevronDown, Settings2 } from 'lucide-react'
+import { ChevronDown, Settings2, PieChart, ArrowUpRight, Target } from 'lucide-react'
+import { CurrencyIcon } from '@/components/ui/currency-icon'
 import { cn } from '@/lib/utils'
 import { Amount } from '@/components/ui/amount'
 
@@ -80,39 +81,68 @@ export function BudgetOverview({ items, onManage }: { items: BudgetOverviewItem[
 
   return (
     <div className="overflow-hidden rounded-[1.6rem] border border-border/70 bg-card shadow-card">
-      <div className="p-4">
+      <div className="relative p-4">
+        {/* Soft tinted glow behind the header */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-28"
+          style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${tone.color} 12%, transparent), transparent)` }}
+        />
+
         {/* Title row */}
-        <div className="flex items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-[13px] text-muted-foreground">
-            <span className="font-semibold text-foreground">{title}</span> · {total.period}
-          </p>
-          <span className="flex flex-shrink-0 items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: tone.color }}>
+        <div className="relative flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl"
+              style={{ background: `color-mix(in srgb, ${tone.color} 16%, transparent)`, color: tone.color }}
+            >
+              <PieChart className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-bold leading-tight text-foreground">{title}</p>
+              <p className="truncate text-[11.5px] text-muted-foreground">{total.period}</p>
+            </div>
+          </div>
+          <span
+            className="flex flex-shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold"
+            style={{ color: tone.color, background: `color-mix(in srgb, ${tone.color} 12%, transparent)` }}
+          >
             <span className="h-1.5 w-1.5 rounded-full" style={{ background: tone.color }} />
             {tone.label}
           </span>
         </div>
 
         {/* Remaining + used % */}
-        <div className="mt-2 flex items-end justify-between gap-3">
+        <div className="relative mt-4 flex items-end justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-muted-foreground">{over ? 'Over by' : 'Left to spend'}</p>
-            <Amount value={Math.abs(total.remaining)} size="hero" className={cn('block', over ? 'text-negative' : 'text-foreground')} />
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{over ? 'Over by' : 'Left to spend'}</p>
+            <Amount value={Math.abs(total.remaining)} size="hero" className={cn('mt-0.5 block', over ? 'text-negative' : 'text-foreground')} />
           </div>
-          <p className="flex-shrink-0 pb-1 text-[13px] font-bold tabular-nums" style={{ color: tone.color }}>
-            {Math.round(total.pct)}% used
-          </p>
+          <div
+            className="mb-1 flex-shrink-0 rounded-xl px-2.5 py-1.5 text-center"
+            style={{ background: `color-mix(in srgb, ${tone.color} 12%, transparent)`, color: tone.color }}
+          >
+            <p className="text-[15px] font-bold leading-none tabular-nums">{Math.round(total.pct)}%</p>
+            <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide">used</p>
+          </div>
         </div>
 
-        <Bar pct={total.pct} color={tone.color} className="mt-3 h-2" />
+        <Bar pct={total.pct > 0 ? Math.max(total.pct, 3) : 0} color={`linear-gradient(90deg, color-mix(in srgb, ${tone.color} 70%, white), ${tone.color})`} className="mt-4 h-2.5" />
 
-        {/* Spent / limit */}
-        <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-muted-foreground">
-          <span className="min-w-0 truncate">
-            Spent <Amount value={total.spent} size="sm" className="font-semibold text-foreground" />
-          </span>
-          <span className="min-w-0 truncate text-right">
-            Limit <Amount value={total.limit} size="sm" className="font-semibold text-foreground" />
-          </span>
+        {/* Spent / limit tiles */}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="min-w-0 rounded-2xl bg-secondary/60 px-3 py-2">
+            <p className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+              <ArrowUpRight className="h-3 w-3 text-negative" /> Spent
+            </p>
+            <Amount value={total.spent} size="md" className="mt-0.5 block truncate font-bold text-foreground" />
+          </div>
+          <div className="min-w-0 rounded-2xl bg-secondary/60 px-3 py-2">
+            <p className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+              <Target className="h-3 w-3 text-primary" /> Limit
+            </p>
+            <Amount value={total.limit} size="md" className="mt-0.5 block truncate font-bold text-foreground" />
+          </div>
         </div>
 
         {/* Bottom row: safe-to-spend, expand toggle (many budgets) and manage, side by side */}
@@ -123,15 +153,23 @@ export function BudgetOverview({ items, onManage }: { items: BudgetOverviewItem[
             <div className="mt-3 flex items-stretch gap-2">
               {showSafe ? (
                 <div
-                  className="min-w-0 flex-1 rounded-xl px-3 py-1.5"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3 py-2"
                   style={{ background: 'color-mix(in srgb, var(--positive) 10%, transparent)' }}
                 >
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    <Amount value={total.safePerDay} size="sm" className="font-bold text-positive" />/day
-                  </p>
-                  <p className="truncate text-[10.5px] font-semibold text-muted-foreground">
-                    for {total.daysLeft} {total.daysLeft === 1 ? 'day' : 'days'}
-                  </p>
+                  <span
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full"
+                    style={{ background: 'color-mix(in srgb, var(--positive) 18%, transparent)' }}
+                  >
+                    <CurrencyIcon className="h-4 w-4 text-positive" strokeWidth={2.4} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[12px] text-muted-foreground">
+                      <Amount value={total.safePerDay} size="sm" className="font-bold text-positive" />/day
+                    </p>
+                    <p className="truncate text-[10.5px] font-semibold text-muted-foreground">
+                      safe for {total.daysLeft} {total.daysLeft === 1 ? 'day' : 'days'}
+                    </p>
+                  </div>
                 </div>
               ) : <span className="flex-1" />}
               {multi && (
@@ -140,7 +178,7 @@ export function BudgetOverview({ items, onManage }: { items: BudgetOverviewItem[
                   onClick={() => setOpen(o => !o)}
                   aria-expanded={open}
                   aria-label={open ? 'Hide budgets' : `Show ${items.length} budgets`}
-                  className="flex min-h-9 flex-shrink-0 items-center gap-1 rounded-xl bg-secondary px-2.5 text-[12px] font-semibold text-foreground transition-colors hover:bg-secondary/70"
+                  className="flex min-h-10 flex-shrink-0 items-center gap-1 rounded-2xl bg-secondary px-3 text-[12px] font-semibold text-foreground transition-colors hover:bg-secondary/70"
                 >
                   {items.length}
                   <ChevronDown className={cn('h-4 w-4 transition-transform duration-200', open && 'rotate-180')} />
@@ -151,7 +189,7 @@ export function BudgetOverview({ items, onManage }: { items: BudgetOverviewItem[
                   type="button"
                   onClick={onManage}
                   aria-label="Manage budgets"
-                  className="flex min-h-9 flex-shrink-0 items-center gap-1.5 rounded-xl bg-primary/10 px-2.5 text-[12px] font-semibold text-primary transition-colors hover:bg-primary/15"
+                  className="flex min-h-10 flex-shrink-0 items-center gap-1.5 rounded-2xl bg-primary/10 px-3.5 text-[12px] font-semibold text-primary transition-colors hover:bg-primary/15"
                 >
                   <Settings2 className="h-3.5 w-3.5" /> Manage
                 </button>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Select } from '@/components/ui/select'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 type Filter = 'active' | 'cancelled'
 
@@ -189,23 +190,12 @@ export function SubscriptionTracker() {
       )}
 
       {/* ===== Active / Cancelled toggle ===== */}
-      <div className="grid grid-cols-2 gap-1 p-1.5 rounded-full bg-secondary/70">
-        {FILTERS.map(f => {
-          const active = filter === f.key
-          return (
-            <button
-              key={f.key}
-              onClick={() => setFilter(f.key)}
-              className={cn('relative h-9 rounded-full text-[13px] font-bold transition-colors', active ? 'text-foreground' : 'text-muted-foreground')}
-            >
-              {active && (
-                <motion.span layoutId="sub-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-              )}
-              <span className="relative z-10">{f.label} ({f.count})</span>
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Subscription status"
+        value={filter}
+        onChange={setFilter}
+        options={FILTERS.map(f => ({ value: f.key, label: `${f.label} (${f.count})` }))}
+      />
 
       {/* ===== Subscription list ===== */}
       {list.length > 0 ? (

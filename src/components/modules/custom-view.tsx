@@ -8,6 +8,7 @@ import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
 import type { TabType } from '@/components/layout/bottom-nav'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 interface CustomViewProps {
   onNavigateToTab?: (tab: TabType) => void
@@ -338,20 +339,14 @@ function FilterSheet({
               </div>
 
               {/* Type segmented control */}
-              <div className="mt-3 flex items-center gap-1 rounded-full bg-secondary p-1">
-                {typeSegments.map(seg => (
-                  <button
-                    key={seg.id}
-                    onClick={() => setFilters(prev => ({ ...prev, type: seg.id }))}
-                    className={cn(
-                      'flex-1 rounded-full py-1.5 text-[13px] font-medium transition-colors',
-                      filters.type === seg.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-                    )}
-                  >
-                    {seg.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                ariaLabel="Transaction type"
+                size="sm"
+                className="mt-3"
+                value={filters.type}
+                onChange={v => setFilters(prev => ({ ...prev, type: v }))}
+                options={typeSegments.map(seg => ({ value: seg.id, label: seg.label }))}
+              />
 
               {/* Category chips */}
               <div className="mt-3 flex flex-wrap gap-2">
@@ -503,26 +498,16 @@ function RangePicker({
         </div>
 
         {/* Mode tabs */}
-        <div className="mt-4 flex items-center gap-1 rounded-full bg-secondary p-1">
-          <button
-            onClick={() => setMode('range')}
-            className={cn(
-              'flex-1 rounded-full py-2 text-[13px] font-medium transition-colors',
-              mode === 'range' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-            )}
-          >
-            Date Range
-          </button>
-          <button
-            onClick={() => setMode('all')}
-            className={cn(
-              'flex-1 rounded-full py-2 text-[13px] font-medium transition-colors',
-              mode === 'all' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-            )}
-          >
-            All Time
-          </button>
-        </div>
+        <SegmentedControl
+          ariaLabel="Date mode"
+          className="mt-4"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'range' as typeof mode, label: 'Date Range' },
+            { value: 'all' as typeof mode, label: 'All Time' },
+          ]}
+        />
 
         {/* Range inputs */}
         {mode === 'range' ? (

@@ -4,6 +4,7 @@
  */
 
 import { Investment } from '@/db/schema'
+import { formatCurrency } from '@/lib/utils'
 
 export interface PortfolioAnalysis {
   totalInvested: number
@@ -225,12 +226,12 @@ export class InvestmentTrackingService {
     return `
 📊 Investment Portfolio Report
 
-Total Invested: ₹${analysis.totalInvested.toFixed(2)}
-Current Value: ₹${analysis.totalCurrentValue.toFixed(2)}
-Gain/Loss: ₹${analysis.totalGainLoss.toFixed(2)} (${analysis.gainLossPercentage > 0 ? '+' : ''}${analysis.gainLossPercentage}%)
+Total Invested: ${formatCurrency(analysis.totalInvested)}
+Current Value: ${formatCurrency(analysis.totalCurrentValue)}
+Gain/Loss: ${formatCurrency(analysis.totalGainLoss)} (${analysis.gainLossPercentage > 0 ? '+' : ''}${analysis.gainLossPercentage}%)
 
 Asset Allocation:
-${analysis.allocations.map(a => `  • ${a.type}: ${a.percentage.toFixed(1)}% (₹${a.value.toFixed(2)})`).join('\n')}
+${analysis.allocations.map(a => `  • ${a.type}: ${a.percentage.toFixed(1)}% (${formatCurrency(a.value)})`).join('\n')}
 
 Performance:
   🏆 Best: ${analysis.bestPerformer?.name || 'N/A'}

@@ -13,6 +13,7 @@
  * form can be used from Quick Add (create) and the Planned Payments page (edit).
  * ------------------------------------------------------------------ */
 
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import React, { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -216,31 +217,17 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
 
       <div className="flex-1 overflow-y-auto px-5 pb-32">
         {/* Segmented tabs — expense / income */}
-        <div className="grid grid-cols-2 rounded-full bg-secondary/70 p-1 mb-6">
-          {(['expense', 'income'] as PlannedType[]).map((t) => {
-            const active = primary === t
-            return (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setPrimary(t)}
-                className={cn(
-                  'relative h-10 rounded-full text-[14px] font-semibold capitalize transition-colors',
-                  active ? 'text-foreground' : 'text-muted-foreground'
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="planned-tab"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-full bg-background shadow-sm"
-                  />
-                )}
-                <span className="relative z-10">{t}</span>
-              </button>
-            )
-          })}
-        </div>
+        <SegmentedControl
+          ariaLabel="Planned payment type"
+          size="lg"
+          className="mb-6"
+          value={primary}
+          onChange={setPrimary}
+          options={[
+            { value: 'expense' as PlannedType, label: 'Expense', color: '#f59e0b' },
+            { value: 'income' as PlannedType, label: 'Income', color: '#22c55e' },
+          ]}
+        />
 
         {/* Date + Time row */}
         <div className="flex items-center justify-between mb-6">
@@ -296,34 +283,17 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
 
         {/* Frequency */}
         <h3 className="text-[16px] font-bold text-foreground mt-8 mb-4">Frequency</h3>
-        <div className="grid grid-cols-2 rounded-full bg-secondary/70 p-1 mb-4">
-          {([
-            { key: 'one-time' as PlannedPaymentFrequency, label: 'One-time', icon: CalendarCheck },
-            { key: 'recurring' as PlannedPaymentFrequency, label: 'Recurring', icon: Repeat },
-          ]).map(({ key, label, icon: Icon }) => {
-            const active = frequency === key
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFrequency(key)}
-                className={cn(
-                  'relative h-10 rounded-full text-[14px] font-semibold transition-colors flex items-center justify-center gap-2',
-                  active ? 'text-foreground' : 'text-muted-foreground'
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="planned-freq"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-full bg-background shadow-sm"
-                  />
-                )}
-                <span className="relative z-10 flex items-center gap-1.5"><Icon className="w-4 h-4" />{label}</span>
-              </button>
-            )
-          })}
-        </div>
+        <SegmentedControl
+          ariaLabel="Frequency"
+          size="lg"
+          className="mb-4"
+          value={frequency}
+          onChange={setFrequency}
+          options={[
+            { value: 'one-time' as PlannedPaymentFrequency, label: <><CalendarCheck className="h-4 w-4" />One-time</> },
+            { value: 'recurring' as PlannedPaymentFrequency, label: <><Repeat className="h-4 w-4" />Recurring</> },
+          ]}
+        />
 
         {/* Recurrence rule — only when recurring */}
         {frequency === 'recurring' && (

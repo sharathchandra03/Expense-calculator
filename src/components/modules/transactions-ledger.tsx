@@ -1,1127 +1,528 @@
 'use client'
 
-import React, { useState, useCallback } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, Transaction, SystemLog, generateUUID, syncAccountToAsset } from '@/db/schema'
-import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import { Button } from '@/components/ui/button'
-import { formatCurrency } from '@/lib/utils'
-import { Trash2, Search, ArrowUpRight, ArrowDownRight, Tag, Calendar, Layers, ShieldCheck, Sparkles, Wallet, Copy, Edit2, X, Check, Camera, ChevronLeft, ChevronRight } from 'lucide-react'
-import { cn } from '@/lib/utils'
-import { motion, AnimatePresence, PanInfo, useMotionValue, useTransform } from 'framer-motion'
-import { useUndo } from '@/components/ui/undo-toast'
-import { getConfigValue } from '@/lib/app-config'
+import { AnimatePresence, motion } from 'framer-motion'
+import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Plus, Receipt, Search, SearchX, SlidersHorizontal, X } from 'lucide-react'
+import { db, type Transaction } from '@/db/schema'
+import { getAppConfig } from '@/lib/app-config'
+import { cn, formatCurrency } from '@/lib/utils'
+import { Amount } from '@/components/ui/amount'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
-import { CategoryIcon } from '@/components/ui/category-icon'
+import { useUndo } from '@/components/ui/undo-toast'
 import { TransactionEditSheet } from '@/components/modules/transaction-edit-sheet'
-import { ImportService } from '@/services/ImportService'
+import { DayCard, type RowContext } from '@/components/modules/ledger/ledger-row'
+import { LedgerCalendar } from '@/components/modules/ledger/ledger-calendar'
+import { LedgerMonthly } from '@/components/modules/ledger/ledger-monthly'
+import { LedgerTotal } from '@/components/modules/ledger/ledger-total'
+import { LedgerNotes } from '@/components/modules/ledger/ledger-notes'
+import { FilterSheet, MonthPickerSheet, RowActionSheet } from '@/components/modules/ledger/ledger-sheets'
+import { EmptyBlock, Panel } from '@/components/modules/ledger/ledger-ui'
+import { deleteRow, duplicateRow, rowTitle } from '@/components/modules/ledger/ledger-actions'
+import {
+  EMPTY_FILTERS, activeFilterCount, applyFilters, buildRows, flowColors, groupByDay, inRange, isTransferRow, makePeriod,
+  matchesQuery, periodContaining, periodLabel, rangeLabel, shiftPeriod, sortRows, summarize, tap, todayISO, weekStartIndex,
+  TRANSFER, type Filters, type LedgerRow,
+} from '@/components/modules/ledger/ledger-utils'
 
-export function TransactionsLedger({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void } = {}) {
-  const [search, setSearch] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all')
-  const [categoryFilter, setCategoryFilter] = useState('')
-  const [editingTx, setEditingTx] = useState<Transaction | null>(null)
-  const [receiptLightbox, setReceiptLightbox] = useState<string | null>(null)
-  const [currentMonth, setCurrentMonth] = useState(() => {
-    const now = new Date()
-    return { month: now.getMonth(), year: now.getFullYear() }
-  })
-  const [viewTab, setViewTab] = useState<'daily' | 'calendar' | 'monthly' | 'total' | 'note'>('daily')
-  // Confirmation dialog state for swipe actions
-  const [swipeConfirm, setSwipeConfirm] = useState<{ type: 'delete' | 'duplicate'; tx: Transaction } | null>(null)
+type ViewTab = 'daily' | 'calendar' | 'monthly' | 'total' | 'note'
+const TAB_OPTIONS: { value: ViewTab; label: string }[] = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'calendar', label: 'Calendar' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'total', label: 'Total' },
+  { value: 'note', label: 'Notes' },
+]
+const SEARCH_PAGE = 120
 
+export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
+  onNavigateToTab?: (tab: string) => void
+  onQuickAdd?: () => void
+} = {}) {
   const { showUndo } = useUndo()
   const { showToast } = useToast()
 
-  // Dexie Queries with null safety
-  const rawTransactions = useLiveQuery(() => db.transactions.toArray()) ?? []
-  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
+  // Settings are read once per visit; changing them in Settings remounts this screen on return.
+  const cfg = useMemo(() => getAppConfig(), [])
+  const startDay = Math.min(28, Math.max(1, Number(cfg.monthlyStartDate) || 1))
+  const weekStart = weekStartIndex(cfg.weekStartDay)
+  const colors = useMemo(() => flowColors(cfg.incomeExpenseColorStyle), [cfg.incomeExpenseColorStyle])
 
-  // Ensure arrays are never undefined
-  const safeTransactions = Array.isArray(rawTransactions) ? rawTransactions : []
-  const safeAccounts = Array.isArray(accounts) ? accounts : []
+  const [period, setPeriod] = useState(() => periodContaining(todayISO(), startDay))
+  const [viewTab, setViewTab] = useState<ViewTab>(cfg.startScreen === 'calendar' ? 'calendar' : 'daily')
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false)
+  // Direction of the last ‹ / › tap, so the month label slides the matching way.
+  const [pageDir, setPageDir] = useState<1 | -1>(1)
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null)
+  const [actionRow, setActionRow] = useState<LedgerRow | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<LedgerRow | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
 
-  // Custom category rows, so each transaction shows the icon/colour you chose
-  const customCategories = useLiveQuery(() => db.customCategories.toArray())
-  const customByName = React.useMemo(
-    () => new Map((Array.isArray(customCategories) ? customCategories : []).map(c => [`${c.type}:${c.name.toLowerCase()}`, c])),
-    [customCategories]
+  // ---- data ----
+  const rawLive = useLiveQuery(() => db.transactions.toArray())
+  const accountsLive = useLiveQuery(() => db.accounts.toArray())
+  const budgetsLive = useLiveQuery(() => db.budgets.toArray())
+  const customLive = useLiveQuery(() => db.customCategories.toArray())
+  const loading = rawLive === undefined
+
+  const raw = useMemo(() => (Array.isArray(rawLive) ? rawLive : []), [rawLive])
+  const accounts = useMemo(() => (Array.isArray(accountsLive) ? accountsLive : []), [accountsLive])
+  const budgets = useMemo(() => (Array.isArray(budgetsLive) ? budgetsLive : []), [budgetsLive])
+  const accountsById = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts])
+  const customByName = useMemo(
+    () => new Map((Array.isArray(customLive) ? customLive : []).map(c => [`${c.type}:${c.name.toLowerCase()}`, c])),
+    [customLive]
   )
 
-  // Filter & Search Transactions
-  const filteredTransactions = safeTransactions
-    .filter((tx) => {
-      const searchTerm = search.trim().toLowerCase()
-      const matchSearch = !searchTerm || tx.description.toLowerCase().includes(searchTerm) || 
-                          tx.category.toLowerCase().includes(searchTerm)
-      const matchType = typeFilter === 'all' || tx.type === typeFilter
-      const matchCategory = !categoryFilter || tx.category === categoryFilter
-      return matchSearch && matchType && matchCategory
-    })
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+  const allRows = useMemo(() => buildRows(raw), [raw])
+  const filteredAll = useMemo(() => applyFilters(allRows, filters), [allRows, filters])
+  const periodRows = useMemo(
+    () => sortRows(filteredAll.filter(r => inRange(r.date, period.start, period.end)), cfg.ledgerSort),
+    [filteredAll, period.start, period.end, cfg.ledgerSort]
+  )
+  const totals = useMemo(() => summarize(periodRows), [periodRows])
+  const dayGroups = useMemo(() => groupByDay(periodRows), [periodRows])
 
-  // Categories list
-  const categories = Array.from(new Set(safeTransactions.map((tx) => tx.category)))
+  // Money carried in from earlier periods (opt-in in Settings). Ignores filters: it is a balance.
+  const carried = useMemo(() => {
+    if (!cfg.carryOverEnabled) return 0
+    const t = summarize(allRows.filter(r => r.date < period.start))
+    return t.income - t.expense
+  }, [allRows, period.start, cfg.carryOverEnabled])
+  const net = totals.income - totals.expense + carried
 
-  // Filter transactions for current month
-  const monthTransactions = filteredTransactions.filter((tx) => {
-    const txDate = new Date(tx.date + 'T00:00:00')
-    return txDate.getMonth() === currentMonth.month && txDate.getFullYear() === currentMonth.year
-  })
+  const categories = useMemo(
+    () => Array.from(new Set(allRows.filter(r => r.tx.category !== TRANSFER).map(r => r.tx.category))).sort((a, b) => a.localeCompare(b)),
+    [allRows]
+  )
+  const activeKeys = useMemo(() => {
+    const s = new Set<string>()
+    for (const r of allRows) { const p = periodContaining(r.date, startDay); s.add(`${p.year}-${p.month}`) }
+    return s
+  }, [allRows, startDay])
 
-  // Monthly totals
-  const monthIncome = monthTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-  const monthExpense = monthTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-  // Carry forward: net of everything before the viewed month (opt-in in Settings)
-  const carryOverEnabled = getConfigValue('carryOverEnabled')
-  const monthStart = new Date(currentMonth.year, currentMonth.month, 1).getTime()
-  const carriedForward = carryOverEnabled
-    ? safeTransactions.reduce((s, t) => {
-        if (new Date(t.date + 'T00:00:00').getTime() >= monthStart) return s
-        return t.type === 'income' ? s + t.amount : t.type === 'expense' ? s - t.amount : s
-      }, 0)
-    : 0
-  const monthTotal = monthIncome - monthExpense + carriedForward
+  const searching = query.trim().length > 0
+  const searchRows = useMemo(
+    () => (searching ? sortRows(filteredAll.filter(r => matchesQuery(r, query, accountsById)), cfg.ledgerSort) : []),
+    [searching, filteredAll, query, accountsById, cfg.ledgerSort]
+  )
+  const searchTotals = useMemo(() => summarize(searchRows), [searchRows])
+  const searchGroups = useMemo(() => groupByDay(searchRows.slice(0, searchLimit)), [searchRows, searchLimit])
 
-  // Group month transactions by date
-  const monthGrouped: { [key: string]: Transaction[] } = {}
-  monthTransactions.forEach((tx) => {
-    if (!monthGrouped[tx.date]) monthGrouped[tx.date] = []
-    monthGrouped[tx.date].push(tx)
-  })
+  const filterCount = activeFilterCount(filters)
+  const isCurrentPeriod = period.start === periodContaining(todayISO(), startDay).start
 
-  // Sort transactions within each day group based on config
-  const ledgerSort = getConfigValue('ledgerSort')
-  Object.keys(monthGrouped).forEach(date => {
-    monthGrouped[date].sort((a, b) => {
-      if (ledgerSort === 'amount') return b.amount - a.amount
-      // Sort by time (newest first). Transactions without time go to the end.
-      const timeA = a.time || '00:00'
-      const timeB = b.time || '00:00'
-      return timeB.localeCompare(timeA)
-    })
-  })
-
-  // Sort dates descending
-  const sortedDates = Object.keys(monthGrouped).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
-
-  // Month name helper
-  const getMonthName = (month: number, year: number) => {
-    return new Date(year, month).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+  // ---- actions ----
+  const runDelete = async (row: LedgerRow) => {
+    try { await deleteRow(row, showUndo) } catch (e) { console.error(e); showToast('Could not delete this transaction') }
+  }
+  const runDuplicate = async (row: LedgerRow) => {
+    try { await duplicateRow(row, showUndo) } catch (e) { console.error(e); showToast('Could not duplicate this transaction') }
   }
 
-  const goToPrevMonth = () => {
-    setCurrentMonth(prev => {
-      if (prev.month === 0) return { month: 11, year: prev.year - 1 }
-      return { month: prev.month - 1, year: prev.year }
-    })
+  const ctx: RowContext = {
+    cfg, colors, accountsById, customByName,
+    onOpen: row => setEditingTx(row.tx),
+    onActions: row => setActionRow(row),
+    onSwipeDelete: row => setConfirmDelete(row),
+    onSwipeDuplicate: row => { void runDuplicate(row) },
   }
 
-  const goToNextMonth = () => {
-    setCurrentMonth(prev => {
-      if (prev.month === 11) return { month: 0, year: prev.year + 1 }
-      return { month: prev.month + 1, year: prev.year }
-    })
-  }
+  const changePeriod = (delta: number) => { tap(8); setPageDir(delta < 0 ? -1 : 1); setPeriod(p => shiftPeriod(p, delta, startDay)) }
+  const goToday = () => { tap(8); setPeriod(periodContaining(todayISO(), startDay)) }
+  const closeSearch = () => { setSearchOpen(false); setQuery(''); setSearchLimit(SEARCH_PAGE) }
 
-  // Format date for daily group header
-  const formatDayHeader = (dateStr: string) => {
-    const d = new Date(dateStr + 'T00:00:00')
-    const day = d.getDate().toString().padStart(2, '0')
-    const weekday = d.toLocaleDateString('en-US', { weekday: 'short' })
-    const monthNum = (d.getMonth() + 1).toString().padStart(2, '0')
-    const year = d.getFullYear()
-    return { day, weekday, monthYear: `${monthNum}.${year}` }
-  }
-
-  // Get weekday color badge
-  const getWeekdayColor = (dateStr: string) => {
-    const d = new Date(dateStr + 'T00:00:00')
-    const dayOfWeek = d.getDay()
-    if (dayOfWeek === 0) return 'bg-red-500'
-    if (dayOfWeek === 6) return 'bg-blue-500'
-    return 'bg-zinc-600'
-  }
-
-  // Handle Delete Transaction with Undo
-  const handleDeleteTransaction = async (tx: Transaction) => {
-    const { id, amount, type, accountId } = tx
-
-    // Imported bank entries: removing one only hides it from the ledger (so a later sync does not
-    // bring it back). The account balance is the bank's figure and must not change.
-    if (tx.source === 'imported' && tx.importedId) {
-      const importedId = tx.importedId
-      try {
-        await ImportService.hide(importedId)
-        await db.transactions.delete(id)
-        showUndo(`${tx.description || tx.category} removed`, async () => {
-          await ImportService.unhide(importedId)
-          await db.transactions.add(tx)
-        })
-      } catch (err) {
-        console.error('Failed to remove imported transaction:', err)
+  const emptyPeriod = (
+    <EmptyBlock
+      icon={filterCount > 0 ? SearchX : Receipt}
+      title={filterCount > 0 ? 'No matches' : 'No transactions'}
+      text={filterCount > 0 ? 'Nothing in this month fits your filters.' : `Nothing recorded for ${periodLabel(period)} yet.`}
+      action={
+        filterCount > 0 ? (
+          <button onClick={() => setFilters(EMPTY_FILTERS)} className="rounded-full bg-primary px-5 py-2.5 text-[13px] font-bold text-primary-foreground active:scale-95">Clear filters</button>
+        ) : onQuickAdd ? (
+          <button onClick={onQuickAdd} className="flex items-center gap-1.5 rounded-full bg-primary px-5 py-2.5 text-[13px] font-bold text-primary-foreground active:scale-95">
+            <Plus className="h-4 w-4" /> Add transaction
+          </button>
+        ) : undefined
       }
-      return
-    }
-
-    const multiplier = type === 'expense' ? 1 : -1
-    const delta = amount * multiplier
-
-    try {
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        await db.transactions.delete(id)
-        const account = await db.accounts.get(accountId)
-        if (account) {
-          const newBalance = account.balance + delta
-          await db.accounts.update(accountId, { balance: newBalance })
-          await syncAccountToAsset(account.name, newBalance)
-        }
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'system',
-          description: `Deleted ${type} record of ${formatCurrency(amount)}. Balance restored.`,
-          amount: delta
-        })
-      })
-
-      showUndo(`${tx.description || tx.category} deleted`, async () => {
-        await db.transaction('rw', [db.transactions, db.accounts, db.assets], async () => {
-          await db.transactions.add(tx)
-          const account = await db.accounts.get(accountId)
-          if (account) {
-            const revertBalance = account.balance - delta
-            await db.accounts.update(accountId, { balance: revertBalance })
-            await syncAccountToAsset(account.name, revertBalance)
-          }
-        })
-      })
-    } catch (err) {
-      console.error('Failed to delete transaction:', err)
-    }
-  }
-
-  // Handle Duplicate Transaction
-  const handleDuplicateTransaction = async (tx: Transaction) => {
-    const todayStr = new Date().toISOString().split('T')[0]
-    const newId = generateUUID()
-
-    try {
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        // A copy is a manual entry, never a second "bank" record.
-        await db.transactions.add({ ...tx, id: newId, date: todayStr, source: 'manual', importedId: undefined, isSimulated: undefined, paymentMode: undefined, confidence: undefined })
-        const account = await db.accounts.get(tx.accountId)
-        if (account) {
-          const delta = tx.type === 'expense' ? -tx.amount : tx.amount
-          const newBalance = account.balance + delta
-          await db.accounts.update(tx.accountId, { balance: newBalance })
-          await syncAccountToAsset(account.name, newBalance)
-        }
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'transaction',
-          description: `Duplicated: ${tx.description} (${formatCurrency(tx.amount)})`,
-          amount: tx.type === 'expense' ? -tx.amount : tx.amount,
-        })
-      })
-
-      showUndo(`Duplicated ${tx.description || tx.category}`, async () => {
-        await db.transactions.delete(newId)
-        const account = await db.accounts.get(tx.accountId)
-        if (account) {
-          const revertDelta = tx.type === 'expense' ? tx.amount : -tx.amount
-          const revertBal = account.balance + revertDelta
-          await db.accounts.update(tx.accountId, { balance: revertBal })
-          await syncAccountToAsset(account.name, revertBal)
-        }
-      })
-    } catch (err) {
-      console.error('Failed to duplicate:', err)
-    }
-  }
+    />
+  )
 
   return (
-    <div className="flex flex-col pb-6 -mx-5 -mt-4">
-      {/* Month Navigation Header */}
-      <div className="flex items-center justify-between px-5 py-4">
-        <div className="flex items-center gap-3">
-          <button onClick={goToPrevMonth} className="text-muted-foreground hover:text-foreground p-1 transition-colors">
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <span className="text-[15px] font-semibold text-foreground tracking-tight min-w-[100px] text-center">
-            {getMonthName(currentMonth.month, currentMonth.year)}
-          </span>
-          <button onClick={goToNextMonth} className="text-muted-foreground hover:text-foreground p-1 transition-colors">
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-        <button
-          onClick={() => setSearchOpen(!searchOpen)}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-        >
-          <Search className="w-4 h-4" />
-        </button>
-      </div>
+    <div className="-mx-5 -mt-6 min-h-full bg-background pb-6">
+      {/* ── Header ─────────────────────────────────────────────── */}
+      <header className="hero-gradient relative overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white">
+        <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
 
-      {/* View Tabs */}
-      <div className="flex border-b border-border/50 px-4">
-        {(['daily', 'calendar', 'monthly', 'total', 'note'] as const).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setViewTab(tab)}
-            className={cn(
-              "flex-1 py-2.5 text-[11px] font-medium text-center capitalize transition-all",
-              viewTab === tab
-                ? "text-primary border-b-2 border-primary"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {tab === 'daily' ? 'Daily' : tab}
-          </button>
-        ))}
-      </div>
-
-      {/* Monthly Summary Bar */}
-      <div className={cn("grid px-5 py-3.5 border-b border-border/40", carryOverEnabled ? "grid-cols-4" : "grid-cols-3")}>
-        {carryOverEnabled && (
-          <div className="text-center">
-            <p className="text-[10px] text-muted-foreground mb-0.5">Carried fwd</p>
-            <p className={cn("text-[13px] font-semibold", carriedForward >= 0 ? "text-foreground" : "text-destructive")}>
-              {carriedForward < 0 ? '-' : ''}{formatCurrency(Math.abs(carriedForward))}
-            </p>
+        <div className="relative flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] font-bold leading-tight">Transactions</h1>
+            <p className="text-[12px] text-white/70">Everything you earned and spent</p>
           </div>
-        )}
-        <div className="text-center">
-          <p className="text-[10px] text-muted-foreground mb-0.5">Income</p>
-          <p className="text-[13px] font-semibold text-emerald-500">{formatCurrency(monthIncome)}</p>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              aria-label={searchOpen ? 'Close search' : 'Search transactions'}
+              className={cn('flex h-10 w-10 items-center justify-center rounded-full transition-colors active:scale-95', searchOpen ? 'bg-white text-[#4c3fd6]' : 'bg-white/15 hover:bg-white/25')}
+            >
+              {searchOpen ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
+            </button>
+            <button
+              onClick={() => setFilterOpen(true)}
+              aria-label="Filter transactions"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 active:scale-95"
+            >
+              <SlidersHorizontal className="h-5 w-5" />
+              {filterCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[9px] font-bold leading-none text-[#4c3fd6]">{filterCount}</span>
+              )}
+            </button>
+          </div>
         </div>
-        <div className="text-center">
-          <p className="text-[10px] text-muted-foreground mb-0.5">Expenses</p>
-          <p className="text-[13px] font-semibold text-foreground">{formatCurrency(monthExpense)}</p>
-        </div>
-        <div className="text-center">
-          <p className="text-[10px] text-muted-foreground mb-0.5">{carryOverEnabled ? "Balance" : "Net"}</p>
-          <p className={cn("text-[13px] font-semibold", monthTotal >= 0 ? "text-emerald-500" : "text-destructive")}>
-            {monthTotal < 0 ? '-' : '+'}{formatCurrency(Math.abs(monthTotal))}
-          </p>
-        </div>
-      </div>
 
-      {/* Search bar (collapsible) */}
-      <AnimatePresence>
-        {searchOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden border-b border-border/30"
-          >
-            <div className="px-4 py-2">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+        <AnimatePresence initial={false}>
+          {searchOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }} className="relative overflow-hidden"
+            >
+              <div className="relative mt-4">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/70" />
                 <input
-                  type="text"
-                  placeholder="Search transactions..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
                   autoFocus
-                  className="w-full h-9 rounded-lg bg-secondary border border-border pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  type="search"
+                  value={query}
+                  onChange={e => { setQuery(e.target.value); setSearchLimit(SEARCH_PAGE) }}
+                  placeholder="Search note, category, account, amount…"
+                  aria-label="Search transactions"
+                  className="h-11 w-full rounded-2xl bg-white/15 pl-10 pr-10 text-[14px] text-white outline-none ring-1 ring-white/20 placeholder:text-white/60 focus:bg-white/20 focus:ring-white/50 [&::-webkit-search-cancel-button]:hidden"
                 />
-                {search && (
-                  <button onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                    <X className="w-3.5 h-3.5" />
+                {query && (
+                  <button onClick={() => setQuery('')} aria-label="Clear search" className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/80 active:scale-90">
+                    <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Month pager: glass bar with raised round arrows; the label slides on change */}
+        <div
+          className="relative mt-5 flex items-center justify-between gap-2 rounded-[22px] p-1.5 ring-1 ring-white/25 backdrop-blur-md"
+          style={{
+            background: 'linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.10) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.35), 0 8px 20px -10px rgba(20, 10, 60, 0.55)',
+          }}
+        >
+          <PagerArrow dir={-1} onClick={() => changePeriod(-1)} />
+          <button
+            onClick={() => setMonthPickerOpen(true)}
+            aria-label="Choose month"
+            className="relative h-11 min-w-0 flex-1 overflow-hidden rounded-xl active:scale-[0.98]"
+          >
+            <AnimatePresence initial={false} custom={pageDir} mode="popLayout">
+              <motion.span
+                key={period.start}
+                custom={pageDir}
+                variants={{
+                  enter: (d: number) => ({ x: d * 36, opacity: 0 }),
+                  center: { x: 0, opacity: 1 },
+                  exit: (d: number) => ({ x: d * -36, opacity: 0 }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 flex flex-col items-center justify-center"
+              >
+                <span className="flex items-center gap-1 text-[16px] font-bold leading-tight">
+                  {periodLabel(period)}
+                  <ChevronDown className="h-4 w-4 opacity-80" />
+                </span>
+                <span className="text-[10.5px] font-medium text-white/70">{rangeLabel(period.start, period.end)}</span>
+              </motion.span>
+            </AnimatePresence>
+          </button>
+          <AnimatePresence initial={false}>
+            {!isCurrentPeriod && (
+              <motion.button
+                initial={{ opacity: 0, scale: 0.8, width: 0 }}
+                animate={{ opacity: 1, scale: 1, width: 'auto' }}
+                exit={{ opacity: 0, scale: 0.8, width: 0 }}
+                onClick={() => { setPageDir(period.start < periodContaining(todayISO(), startDay).start ? 1 : -1); goToday() }}
+                className="flex h-8 flex-shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-full bg-white px-2.5 text-[11px] font-bold text-[#4c3fd6] shadow-sm active:scale-95"
+              >
+                <CalendarDays className="h-3.5 w-3.5" /> Today
+              </motion.button>
+            )}
+          </AnimatePresence>
+          <PagerArrow dir={1} onClick={() => changePeriod(1)} />
+        </div>
+
+        {/* Summary: net in the middle, then income | expenses with a spend bar */}
+        <div className="relative mt-5 flex flex-col items-center text-center">
+          <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-white/75">
+            {cfg.carryOverEnabled ? 'Balance' : 'Net this month'}{filterCount > 0 ? ' · filtered' : ''}
+            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white">
+              {totals.count} {totals.count === 1 ? 'entry' : 'entries'}
+            </span>
+          </span>
+          <div className="mt-1.5 [text-shadow:0_2px_12px_rgba(20,10,60,0.35)]" style={{ color: net < 0 ? colors.expenseOnDark : '#fff' }}>
+            <Amount value={net} size="hero" signed className="font-extrabold tracking-tight" />
+          </div>
+          {cfg.carryOverEnabled && (
+            <p className="mt-1 text-[11px] text-white/70">
+              Includes {carried < 0 ? '-' : ''}{formatCurrency(Math.abs(carried))} carried forward
+            </p>
+          )}
+        </div>
+
+        <div
+          className="relative mt-4 rounded-[20px] p-3.5 ring-1 ring-white/15"
+          style={{ background: 'linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.06) 100%)' }}
+        >
+          <div className="relative grid grid-cols-2">
+            <div className="pointer-events-none absolute bottom-0 left-1/2 top-0 w-px -translate-x-1/2 bg-white/20" />
+            {([
+              { label: 'Income', value: totals.income, color: colors.incomeOnDark, Icon: ArrowDownLeft },
+              { label: 'Expenses', value: totals.expense, color: colors.expenseOnDark, Icon: ArrowUpRight },
+            ] as const).map(c => (
+              <div key={c.label} className="flex min-w-0 flex-col items-center px-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-white/75">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full" style={{ backgroundColor: `${c.color}33`, color: c.color }}>
+                    <c.Icon className="h-3 w-3" strokeWidth={2.8} />
+                  </span>
+                  {c.label}
+                </span>
+                <div className="mt-1" style={{ color: c.color }}><Amount value={c.value} size="md" /></div>
+              </div>
+            ))}
+          </div>
+          {(totals.income > 0 || totals.expense > 0) && (() => {
+            const pct = totals.income > 0 ? (totals.expense / totals.income) * 100 : 100
+            return (
+              <div className="mt-3">
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
+                  <motion.div
+                    className="h-full rounded-full"
+                    style={{ background: pct >= 100 ? colors.expenseOnDark : `linear-gradient(90deg, ${colors.incomeOnDark}, #fde68a)` }}
+                    initial={false}
+                    animate={{ width: `${Math.min(100, Math.max(3, pct))}%` }}
+                    transition={{ type: 'spring', stiffness: 200, damping: 30 }}
+                  />
+                </div>
+                <p className="mt-1.5 text-center text-[10.5px] font-medium text-white/70">
+                  {totals.income > 0
+                    ? pct >= 100
+                      ? `Spent ${(pct / 100).toFixed(pct >= 1000 ? 0 : 1)}× your income`
+                      : `Spent ${Math.round(pct)}% of your income`
+                    : 'No income recorded this month'}
+                </p>
+              </div>
+            )
+          })()}
+        </div>
+      </header>
+
+      {/* Active filters */}
+      <AnimatePresence initial={false}>
+        {filterCount > 0 && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-4 pt-3">
+              {filters.type !== 'all' && <ActiveChip label={filters.type} onRemove={() => setFilters(f => ({ ...f, type: 'all' }))} />}
+              {filters.accountId && <ActiveChip label={accountsById.get(filters.accountId)?.name ?? 'Account'} onRemove={() => setFilters(f => ({ ...f, accountId: '' }))} />}
+              {filters.category && <ActiveChip label={filters.category} onRemove={() => setFilters(f => ({ ...f, category: '' }))} />}
+              <button onClick={() => setFilters(EMPTY_FILTERS)} className="flex-shrink-0 px-1 text-[12px] font-bold text-primary">Clear all</button>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* === TAB CONTENT === */}
-      {viewTab === 'daily' && (
-        <div className="flex flex-col">
-          {sortedDates.length > 0 ? (
-            sortedDates.map((date, dateIndex) => {
-              const dayTx = monthGrouped[date]
-              const dayIncome = dayTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-              const dayExpense = dayTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-              const { day, weekday, monthYear } = formatDayHeader(date)
-
-              return (
-                <div key={date}>
-                  {/* Day separator line between groups */}
-                  {dateIndex > 0 && (
-                    <div className="mx-4 my-1 h-[3px] rounded-full bg-border" />
-                  )}
-
-                  {/* Day Header Row */}
-                  <div className="flex items-center justify-between px-5 py-2.5 border-b border-border/40">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[15px] font-semibold text-foreground">{day}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {weekday}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground/60">{monthYear}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      {dayExpense > 0 && (
-                        <span className="text-[11px] font-medium text-foreground">
-                          -{formatCurrency(dayExpense)}
-                        </span>
-                      )}
-                      {dayIncome > 0 && (
-                        <span className="text-[11px] font-medium text-emerald-500">
-                          +{formatCurrency(dayIncome)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Transaction Items */}
-                  {dayTx.map((tx) => {
-                    const account = safeAccounts.find((a) => a.id === tx.accountId)
-                    const customRow = customByName.get(`${tx.type}:${tx.category.toLowerCase()}`)
-
-                    return (
-                      <div key={tx.id} className="relative">
-                        <div className="absolute inset-0 flex items-center justify-between px-4">
-                          <div className="flex items-center gap-1 text-emerald-500">
-                            <Copy className="w-3.5 h-3.5" />
-                            <span className="text-[9px] font-bold">Duplicate</span>
-                          </div>
-                          <div className="flex items-center gap-1 text-red-500">
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span className="text-[9px] font-bold">Delete</span>
-                          </div>
-                        </div>
-
-                        <motion.div
-                          drag="x"
-                          dragDirectionLock
-                          dragConstraints={{ left: -120, right: 120 }}
-                          dragElastic={0.05}
-                          dragSnapToOrigin
-                          onDragEnd={(_, info: PanInfo) => {
-                            if (info.offset.x < -100) setSwipeConfirm({ type: 'delete', tx })
-                            else if (info.offset.x > 100) setSwipeConfirm({ type: 'duplicate', tx })
-                          }}
-                          className="relative bg-background"
-                        >
-                          <div
-                            onClick={() => setEditingTx(tx)}
-                            className="flex items-center gap-3 px-5 py-3.5 border-b border-border/40 group hover:bg-secondary/30 transition-colors"
-                          >
-                            {/* Category icon */}
-                            <CategoryIcon name={tx.category} type={tx.type} isCustom={!!customRow} icon={customRow?.icon} color={customRow?.color} size={40} />
-
-                            {/* Description & meta */}
-                            <div className="flex-1 min-w-0">
-                              <p className="text-[14px] font-semibold text-foreground truncate">{tx.description || tx.category}</p>
-                              <div className="flex items-center gap-1 mt-0.5">
-                                <span className="text-[11px] text-muted-foreground capitalize truncate">{tx.category}</span>
-                                {tx.source === 'imported' && (
-                                  <span className="flex-shrink-0 rounded bg-sky-500/15 px-1 text-[9px] font-bold uppercase tracking-wide text-sky-400">
-                                    {tx.paymentMode && tx.paymentMode !== 'OTHER' ? `Auto · ${tx.paymentMode.replace('_', ' ')}` : 'Auto'}
-                                  </span>
-                                )}
-                                {tx.isSimulated && (
-                                  <span className="flex-shrink-0 rounded bg-violet-500/15 px-1 text-[9px] font-bold uppercase tracking-wide text-violet-400">Sandbox</span>
-                                )}
-                                {tx.time && (
-                                  <>
-                                    <span className="text-[11px] text-muted-foreground/50">·</span>
-                                    <span className="text-[11px] text-muted-foreground whitespace-nowrap">{tx.time}</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Amount + account */}
-                            <div className="flex-shrink-0 text-right">
-                              <span className={cn("text-[14px] font-bold", tx.type === 'income' ? 'text-positive' : 'text-negative')}>
-                                {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount)}
-                              </span>
-                              {account && <p className="text-[11px] text-muted-foreground mt-0.5">{account.name}</p>}
-                            </div>
-                          </div>
-
-                        </motion.div>
-                      </div>
-                    )
-                  })}
-
-                  {/* Day separator line */}
-                  {dateIndex < sortedDates.length - 1 && (
-                    <div className="mx-5 border-b border-border/30 mt-1" />
-                  )}
-                </div>
-              )
-            })
-          ) : (
-            <div className="text-center py-20 px-5">
-              <p className="text-[15px] font-medium text-muted-foreground">No transactions</p>
-              <p className="text-[13px] text-muted-foreground/60 mt-1">Nothing recorded this month yet</p>
+      {/* ── Search results (all time) ─────────────────────────── */}
+      {searching ? (
+        <div className="space-y-4 px-4 pt-4">
+          <Panel className="flex items-center justify-between gap-3 p-3.5">
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold text-foreground">{searchRows.length} {searchRows.length === 1 ? 'result' : 'results'}</p>
+              <p className="text-[11px] text-muted-foreground">Across all months</p>
             </div>
+            <div className="flex flex-col items-end gap-0.5">
+              {searchTotals.expense > 0 && <span style={{ color: colors.expense }}>-<Amount value={searchTotals.expense} size="sm" className="font-bold" /></span>}
+              {searchTotals.income > 0 && <span style={{ color: colors.income }}>+<Amount value={searchTotals.income} size="sm" className="font-bold" /></span>}
+            </div>
+          </Panel>
+          {searchRows.length === 0 ? (
+            <EmptyBlock icon={SearchX} title="No results" text={`Nothing matches “${query.trim()}”. Try a category, account, note or amount.`} />
+          ) : (
+            <>
+              {searchGroups.map((g, i) => <DayCard key={g.date} group={g} ctx={ctx} index={i} showYear />)}
+              {searchRows.length > searchLimit && (
+                <button onClick={() => setSearchLimit(l => l + SEARCH_PAGE)} className="h-12 w-full rounded-2xl bg-primary/10 text-[13.5px] font-bold text-primary active:scale-[0.98]">
+                  Show more ({searchRows.length - searchLimit} left)
+                </button>
+              )}
+            </>
           )}
         </div>
+      ) : (
+        <>
+          {/* ── Tabs ───────────────────────────────────────────── */}
+          <div className="sticky top-0 z-30 bg-background/90 px-4 pb-2 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur-md">
+            <SegmentedControl<ViewTab> size="sm" ariaLabel="Transactions view" value={viewTab} onChange={setViewTab} options={TAB_OPTIONS} />
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={`${viewTab}-${viewTab === 'monthly' ? period.year : period.start}`}
+              initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+            >
+              {loading ? (
+                <div className="space-y-4 px-4 pt-4" aria-busy="true">
+                  {[0, 1].map(i => <div key={i} className="h-44 animate-pulse rounded-[20px] bg-secondary" />)}
+                </div>
+              ) : viewTab === 'daily' ? (
+                dayGroups.length === 0 ? emptyPeriod : (
+                  <div className="space-y-4 px-4 pt-3">
+                    {dayGroups.map((g, i) => <DayCard key={g.date} group={g} ctx={ctx} index={i} />)}
+                    <p className="pb-2 pt-1 text-center text-[11px] text-muted-foreground">
+                      {cfg.swipeActionsEnabled ? 'Swipe right to duplicate, left to delete. Long-press for more.' : 'Tap ⋯ on a row for more actions.'}
+                    </p>
+                  </div>
+                )
+              ) : viewTab === 'calendar' ? (
+                <LedgerCalendar period={period} rows={periodRows} ctx={ctx} weekStart={weekStart} />
+              ) : viewTab === 'monthly' ? (
+                <LedgerMonthly
+                  period={period}
+                  rows={filteredAll}
+                  startDay={startDay}
+                  weekStart={weekStart}
+                  colors={colors}
+                  onChangeYear={d => setPeriod(p => makePeriod(p.year + d, p.month, startDay))}
+                  onOpenMonth={m => { setPeriod(makePeriod(period.year, m, startDay)); setViewTab('daily') }}
+                />
+              ) : viewTab === 'total' ? (
+                <LedgerTotal
+                  period={period}
+                  startDay={startDay}
+                  rows={periodRows}
+                  allRows={filteredAll}
+                  accounts={accounts}
+                  budgets={budgets}
+                  rawTransactions={raw}
+                  colors={colors}
+                  filtered={filterCount > 0}
+                  onNavigate={onNavigateToTab}
+                  onToast={m => showToast(m, 'success')}
+                />
+              ) : (
+                <LedgerNotes noteRows={periodRows.filter(r => !isTransferRow(r) && !!r.tx.notes?.trim())} ctx={ctx} />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </>
       )}
 
-      {/* CALENDAR VIEW */}
-      {viewTab === 'calendar' && (
-        <CalendarView
-          currentMonth={currentMonth}
-          monthTransactions={monthTransactions}
-          safeAccounts={safeAccounts}
-        />
-      )}
-
-      {/* MONTHLY VIEW */}
-      {viewTab === 'monthly' && (
-        <MonthlyView
-          currentMonth={currentMonth}
-          filteredTransactions={filteredTransactions}
-        />
-      )}
-
-      {/* TOTAL VIEW */}
-      {viewTab === 'total' && (
-        <TotalView
-          currentMonth={currentMonth}
-          monthTransactions={monthTransactions}
-          monthIncome={monthIncome}
-          monthExpense={monthExpense}
-          safeAccounts={safeAccounts}
-          filteredTransactions={filteredTransactions}
-          onNavigateToTab={onNavigateToTab}
-        />
-      )}
-
-      {/* NOTE VIEW */}
-      {viewTab === 'note' && (
-        <NoteView />
-      )}
-
-      {/* Receipt Lightbox */}
+      {/* ── Sheets & dialogs ───────────────────────────────────── */}
       <AnimatePresence>
-      {/* Edit transaction sheet */}
-      <AnimatePresence>
-        {editingTx && (
-          <TransactionEditSheet
-            key={editingTx.id}
-            tx={editingTx}
-            onClose={() => setEditingTx(null)}
-            onViewReceipt={(img) => setReceiptLightbox(img)}
+        {filterOpen && (
+          <FilterSheet key="filter" filters={filters} categories={categories} accounts={accounts} onApply={setFilters} onClose={() => setFilterOpen(false)} />
+        )}
+        {monthPickerOpen && (
+          <MonthPickerSheet key="month" period={period} startDay={startDay} activeKeys={activeKeys} onPick={(y, m) => setPeriod(makePeriod(y, m, startDay))} onClose={() => setMonthPickerOpen(false)} />
+        )}
+        {actionRow && (
+          <RowActionSheet
+            key="actions"
+            row={actionRow}
+            onClose={() => setActionRow(null)}
+            onEdit={() => setEditingTx(actionRow.tx)}
+            onDuplicate={() => { void runDuplicate(actionRow) }}
+            onDelete={() => setConfirmDelete(actionRow)}
           />
+        )}
+        {editingTx && (
+          <TransactionEditSheet key={editingTx.id} tx={editingTx} onClose={() => setEditingTx(null)} onViewReceipt={setReceipt} />
         )}
       </AnimatePresence>
 
-        {receiptLightbox && (
+      <AnimatePresence>
+        {receipt && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4"
-            onClick={() => setReceiptLightbox(null)}
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[9500] flex items-center justify-center bg-black/90 p-4"
+            onClick={() => setReceipt(null)}
           >
             <motion.img
-              initial={{ scale: 0.9 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
-              src={receiptLightbox}
-              alt="Receipt"
-              className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
+              initial={{ scale: 0.92 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }}
+              src={receipt} alt="Receipt" className="max-h-[80vh] max-w-full rounded-2xl object-contain shadow-2xl"
             />
-            <button
-              onClick={() => setReceiptLightbox(null)}
-              className="absolute top-6 right-6 w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
-            >
-              <X className="w-5 h-5" />
+            <button onClick={() => setReceipt(null)} aria-label="Close receipt" className="absolute right-5 top-[max(1.5rem,env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20">
+              <X className="h-5 w-5" />
             </button>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Swipe Action Confirmation Dialog */}
       <ConfirmDialog
-        isOpen={!!swipeConfirm}
-        title={swipeConfirm?.type === 'delete' ? 'Delete Transaction?' : 'Duplicate Transaction?'}
-        message={
-          swipeConfirm?.type === 'delete'
-            ? (swipeConfirm.tx.source === 'imported'
-                ? `Remove "${swipeConfirm.tx.description || swipeConfirm.tx.category}" (${formatCurrency(swipeConfirm.tx.amount)}) from your transactions? It came from your bank, so your account balance will not change, and it will not be imported again.`
-                : `Are you sure you want to delete "${swipeConfirm.tx.description || swipeConfirm.tx.category}" (${formatCurrency(swipeConfirm.tx.amount)})? Your account balance will be restored.`)
-            : `This will create a copy of "${swipeConfirm?.tx.description || swipeConfirm?.tx.category}" (${formatCurrency(swipeConfirm?.tx.amount || 0)}) dated today.`
-        }
-        confirmLabel={swipeConfirm?.type === 'delete' ? 'Delete' : 'Duplicate'}
+        isOpen={!!confirmDelete}
+        title={confirmDelete?.kind === 'transfer' ? 'Delete transfer?' : 'Delete transaction?'}
+        message={confirmDelete ? deleteMessage(confirmDelete) : ''}
+        confirmLabel="Delete"
         cancelLabel="Cancel"
-        variant={swipeConfirm?.type === 'delete' ? 'danger' : 'warning'}
-        onConfirm={() => {
-          if (swipeConfirm) {
-            if (swipeConfirm.type === 'delete') handleDeleteTransaction(swipeConfirm.tx)
-            else handleDuplicateTransaction(swipeConfirm.tx)
-          }
-          setSwipeConfirm(null)
-        }}
-        onCancel={() => setSwipeConfirm(null)}
+        variant="danger"
+        onConfirm={() => { const r = confirmDelete; setConfirmDelete(null); if (r) void runDelete(r) }}
+        onCancel={() => setConfirmDelete(null)}
       />
     </div>
   )
 }
 
-// === CALENDAR VIEW COMPONENT ===
-function CalendarView({ currentMonth, monthTransactions, safeAccounts }: {
-  currentMonth: { month: number; year: number }
-  monthTransactions: Transaction[]
-  safeAccounts: { id: string; name: string }[]
-}) {
-  const year = currentMonth.year
-  const month = currentMonth.month
-
-  // Get first day of month and total days
-  const firstDay = new Date(year, month, 1)
-  const lastDay = new Date(year, month + 1, 0)
-  const daysInMonth = lastDay.getDate()
-  // Monday = 0, Sunday = 6 (ISO week)
-  const startDayOfWeek = (firstDay.getDay() + 6) % 7
-
-  // Build calendar grid (6 weeks max)
-  const weeks: (number | null)[][] = []
-  let dayCounter = 1
-  for (let w = 0; w < 6; w++) {
-    const week: (number | null)[] = []
-    for (let d = 0; d < 7; d++) {
-      if (w === 0 && d < startDayOfWeek) {
-        // Previous month days
-        const prevMonthLastDay = new Date(year, month, 0).getDate()
-        week.push(-(prevMonthLastDay - startDayOfWeek + d + 1))
-      } else if (dayCounter > daysInMonth) {
-        // Next month days
-        week.push(-(dayCounter - daysInMonth))
-        dayCounter++
-      } else {
-        week.push(dayCounter)
-        dayCounter++
-      }
-    }
-    weeks.push(week)
-    if (dayCounter > daysInMonth && w >= 3) break
-  }
-
-  // Group transactions by day number
-  const txByDay: { [day: number]: { income: number; expense: number } } = {}
-  monthTransactions.forEach(tx => {
-    const d = new Date(tx.date + 'T00:00:00').getDate()
-    if (!txByDay[d]) txByDay[d] = { income: 0, expense: 0 }
-    if (tx.type === 'income') txByDay[d].income += tx.amount
-    else txByDay[d].expense += tx.amount
-  })
-
-  const today = new Date()
-  const isCurrentMonth = today.getMonth() === month && today.getFullYear() === year
-  const todayDate = today.getDate()
-
-  const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
-  return (
-    <div className="flex flex-col">
-      {/* Weekday headers */}
-      <div className="grid grid-cols-7 border-b border-border/30">
-        {weekDays.map((wd, i) => (
-          <div key={wd} className={cn(
-            "text-center py-2 text-[10px] font-bold",
-            i === 5 ? "text-blue-400" : i === 6 ? "text-red-400" : "text-muted-foreground"
-          )}>
-            {wd}
-          </div>
-        ))}
-      </div>
-
-      {/* Calendar grid */}
-      {weeks.map((week, wi) => (
-        <div key={wi} className="grid grid-cols-7 border-b border-border/20">
-          {week.map((day, di) => {
-            const isOutside = day !== null && day <= 0
-            const actualDay = day !== null ? (isOutside ? Math.abs(day) : day) : null
-            const dayData = !isOutside && day ? txByDay[day] : null
-            const isToday = isCurrentMonth && !isOutside && day === todayDate
-            const total = dayData ? dayData.income - dayData.expense : 0
-
-            return (
-              <div
-                key={di}
-                className={cn(
-                  "min-h-[70px] p-1 border-r border-border/10 last:border-r-0",
-                  isToday ? "bg-secondary/60" : "",
-                  isOutside ? "opacity-30" : ""
-                )}
-              >
-                <p className={cn(
-                  "text-[11px] font-medium",
-                  di === 5 ? "text-blue-400" : di === 6 ? "text-red-400" : "text-foreground",
-                  isOutside ? "text-muted-foreground" : ""
-                )}>
-                  {actualDay}
-                </p>
-                {dayData && (
-                  <div className="mt-0.5 space-y-0">
-                    {dayData.income > 0 && (
-                      <p className="text-[8px] font-medium text-blue-400 truncate">
-                        {dayData.income.toLocaleString('en-IN')}
-                      </p>
-                    )}
-                    {dayData.expense > 0 && (
-                      <p className="text-[8px] font-medium text-red-400 truncate">
-                        {dayData.expense.toLocaleString('en-IN')}
-                      </p>
-                    )}
-                    {dayData.income > 0 && dayData.expense > 0 && (
-                      <p className={cn("text-[8px] font-medium truncate", total >= 0 ? "text-muted-foreground" : "text-red-300")}>
-                        {total >= 0 ? '' : '-'}{Math.abs(total).toLocaleString('en-IN')}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      ))}
-    </div>
-  )
+function deleteMessage(row: LedgerRow) {
+  const name = `“${rowTitle(row)}” (${formatCurrency(row.amount)})`
+  if (row.kind === 'transfer') return `Delete the transfer ${name}? Both account balances will be restored.`
+  if (row.tx.source === 'imported') return `Remove ${name} from your transactions? It came from your bank, so your balance will not change and it will not be imported again.`
+  return `Delete ${name}? Your account balance will be restored. You can undo right after.`
 }
 
-// === MONTHLY VIEW COMPONENT ===
-function MonthlyView({ currentMonth, filteredTransactions }: {
-  currentMonth: { month: number; year: number }
-  filteredTransactions: Transaction[]
-}) {
-  const [expandedMonth, setExpandedMonth] = useState<string | null>('current')
-  const year = currentMonth.year
-  const month = currentMonth.month
-
-  // Helper to get weeks for any month
-  const getWeeksForMonth = (m: number, y: number) => {
-    const lastDay = new Date(y, m + 1, 0)
-    const daysInMonth = lastDay.getDate()
-    const weeks: { start: string; end: string; startDate: Date; endDate: Date }[] = []
-    let weekStart = new Date(y, m, 1)
-    const firstDayOfWeek = (weekStart.getDay() + 6) % 7
-    if (firstDayOfWeek > 0) {
-      weekStart = new Date(y, m, 1 - firstDayOfWeek)
-    }
-    while (weekStart <= lastDay || weeks.length === 0) {
-      const weekEnd = new Date(weekStart)
-      weekEnd.setDate(weekEnd.getDate() + 6)
-      const startStr = `${String(weekStart.getDate()).padStart(2, '0')}.${String(weekStart.getMonth() + 1).padStart(2, '0')}`
-      const endStr = `${String(weekEnd.getDate()).padStart(2, '0')}.${String(weekEnd.getMonth() + 1).padStart(2, '0')}`
-      weeks.push({ start: startStr, end: endStr, startDate: new Date(weekStart), endDate: new Date(weekEnd) })
-      weekStart = new Date(weekEnd)
-      weekStart.setDate(weekStart.getDate() + 1)
-    }
-    return weeks
-  }
-
-  const lastDay = new Date(year, month + 1, 0)
-  const daysInMonth = lastDay.getDate()
-  const weeks = getWeeksForMonth(month, year)
-
-  // Current month transactions
-  const currentMonthTx = filteredTransactions.filter(tx => {
-    const d = new Date(tx.date + 'T00:00:00')
-    return d.getMonth() === month && d.getFullYear() === year
-  })
-  const currentMonthIncome = currentMonthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-  const currentMonthExpense = currentMonthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-
-  // Previous months summary (most recent 12)
-  const monthSummaries: { month: number; year: number; label: string; income: number; expense: number; key: string }[] = []
-  for (let i = 1; i <= 12; i++) {
-    let m = month - i
-    let y = year
-    if (m < 0) { m += 12; y-- }
-    const mTx = filteredTransactions.filter(tx => {
-      const d = new Date(tx.date + 'T00:00:00')
-      return d.getMonth() === m && d.getFullYear() === y
-    })
-    if (mTx.length === 0 && i > 6) continue
-    const income = mTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-    const expense = mTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-    const label = new Date(y, m).toLocaleDateString('en-US', { month: 'short' })
-    monthSummaries.push({ month: m, year: y, label, income, expense, key: `${y}-${m}` })
-  }
-
-  const toggleMonth = (key: string) => {
-    setExpandedMonth(prev => prev === key ? null : key)
-  }
-
+function ActiveChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <div className="flex flex-col">
-      {/* Current month header - clickable to expand/collapse */}
-      <div
-        onClick={() => toggleMonth('current')}
-        className="flex items-center justify-between px-4 py-3 bg-secondary/40 border-b border-border/30 cursor-pointer hover:bg-secondary/60 transition-colors"
-      >
-        <div className="flex items-center gap-2">
-          <svg className={cn("w-3 h-3 text-muted-foreground transition-transform", expandedMonth === 'current' ? "rotate-90" : "")} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-          <div>
-            <span className="text-base font-bold text-foreground">
-              {new Date(year, month).toLocaleDateString('en-US', { month: 'short' })}
-            </span>
-            <p className="text-[9px] text-muted-foreground">
-              {month + 1}.1 ~ {month + 1}.{daysInMonth}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-6">
-          <span className="text-[11px] font-semibold text-blue-400">{formatCurrency(currentMonthIncome)}</span>
-          <div className="text-right">
-            <span className="text-[11px] font-semibold text-red-400">{formatCurrency(currentMonthExpense)}</span>
-            <p className={cn("text-[9px] font-medium", currentMonthIncome - currentMonthExpense >= 0 ? "text-muted-foreground" : "text-red-300")}>
-              {formatCurrency(currentMonthIncome - currentMonthExpense)}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Weekly breakdown - collapsible */}
-      <AnimatePresence>
-        {expandedMonth === 'current' && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
-          >
-            {weeks.map((week, i) => {
-              const weekTx = currentMonthTx.filter(tx => {
-                const d = new Date(tx.date + 'T00:00:00')
-                return d >= week.startDate && d <= week.endDate
-              })
-              const wIncome = weekTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-              const wExpense = weekTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-              const wTotal = wIncome - wExpense
-              const isCurrentWeek = new Date() >= week.startDate && new Date() <= week.endDate
-
-              return (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex items-center justify-between px-4 pl-8 py-2.5 border-b border-border/20",
-                    isCurrentWeek ? "bg-red-500/5 border-l-2 border-l-red-500" : ""
-                  )}
-                >
-                  <span className="text-[11px] text-muted-foreground min-w-[100px]">
-                    {week.start} ~ {week.end}
-                  </span>
-                  <span className="text-[11px] font-medium text-blue-400">{formatCurrency(wIncome)}</span>
-                  <div className="text-right">
-                    <span className="text-[11px] font-semibold text-red-400">{formatCurrency(wExpense)}</span>
-                    {(wIncome > 0 || wExpense > 0) && (
-                      <p className={cn("text-[9px]", wTotal >= 0 ? "text-muted-foreground" : "text-red-300")}>
-                        Total {formatCurrency(wTotal)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Previous months - each clickable to expand */}
-      {monthSummaries.map((ms) => {
-        const total = ms.income - ms.expense
-        const isExpanded = expandedMonth === ms.key
-        const msWeeks = getWeeksForMonth(ms.month, ms.year)
-        const msTx = filteredTransactions.filter(tx => {
-          const d = new Date(tx.date + 'T00:00:00')
-          return d.getMonth() === ms.month && d.getFullYear() === ms.year
-        })
-
-        return (
-          <div key={ms.key}>
-            {/* Month row - clickable */}
-            <div
-              onClick={() => toggleMonth(ms.key)}
-              className="flex items-center justify-between px-4 py-3.5 border-b border-border/20 cursor-pointer hover:bg-secondary/30 transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <svg className={cn("w-3 h-3 text-muted-foreground transition-transform", isExpanded ? "rotate-90" : "")} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-                <span className="text-sm font-bold text-foreground">{ms.label}</span>
-              </div>
-              <span className="text-[11px] font-medium text-blue-400">{formatCurrency(ms.income)}</span>
-              <div className="text-right">
-                <span className="text-[11px] font-semibold text-red-400">{formatCurrency(ms.expense)}</span>
-                <p className={cn("text-[9px]", total >= 0 ? "text-muted-foreground" : "text-red-300")}>
-                  {formatCurrency(total)}
-                </p>
-              </div>
-            </div>
-
-            {/* Expanded weekly breakdown */}
-            <AnimatePresence>
-              {isExpanded && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                  className="overflow-hidden bg-secondary/20"
-                >
-                  {msWeeks.map((week, i) => {
-                    const weekTx = msTx.filter(tx => {
-                      const d = new Date(tx.date + 'T00:00:00')
-                      return d >= week.startDate && d <= week.endDate
-                    })
-                    const wIncome = weekTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-                    const wExpense = weekTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
-                    const wTotal = wIncome - wExpense
-
-                    return (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between px-4 pl-8 py-2.5 border-b border-border/10"
-                      >
-                        <span className="text-[10px] text-muted-foreground min-w-[100px]">
-                          {week.start} ~ {week.end}
-                        </span>
-                        <span className="text-[10px] font-medium text-blue-400">{formatCurrency(wIncome)}</span>
-                        <div className="text-right">
-                          <span className="text-[10px] font-semibold text-red-400">{formatCurrency(wExpense)}</span>
-                          {(wIncome > 0 || wExpense > 0) && (
-                            <p className={cn("text-[9px]", wTotal >= 0 ? "text-muted-foreground" : "text-red-300")}>
-                              {formatCurrency(wTotal)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-// === TOTAL VIEW COMPONENT ===
-function TotalView({ currentMonth, monthTransactions, monthIncome, monthExpense, safeAccounts, filteredTransactions, onNavigateToTab }: {
-  currentMonth: { month: number; year: number }
-  monthTransactions: Transaction[]
-  monthIncome: number
-  monthExpense: number
-  safeAccounts: { id: string; name: string; type?: string }[]
-  filteredTransactions: Transaction[]
-  onNavigateToTab?: (tab: string) => void
-}) {
-  const { showToast } = useToast()
-  const year = currentMonth.year
-  const month = currentMonth.month
-  const lastDay = new Date(year, month + 1, 0).getDate()
-
-  // Get previous month expenses for comparison
-  const prevMonth = month === 0 ? 11 : month - 1
-  const prevYear = month === 0 ? year - 1 : year
-  const prevMonthExpense = filteredTransactions
-    .filter(tx => {
-      const d = new Date(tx.date + 'T00:00:00')
-      return d.getMonth() === prevMonth && d.getFullYear() === prevYear && tx.type === 'expense'
-    })
-    .reduce((s, t) => s + t.amount, 0)
-
-  const comparedPercent = prevMonthExpense > 0
-    ? Math.round((monthExpense / prevMonthExpense) * 100)
-    : 0
-
-  // Expenses by account type - use actual account data
-  const cashAccountIds = safeAccounts
-    .filter(a => a.type === 'cash' || a.type === 'bank' || !a.type)
-    .map(a => a.id)
-  const cardAccountIds = safeAccounts
-    .filter(a => a.type === 'card')
-    .map(a => a.id)
-
-  const cashExpense = monthTransactions
-    .filter(tx => tx.type === 'expense' && cashAccountIds.includes(tx.accountId))
-    .reduce((s, t) => s + t.amount, 0)
-
-  const cardExpense = monthTransactions
-    .filter(tx => tx.type === 'expense' && cardAccountIds.includes(tx.accountId))
-    .reduce((s, t) => s + t.amount, 0)
-
-  // Export to CSV/Excel
-  const handleExport = () => {
-    if (monthTransactions.length === 0) {
-      showToast('No transactions to export for this month')
-      return
-    }
-
-    const headers = ['Date', 'Type', 'Category', 'Description', 'Amount', 'Account']
-    const rows = monthTransactions.map(tx => {
-      const acc = safeAccounts.find(a => a.id === tx.accountId)
-      // Escape commas in description
-      const desc = tx.description.includes(',') ? `"${tx.description}"` : tx.description
-      return [tx.date, tx.type, tx.category, desc, tx.amount.toFixed(2), acc?.name || 'Unknown']
-    })
-
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
-    const BOM = '\uFEFF' // UTF-8 BOM for Excel compatibility
-    const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `PennyFlow_${year}_${String(month + 1).padStart(2, '0')}.csv`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-  }
-
-  return (
-    <div className="flex flex-col px-4 py-4 space-y-4">
-      {/* Budget section */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-lg">💰</span>
-          <span className="text-base font-bold text-foreground">Budget</span>
-        </div>
-        <button
-          onClick={() => onNavigateToTab?.('budgets')}
-          className="text-[11px] text-muted-foreground border border-border/50 rounded-lg px-3 py-1.5 hover:text-foreground hover:border-primary/50 transition-colors"
-        >
-          Budget Setting &gt;
-        </button>
-      </div>
-
-      {/* Accounts section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">💳</span>
-            <span className="text-base font-bold text-foreground">Accounts</span>
-          </div>
-          <span className="text-[11px] text-muted-foreground">
-            01.{String(month + 1).padStart(2, '0')}.{year} ~ {String(lastDay).padStart(2, '0')}.{String(month + 1).padStart(2, '0')}
-          </span>
-        </div>
-
-        <div className="rounded-2xl border border-border/50 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">Compared Expenses (Last month)</span>
-            <span className="text-xs font-bold text-foreground">{comparedPercent}%</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">Expenses (Cash, Accounts)</span>
-            <span className="text-xs font-bold text-foreground">{formatCurrency(cashExpense)}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">Expenses (Card)</span>
-            <span className="text-xs font-bold text-foreground">{formatCurrency(cardExpense)}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">Transfer (Cash, Accounts→)</span>
-            <span className="text-xs font-bold text-foreground">{formatCurrency(0)}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Export button */}
-      <button
-        onClick={handleExport}
-        className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl border border-border/50 text-sm font-medium text-foreground hover:bg-secondary/40 hover:border-primary/30 active:scale-[0.98] transition-all"
-      >
-        <span className="text-lg">📊</span> Export data to Excel
+    <span className="flex flex-shrink-0 items-center gap-1 rounded-full bg-primary/10 py-1 pl-3 pr-1.5 text-[12px] font-semibold capitalize text-primary">
+      {label}
+      <button onClick={onRemove} aria-label={`Remove ${label} filter`} className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-primary/15">
+        <X className="h-3 w-3" />
       </button>
-    </div>
+    </span>
   )
 }
 
-// === NOTE VIEW COMPONENT ===
-function NoteView() {
-  const [notes, setNotes] = useState<string[]>([])
-  const [newNote, setNewNote] = useState('')
-
-  // Load notes from localStorage
-  React.useEffect(() => {
-    try {
-      const stored = localStorage.getItem('pennyflow-notes')
-      if (stored) setNotes(JSON.parse(stored))
-    } catch {}
-  }, [])
-
-  const saveNote = () => {
-    if (!newNote.trim()) return
-    const updated = [newNote.trim(), ...notes]
-    setNotes(updated)
-    localStorage.setItem('pennyflow-notes', JSON.stringify(updated))
-    setNewNote('')
-  }
-
-  const deleteNote = (index: number) => {
-    const updated = notes.filter((_, i) => i !== index)
-    setNotes(updated)
-    localStorage.setItem('pennyflow-notes', JSON.stringify(updated))
-  }
-
-  if (notes.length === 0 && !newNote) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24 px-5">
-        <div className="text-5xl mb-3 opacity-30">🐱💬</div>
-        <p className="text-sm text-muted-foreground/60">No data available.</p>
-        <button
-          onClick={() => setNewNote(' ')}
-          className="mt-6 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-secondary/60 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <span className="text-base">📝</span> Add a note
-        </button>
-      </div>
-    )
-  }
-
+/* Raised round ‹ / › for the purple header; presses down when tapped. */
+function PagerArrow({ dir, onClick }: { dir: -1 | 1; onClick: () => void }) {
+  const Icon = dir < 0 ? ChevronLeft : ChevronRight
   return (
-    <div className="flex flex-col px-4 py-4 space-y-3">
-      {/* Add note input */}
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={newNote === ' ' ? '' : newNote}
-          onChange={(e) => setNewNote(e.target.value)}
-          onFocus={() => { if (newNote === ' ') setNewNote('') }}
-          placeholder="Write a financial note..."
-          className="flex-1 h-9 px-3 rounded-lg bg-secondary border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          onKeyDown={(e) => { if (e.key === 'Enter') saveNote() }}
-        />
-        <button
-          onClick={saveNote}
-          className="h-9 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:opacity-90 transition-opacity"
-        >
-          Save
-        </button>
-      </div>
-
-      {/* Notes list */}
-      {notes.map((note, i) => (
-        <div key={i} className="flex items-start justify-between p-3 rounded-xl bg-secondary/40 border border-border/30">
-          <p className="text-xs text-foreground flex-1">{note}</p>
-          <button
-            onClick={() => deleteNote(i)}
-            className="ml-2 text-muted-foreground hover:text-destructive transition-colors flex-shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ))}
-    </div>
+    <motion.button
+      type="button"
+      onClick={onClick}
+      aria-label={dir < 0 ? 'Previous month' : 'Next month'}
+      whileTap={{ y: 1, scale: 0.92 }}
+      transition={{ type: 'spring', stiffness: 600, damping: 30 }}
+      className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-white ring-1 ring-white/30"
+      style={{
+        background: 'linear-gradient(180deg, rgba(255,255,255,0.32) 0%, rgba(255,255,255,0.12) 100%)',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.45), 0 4px 10px -2px rgba(20, 10, 60, 0.45)',
+      }}
+    >
+      <Icon className="h-5 w-5" strokeWidth={2.4} />
+    </motion.button>
   )
 }

@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/toast-notification'
 import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ */
 /*  Account type metadata                                             */
@@ -466,22 +467,12 @@ export function AddAccountSheet({
   return (
     <BottomSheet title={editingId ? 'Edit account' : 'Add account'} onClose={onClose}>
       {/* Type tabs — locked once an account exists (type stays) */}
-      <div className="flex gap-1 p-1 rounded-full bg-secondary/60 border border-border/50">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            disabled={!!editingId && t.id !== kind}
-            onClick={() => setKind(t.id)}
-            className={cn(
-              'flex-1 h-9 rounded-full text-xs font-semibold transition-colors',
-              kind === t.id ? 'bg-foreground text-background' : 'text-muted-foreground',
-              !!editingId && t.id !== kind && 'opacity-30 cursor-not-allowed'
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Account type"
+        value={kind}
+        onChange={setKind}
+        options={tabs.map(t => ({ value: t.id, label: t.label, disabled: !!editingId && t.id !== kind }))}
+      />
 
       {/* Name */}
       <div className="mt-5 flex items-center gap-3 border-b border-border/60 pb-2">

@@ -5,6 +5,7 @@
  */
 
 import { db, Transaction, generateUUID, syncAccountToAsset } from '@/db/schema'
+import { formatCurrency } from '@/lib/utils'
 
 const LAST_RUN_KEY = 'pennyflow-recurring-last-run'
 
@@ -165,7 +166,7 @@ export class RecurringTransactionService {
           id: generateUUID(),
           type: 'transaction',
           title: 'Recurring Transaction Logged',
-          message: `${sourceTx.description} (${sourceTx.type === 'expense' ? '-' : '+'}₹${sourceTx.amount.toLocaleString()}) was auto-logged`,
+          message: `${sourceTx.description} (${sourceTx.type === 'expense' ? '-' : '+'}${formatCurrency(sourceTx.amount)}) was auto-logged`,
           read: false,
           timestamp: new Date().toISOString(),
         })
@@ -175,7 +176,7 @@ export class RecurringTransactionService {
         id: generateUUID(),
         timestamp: new Date().toISOString(),
         type: 'transaction',
-        description: `Auto-logged recurring: ${sourceTx.description} (₹${sourceTx.amount})`,
+        description: `Auto-logged recurring: ${sourceTx.description} (${formatCurrency(sourceTx.amount)})`,
         amount: sourceTx.type === 'expense' ? -sourceTx.amount : sourceTx.amount,
       })
     })

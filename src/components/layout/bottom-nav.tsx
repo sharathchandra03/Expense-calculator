@@ -1,13 +1,13 @@
 'use client'
 
 import React from 'react'
-import { Landmark, Plus, BarChart3, Home, MoreHorizontal } from 'lucide-react'
+import { Wallet, Plus, BarChart3, Home, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 
-export type TabType = 'dashboard' | 'ledger' | 'accounts' | 'analytics' | 'budgets' | 'bills' | 'subscriptions' | 'goals' | 'debtplanner' | 'categories' | 'receipts' | 'splits' | 'sharedwallets' | 'investments' | 'lending' | 'assets' | 'reports' | 'notifications' | 'csvimport' | 'settings' | 'about' | 'support' | 'faq' | 'health' | 'supportadmin' | 'more' | 'dayview' | 'calendarview' | 'customview' | 'plannedpayments' | 'statistics' | 'connect';
+export type TabType = 'dashboard' | 'ledger' | 'accounts' | 'analytics' | 'budgets' | 'bills' | 'subscriptions' | 'goals' | 'debtplanner' | 'categories' | 'receipts' | 'splits' | 'sharedwallets' | 'investments' | 'lending' | 'assets' | 'reports' | 'notifications' | 'csvimport' | 'settings' | 'about' | 'support' | 'faq' | 'health' | 'supportadmin' | 'more' | 'dayview' | 'calendarview' | 'customview' | 'plannedpayments' | 'statistics' | 'connect' | 'wallet' | 'insights';
 
 interface BottomNavProps {
   activeTab: TabType;
@@ -29,12 +29,12 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
     { id: 'analytics', label: 'Analysis', icon: BarChart3 },
   ]
   const rightTabs: { id: TabType; label: string; icon: React.ElementType }[] = [
-    { id: 'accounts', label: 'Accounts', icon: Landmark },
+    { id: 'wallet', label: 'Wallet', icon: Wallet },
   ]
 
   const renderTab = (tab: { id: TabType; label: string; icon: React.ElementType }) => {
     const Icon = tab.icon
-    const isActive = activeTab === tab.id
+    const isActive = activeTab === tab.id || (tab.id === 'wallet' && activeTab === 'accounts')
     return (
       <button
         key={tab.id}

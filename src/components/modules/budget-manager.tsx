@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/toast-notification'
 import { useUndo } from '@/components/ui/undo-toast'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useCategoryItems } from '@/components/modules/custom-categories'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 type Period = 'monthly' | 'yearly'
 type View = 'list' | 'add' | 'analysis'
@@ -339,25 +340,17 @@ export function BudgetManager() {
       <Header title="Budgets" onAdd={() => { setSelectedBudgetId(null); setView('add') }} />
 
       {/* Monthly / Yearly tabs */}
-      <div className="grid grid-cols-2 gap-1 p-1.5 rounded-full bg-secondary/70 mb-6">
-        {(['monthly', 'yearly'] as Period[]).map(p => {
-          const on = period === p
-          return (
-            <button
-              key={p}
-              onClick={() => setPeriod(p)}
-              className={cn('relative h-10 rounded-full text-[14px] font-bold capitalize transition-colors',
-                on ? 'text-foreground' : 'text-muted-foreground')}
-            >
-              {on && (
-                <motion.span layoutId="budget-period-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 rounded-full bg-background shadow-sm" />
-              )}
-              <span className="relative z-10">{p === 'monthly' ? 'Monthly' : 'Yearly'}</span>
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Budget period"
+        size="lg"
+        className="mb-6"
+        value={period}
+        onChange={setPeriod}
+        options={[
+          { value: 'monthly' as Period, label: 'Monthly' },
+          { value: 'yearly' as Period, label: 'Yearly' },
+        ]}
+      />
 
       {periodBudgets.length === 0 ? (
         /* Empty state */
@@ -855,20 +848,17 @@ function AddBudgetFlow({
       <Header title="Add budget" onBack={onCancel} />
 
       {/* Monthly / Yearly tabs */}
-      <div className="grid grid-cols-2 gap-1 p-1.5 rounded-full bg-secondary/70 mb-6">
-        {(['monthly', 'yearly'] as Period[]).map(p => {
-          const on = period === p
-          return (
-            <button key={p} onClick={() => setPeriod(p)}
-              className={cn('relative h-10 rounded-full text-[14px] font-bold capitalize transition-colors',
-                on ? 'text-foreground' : 'text-muted-foreground')}>
-              {on && <motion.span layoutId="add-period-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-0 rounded-full bg-background shadow-sm" />}
-              <span className="relative z-10">{p === 'monthly' ? 'Monthly' : 'Yearly'}</span>
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Budget period"
+        size="lg"
+        className="mb-6"
+        value={period}
+        onChange={setPeriod}
+        options={[
+          { value: 'monthly' as Period, label: 'Monthly' },
+          { value: 'yearly' as Period, label: 'Yearly' },
+        ]}
+      />
 
       {/* Budget name */}
       <div className="card-surface p-5 rounded-2xl mb-4">

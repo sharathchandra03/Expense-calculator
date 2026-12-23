@@ -5,7 +5,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Transaction, Lending, Asset, Goal, Bill, generateUUID, syncAccountToAsset } from '@/db/schema'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { formatCurrency, getCurrencySymbol, cn } from '@/lib/utils'
-import { ArrowUpRight, ArrowDownRight, Sparkles, Target, Calendar, ArrowRight, ShieldCheck, AlertCircle, ShoppingBag, Plus, Zap, TrendingUp, TrendingDown, DollarSign, Heart, Clock, UtensilsCrossed, Car, ShoppingCart, Receipt, MoreHorizontal, X, Check, Settings, Wallet, ChevronRight } from 'lucide-react'
+import { CurrencyIcon, CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import { GripVertical, Bell, Send, CreditCard, LineChart, ListChecks, ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowDownRight, Sparkles, Target, Calendar, ArrowRight, ShieldCheck, AlertCircle, ShoppingBag, Plus, Zap, TrendingUp, TrendingDown, Heart, Clock, UtensilsCrossed, Car, ShoppingCart, MoreHorizontal, X, Check, Settings, Wallet, ChevronRight } from 'lucide-react'
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion'
 import { DatePicker } from '@/components/ui/date-picker'
 import { TimePicker } from '@/components/ui/time-picker'
@@ -15,19 +16,37 @@ import { SyncCard } from '@/components/ui/sync-card'
 import { useUndo } from '@/components/ui/undo-toast'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
 import { NetWorthService } from '@/services/NetWorthService'
-import { SmartInsightsService, Insight } from '@/services/SmartInsightsService'
+import { InsightEngine } from '@/services/InsightEngine'
 import { getCategoryConfig } from '@/lib/category-icons'
 import { GoalService } from '@/services/GoalService'
 import { DebtService } from '@/services/DebtService'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { InsightDeck } from '@/components/ui/insight-deck'
+import { Amount } from '@/components/ui/amount'
+import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
 
 interface DashboardProps {
   onNavigateToTab: (tab: any) => void;
+  /** Opens the global Quick Add sheet on the given tab. */
+  onQuickAdd?: (mode?: 'expense' | 'income' | 'transfer') => void;
 }
 
 type DashCardId = 'spending' | 'health' | 'topcat' | 'month' | 'bills' | 'goals' | 'debt' | 'lending' | 'recent'
 
 const DEFAULT_DASH_ORDER: DashCardId[] = ['spending', 'health', 'topcat', 'month', 'bills', 'goals', 'debt', 'lending', 'recent']
+
+// Friendly names for the customizable Home cards ('recent' is shown above the
+// cards already, so it isn't offered here).
+const DASH_CARD_META: { id: DashCardId; label: string; desc: string; icon: React.ElementType; color: string }[] = [
+  { id: 'spending', label: 'Spending pace', desc: 'Your average spend per day', icon: TrendingUp, color: '#6d5efc' },
+  { id: 'health', label: 'Financial health', desc: 'Your overall money health score', icon: Heart, color: '#ec4899' },
+  { id: 'topcat', label: 'Top categories', desc: 'Where most of your money went', icon: ShoppingBag, color: '#f59e0b' },
+  { id: 'month', label: 'Monthly summary', desc: 'Income vs expenses this month', icon: Calendar, color: '#06b6d4' },
+  { id: 'bills', label: 'Upcoming bills', desc: 'Bills due soon', icon: CurrencyReceiptIcon, color: '#f97316' },
+  { id: 'goals', label: 'Savings goals', desc: 'Progress on your top goal', icon: Target, color: '#10b981' },
+  { id: 'debt', label: 'Debt payoff', desc: 'Remaining debt and payoff plan', icon: TrendingDown, color: '#ef4444' },
+  { id: 'lending', label: 'Lending', desc: 'Money lent and borrowed', icon: CurrencyIcon, color: '#8b5cf6' },
+]
 
 function getDashStoredOrder(): DashCardId[] {
   if (typeof window === 'undefined') return DEFAULT_DASH_ORDER
@@ -38,9 +57,11 @@ function getDashStoredOrder(): DashCardId[] {
   return DEFAULT_DASH_ORDER
 }
 
-export function Dashboard({ onNavigateToTab }: DashboardProps) {
+export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
+  const { displayName, avatar } = useProfileIdentity()
+  const unreadCount = useLiveQuery(async () => db.notifications.filter(n => !n.read).count(), [], 0) ?? 0
   // Read database live with null safety - use ?? for proper falsy handling
-  const transactions = useLiveQuery(() => db.transactions.orderBy('date').reverse().limit(4).toArray()) ?? []
+  const transactions = useLiveQuery(() => db.transactions.orderBy('date').reverse().limit(12).toArray()) ?? []
   const allTransactions = useLiveQuery(() => db.transactions.toArray()) ?? []
   const assets = useLiveQuery(() => db.assets.toArray()) ?? []
   const lending = useLiveQuery(() => db.lending.toArray()) ?? []
@@ -127,16 +148,27 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
   }, [safeAllTransactions])
 
   // Phase 2.7: Smart Insights
-  const smartInsights = React.useMemo(() => {
-    return SmartInsightsService.generateInsights(safeAllTransactions, safeBudgets)
-  }, [safeAllTransactions, safeBudgets])
+  // AI insights: full on-device analysis; Home shows the highest-priority few.
+  const subscriptionsLive = useLiveQuery(() => db.subscriptions.toArray()) ?? []
+  const plannedLive = useLiveQuery(() => db.plannedPayments.toArray()) ?? []
+  const insightReport = React.useMemo(
+    () => InsightEngine.analyse({
+      transactions: safeAllTransactions, budgets: safeBudgets, accounts: safeAccounts, bills: safeBills,
+      subscriptions: subscriptionsLive, goals: safeGoals, lending: safeLending, plannedPayments: plannedLive,
+    }),
+    [safeAllTransactions, safeBudgets, safeAccounts, safeBills, subscriptionsLive, safeGoals, safeLending, plannedLive]
+  )
+  const smartInsights = React.useMemo(
+    () => insightReport.insights.filter(i => i.id !== 'need-data').slice(0, 6),
+    [insightReport]
+  )
 
   // Quick-add category definitions
   const QUICK_ADD_CATEGORIES = [
     { id: 'Food', label: 'Food', icon: UtensilsCrossed, color: 'text-orange-400', bg: 'bg-orange-500/10' },
     { id: 'Transport', label: 'Transport', icon: Car, color: 'text-blue-400', bg: 'bg-blue-500/10' },
     { id: 'Shopping', label: 'Shopping', icon: ShoppingCart, color: 'text-pink-400', bg: 'bg-pink-500/10' },
-    { id: 'Utilities', label: 'Bills', icon: Receipt, color: 'text-amber-400', bg: 'bg-amber-500/10' },
+    { id: 'Utilities', label: 'Bills', icon: CurrencyReceiptIcon, color: 'text-amber-400', bg: 'bg-amber-500/10' },
   ]
 
   // Quick-add handler: save expense instantly
@@ -299,7 +331,6 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
     return localStorage.getItem('pennyflow-dash-compact') === 'true'
   })
   const [showDashSettings, setShowDashSettings] = React.useState(false)
-  const [showAllInsights, setShowAllInsights] = React.useState(false)
 
   const handleDashReorder = (newOrder: DashCardId[]) => {
     setDashOrder(newOrder)
@@ -328,6 +359,12 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
   }
 
   const visibleDashOrder = dashOrder.filter(id => !hiddenCards.includes(id))
+  // Order shown in the Customize panel: saved order first, then any cards the
+  // saved order doesn't know about yet.
+  const panelOrder: DashCardId[] = [
+    ...dashOrder.filter(id => DASH_CARD_META.some(c => c.id === id)),
+    ...DASH_CARD_META.map(c => c.id).filter(id => !dashOrder.includes(id)),
+  ]
 
   // Category Icon Resolver
   const getCategoryIcon = (category: string, type: 'income' | 'expense') => {
@@ -388,10 +425,30 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
 
   return (
     <div className="flex flex-col pb-6 bg-background">
-      {/* === HERO + REPORT COMPOSITION === */}
-      <div className="px-5 pt-10">
+      {/* === REFERENCE HOME: greeting → balance → AI insights → quick actions → recent === */}
+      <div className="px-5 pt-4 space-y-6">
+        {/* Greeting */}
+        <header className="flex items-center justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <ProfileAvatar name={displayName} avatar={avatar} size={40} onClick={() => onNavigateToTab('more')} />
+            <div className="min-w-0">
+              <p className="text-[11.5px] leading-tight text-muted-foreground">Welcome back,</p>
+              <p className="truncate text-[15px] font-semibold leading-tight text-foreground">{displayName}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateToTab('notifications')}
+            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            className="relative flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card shadow-card"
+          >
+            <Bell className="h-[18px] w-[18px] text-foreground" strokeWidth={2} />
+            {unreadCount > 0 && <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-primary ring-2 ring-card" />}
+          </button>
+        </header>
+
         {/* Purple hero card — same horizontal margins as report card */}
-        <div className="hero-gradient px-6 pt-10 pb-8 rounded-[1.75rem] text-white">
+        <div className="hero-gradient px-6 pt-7 pb-6 rounded-[1.75rem] text-white">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-1.5">
               <span className="text-[13px] font-medium text-white/70">Balance after expenses</span>
@@ -413,45 +470,159 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
             const main = dot > -1 ? full.slice(0, dot) : full
             const dec = dot > -1 ? full.slice(dot) : ''
             return (
-              <h1 className="text-[42px] leading-none font-bold tracking-tight">
+              <h1 className="whitespace-nowrap text-left text-[42px] leading-none font-bold tracking-tight tabular-nums">
                 {main}<span className="text-[26px] text-white/60 font-semibold">{dec}</span>
               </h1>
             )
           })()}
 
           {/* Trend line */}
-          <p className={cn("text-[12px] font-medium mt-2.5", monthNet >= 0 ? "text-emerald-300" : "text-rose-300")}>
+          <p className={cn("text-left text-[12px] font-medium mt-2.5", monthNet >= 0 ? "text-emerald-300" : "text-rose-300")}>
             {monthNet >= 0 ? '+' : ''}{monthTrendPct}% · {monthNet >= 0 ? 'You crushed it this month. Keep going!' : 'Spending outpaced income this month.'}
           </p>
 
-          {/* Total monthly income received — wallet chip */}
-          <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/12">
-            <Wallet className="w-3.5 h-3.5 text-white/60" />
-            <span className="text-[11px] font-medium text-white/60">Income this month</span>
-            <span className="text-[13px] font-bold text-white">{formatCurrency(monthIncomeTotal)}</span>
+          {/* Income this month */}
+          <div className="mt-4 flex items-center justify-between rounded-2xl bg-white/12 px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-300/20">
+                <CurrencyIcon className="h-4 w-4 text-emerald-300" strokeWidth={2.4} />
+              </span>
+              <span className="text-[13px] font-medium text-white/70">Income this month</span>
+            </div>
+            <span className="text-[16px] font-bold tabular-nums text-white">{formatCurrency(monthIncomeTotal)}</span>
           </div>
-
-          {/* Account pills */}
-          <div className="flex items-center gap-2 mt-5 overflow-x-auto pb-0.5">
-            {safeAccounts.slice(0, 5).map(acc => (
-              <button
-                key={acc.id}
-                onClick={() => onNavigateToTab('accounts')}
-                className="flex-shrink-0 px-3.5 py-2 rounded-xl bg-white/12 text-[11px] font-semibold text-white/90 whitespace-nowrap"
-              >
-                {acc.name}
-              </button>
-            ))}
+          {/* Add / Transfer — open Quick Add on the matching tab */}
+          <div className="mt-4 grid grid-cols-2 gap-3">
             <button
-              onClick={() => onNavigateToTab('accounts')}
-              className="flex-shrink-0 h-9 w-9 rounded-xl bg-white/12 flex items-center justify-center"
-              aria-label="Add account"
+              type="button"
+              onClick={() => (onQuickAdd ? onQuickAdd('transfer') : onNavigateToTab('accounts'))}
+              className="flex h-11 items-center justify-center gap-2 rounded-[14px] bg-white text-[14px] font-semibold text-[#5b3df5]"
             >
-              <Plus className="w-4 h-4 text-white/80" />
+              <ArrowLeftRight className="h-4 w-4" strokeWidth={2.2} />
+              Transfer
+            </button>
+            <button
+              type="button"
+              onClick={() => (onQuickAdd ? onQuickAdd('income') : onNavigateToTab('accounts'))}
+              className="flex h-11 items-center justify-center gap-2 rounded-[14px] bg-white/20 text-[14px] font-semibold text-white"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.4} />
+              Add Funds
             </button>
           </div>
+
         </div>
 
+        {/* AI Insights */}
+        <section aria-label="AI insights">
+          <SectionHeader
+            title="AI Insights"
+            action={insightReport.insights.length ? `View all ${insightReport.insights.length}` : undefined}
+            onAction={() => onNavigateToTab('insights')}
+          />
+          {smartInsights.length === 0 ? (
+            <div className="flex items-start gap-3 rounded-[20px] border border-border bg-card p-4 shadow-card">
+              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#8b5cf6]/10">
+                <Sparkles className="h-4 w-4 text-[#8b5cf6]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-foreground">No insights yet</p>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">Log a few transactions and tips about your spending will appear here.</p>
+              </div>
+            </div>
+          ) : (
+            <InsightDeck insights={smartInsights} onOpen={() => onNavigateToTab('insights')} />
+          )}
+        </section>
+
+        {/* Quick Actions */}
+        <section aria-label="Quick actions">
+          <SectionHeader title="Quick Actions" />
+          <div className="grid grid-cols-4 gap-3">
+            {[
+              { label: 'Add Expense', icon: ArrowDownRight, color: 'text-rose-500', onClick: () => onQuickAdd?.('expense') },
+              { label: 'Add Income', icon: ArrowUpRight, color: 'text-positive', onClick: () => onQuickAdd?.('income') },
+              { label: 'Transactions', icon: CurrencyReceiptIcon, color: 'text-amber-500', onClick: () => onNavigateToTab('ledger') },
+              { label: 'Accounts', icon: Wallet, color: 'text-primary', onClick: () => onNavigateToTab('accounts') },
+            ].map(a => (
+              <motion.button
+                key={a.label}
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={a.onClick}
+                className="flex min-h-[44px] flex-col items-center gap-2"
+              >
+                <span className="flex h-[52px] w-[52px] items-center justify-center rounded-2xl border border-border bg-card shadow-card">
+                  <a.icon className={cn('h-5 w-5', a.color)} strokeWidth={2} />
+                </span>
+                <span className="whitespace-nowrap text-[11.5px] font-medium text-muted-foreground">{a.label}</span>
+              </motion.button>
+            ))}
+          </div>
+        </section>
+
+        {/* Recent Transactions */}
+        <section aria-label="Recent transactions">
+          <SectionHeader title="Recent Transactions" />
+          {safeTransactions.length > 0 ? (
+            <div className="overflow-hidden rounded-[24px] border border-border bg-card shadow-card">
+              <div className="pt-1 [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:left-[76px] [&>*+*]:before:right-4 [&>*+*]:before:top-0 [&>*+*]:before:h-px [&>*+*]:before:bg-border/70">
+                {[...safeTransactions]
+                  .sort((x, y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')))
+                  .slice(0, 3)
+                  .map(tx => {
+                    const label = getCategoryConfig(tx.category).label
+                    const title = tx.description || tx.category
+                    const when = [formatTxDay(tx.date), formatTxTime(tx.time)].filter(Boolean).join(' · ')
+                    const sub = when
+                    return (
+                      <TransactionRow
+                        key={tx.id}
+                        tx={tx}
+                        subtitle={sub}
+                        meta={title.toLowerCase() === label.toLowerCase() ? safeAccounts.find(a => a.id === tx.accountId)?.name : label}
+                        onClick={() => onNavigateToTab('ledger')}
+                        spacious
+                      />
+                    )
+                  })}
+              </div>
+
+              <div className="p-3 pt-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => onNavigateToTab('ledger')}
+                  className="flex w-full items-center gap-3 rounded-[18px] bg-gradient-to-r from-primary/10 to-[#8b5cf6]/10 px-4 py-3 text-left ring-1 ring-primary/15 transition-colors hover:from-primary/15 hover:to-[#8b5cf6]/15"
+                >
+                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-fab">
+                    <CurrencyReceiptIcon className="h-4 w-4" strokeWidth={2.2} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-semibold text-foreground">See all transactions</span>
+                    <span className="block truncate text-[11.5px] text-muted-foreground">
+                      {safeAllTransactions.length > 3
+                        ? `${safeAllTransactions.length - 3} more in your history`
+                        : 'Search, filter and edit your history'}
+                    </span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 flex-shrink-0 text-primary" strokeWidth={2.4} />
+                </motion.button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-[20px] border border-border bg-card px-4 py-8 text-center shadow-card">
+              <p className="text-[13px] font-medium text-foreground">No transactions yet</p>
+              <button type="button" onClick={() => onQuickAdd?.('expense')} className="mt-1 text-[12px] font-medium text-primary">
+                Add your first transaction
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* === EXISTING MODULES (kept below the reference blocks) === */}
+      <div className="px-5 pt-6">
         {/* Report card — overlaps hero, same horizontal grid */}
         <div className="card-surface p-5 mt-4 relative z-10">
         <div className="flex items-center justify-between mb-4">
@@ -572,284 +743,112 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
       <div className="px-5 pt-4 space-y-4">
         <SyncCard compact />
 
-      {/* === QUICK ADD === */}
-      <div className="card-surface p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-[15px] font-semibold text-foreground">Quick add</h3>
-          {todaySpent > 0 && (
-            <p className="text-[12px] text-muted-foreground">Today <span className="font-semibold text-foreground">{formatCurrency(todaySpent)}</span></p>
-          )}
+      {/* Insight cards header + customize panel */}
+      <div className="flex items-center justify-between pt-2">
+        <div>
+          <h2 className="text-[17px] font-semibold tracking-tight text-foreground">Your Insights</h2>
+          <p className="text-[11.5px] text-muted-foreground">
+            {DASH_CARD_META.filter(c => !hiddenCards.includes(c.id)).length} of {DASH_CARD_META.length} cards shown
+          </p>
         </div>
-
-        <div className="grid grid-cols-5 gap-3 justify-items-center">
-          {QUICK_ADD_CATEGORIES.map(cat => {
-            const Icon = cat.icon
-            return (
-              <motion.button
-                key={cat.id}
-                whileTap={{ scale: 0.94 }}
-                onClick={() => {
-                  setQuickAddCategory(cat.id)
-                  setQuickAddAmount('')
-                  setQuickAddSuccess(false)
-                }}
-                className="flex flex-col items-center gap-2 py-2 rounded-2xl transition-colors"
-              >
-                <div className={cn(
-                  "w-12 h-12 rounded-2xl flex items-center justify-center transition-all",
-                  quickAddCategory === cat.id ? "ring-2 ring-ring ring-offset-2 ring-offset-card" : "",
-                  cat.bg
-                )}>
-                  <Icon className={cn("w-5 h-5", cat.color)} />
-                </div>
-                <span className="text-[10px] font-medium text-muted-foreground">{cat.label}</span>
-              </motion.button>
-            )
-          })}
-          <motion.button
-            whileTap={{ scale: 0.94 }}
-            onClick={() => onNavigateToTab('categories')}
-            className="flex flex-col items-center gap-2 py-2 rounded-2xl transition-colors"
-          >
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-secondary">
-              <MoreHorizontal className="w-5 h-5 text-muted-foreground" />
-            </div>
-            <span className="text-[10px] font-medium text-muted-foreground">More</span>
-          </motion.button>
-        </div>
-
-        {/* Inline Quick-Add Form */}
-        <AnimatePresence>
-          {quickAddCategory && !quickAddSuccess && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
-              className="overflow-hidden"
-            >
-              <div className="mt-4 space-y-3">
-                {/* Amount row */}
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 relative">
-                    <span className="absolute left-5 top-1/2 -translate-y-1/2 text-[15px] text-muted-foreground font-medium">{getCurrencySymbol()}</span>
-                    <input
-                      ref={quickAddInputRef}
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0"
-                      value={quickAddAmount}
-                      onChange={(e) => {
-                        // Allow only digits, commas, and one decimal point
-                        const raw = e.target.value.replace(/[^0-9.]/g, '')
-                        setQuickAddAmount(raw)
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleQuickAddSave()
-                        if (e.key === 'Escape') setQuickAddCategory(null)
-                      }}
-                      className="w-full h-12 pl-12 pr-3 rounded-2xl bg-secondary border-2 border-primary/40 text-[15px] font-semibold text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/60"
-                    />
-                  </div>
-                  <button
-                    onClick={handleQuickAddSave}
-                    disabled={quickAddSaving || !quickAddAmount || Number(quickAddAmount) <= 0}
-                    className="h-12 px-5 rounded-2xl bg-primary text-primary-foreground font-semibold text-[14px] disabled:opacity-30 transition-opacity flex-shrink-0"
-                  >
-                    {quickAddSaving ? '...' : 'Save'}
-                  </button>
-                  <button
-                    onClick={() => setQuickAddCategory(null)}
-                    className="h-12 w-12 flex items-center justify-center rounded-2xl bg-secondary hover:bg-secondary/70 transition-colors flex-shrink-0"
-                  >
-                    <X className="w-4 h-4 text-muted-foreground" />
-                  </button>
-                </div>
-
-                {/* Date and Time row */}
-                <div className="flex items-center gap-2">
-                  <DatePicker value={quickAddDate} onChange={(d) => setQuickAddDate(d)} className="flex-1" />
-                  <TimePicker value={quickAddTime} onChange={(t) => setQuickAddTime(t)} className="flex-1" />
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Success feedback */}
-        <AnimatePresence>
-          {quickAddSuccess && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 mt-4 p-3 rounded-2xl bg-emerald-500/10"
-            >
-              <Check className="w-4 h-4 text-positive" />
-              <span className="text-[13px] font-semibold text-positive">Expense logged!</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      {/* === RECENT TRANSACTIONS (lives on Home now) === */}
-      <div className="card-surface p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#7c6ffd] to-[#5b3df5] flex items-center justify-center shadow-fab">
-              <Clock className="w-[18px] h-[18px] text-white" strokeWidth={2.4} />
-            </div>
-            <h3 className="text-[16px] font-semibold tracking-tight text-foreground">Recent transactions</h3>
-          </div>
-          {safeTransactions.length > 0 && (
-            <button
-              onClick={() => onNavigateToTab('ledger')}
-              className="flex items-center gap-1 text-[12px] font-bold text-accent-foreground hover:opacity-80 transition-opacity"
-            >
-              View full
-              <ChevronRight className="w-3.5 h-3.5" strokeWidth={2.6} />
-            </button>
-          )}
-        </div>
-
-        {safeTransactions.length > 0 ? (
-          <div>
-            {safeTransactions.slice(0, 4).map((tx) => {
-              const cfg = getCategoryConfig(tx.category)
-              const acct = safeAccounts.find(a => a.id === tx.accountId)
-              const d = new Date(tx.date)
-              return (
-                <div key={tx.id} className="flex items-center gap-3 py-3 border-b-2 border-border/40 last:border-0">
-                  <div className={cn("w-11 h-11 rounded-2xl flex items-center justify-center text-lg flex-shrink-0 ring-1 ring-black/5 dark:ring-white/5", cfg.bg)}>
-                    {cfg.emoji}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[14px] font-bold text-foreground truncate">{tx.description || tx.category}</p>
-                    <p className="text-[12px] text-muted-foreground truncate capitalize">
-                      {cfg.label} · {d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    </p>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <p className={cn("text-[15px] font-bold", tx.type === 'income' ? "text-positive" : "text-negative")}>
-                      {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount)}
-                    </p>
-                    {acct && <p className="text-[11px] text-muted-foreground mt-0.5">{acct.name}</p>}
-                  </div>
-                </div>
-              )
-            })}
-
-            <button
-              onClick={() => onNavigateToTab('ledger')}
-              className="w-full mt-4 py-3.5 rounded-2xl bg-gradient-to-r from-[#7c6ffd] to-[#5b3df5] text-[13px] font-bold text-white shadow-fab hover:opacity-95 active:scale-[0.98] transition-all"
-            >
-              View full transactions
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <p className="text-[13px] text-muted-foreground">No transactions yet</p>
-            <p className="text-[11px] text-muted-foreground/60 mt-1">Tap the + button to log your first expense</p>
-          </div>
-        )}
-      </div>
-
-      {/* Smart Insights */}
-      {smartInsights.length > 0 && (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <p className="text-[13px] font-semibold text-foreground">Insights</p>
-            {smartInsights.length > 2 && (
-              <button onClick={() => setShowAllInsights(!showAllInsights)} className="text-[12px] font-medium text-accent-foreground">
-                {showAllInsights ? 'Show less' : `View all →`}
-              </button>
-            )}
-          </div>
-          {(showAllInsights ? smartInsights : smartInsights.slice(0, 2)).map(insight => (
-            <div
-              key={insight.id}
-              className={cn(
-                "flex items-start gap-3 p-4 rounded-2xl",
-                insight.severity === 'warning' ? "bg-amber-500/10" :
-                insight.severity === 'positive' ? "bg-emerald-500/10" :
-                "card-surface"
-              )}
-            >
-              <div className={cn(
-                "w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0",
-                insight.severity === 'warning' ? "bg-amber-500/20" :
-                insight.severity === 'positive' ? "bg-emerald-500/20" :
-                "bg-secondary"
-              )}>
-                {insight.severity === 'warning' && <AlertCircle className="w-4 h-4 text-amber-500" />}
-                {insight.severity === 'positive' && <TrendingUp className="w-4 h-4 text-positive" />}
-                {insight.severity === 'info' && <Sparkles className="w-4 h-4 text-accent-foreground" />}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[13px] font-semibold text-foreground">{insight.title}</p>
-                <p className="text-[12px] text-muted-foreground leading-relaxed mt-0.5">{insight.message}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Overview Section */}
-      <div className="pt-1 flex items-center justify-between">
-        <p className="text-[13px] font-semibold text-foreground">Overview</p>
-        <button
+        <motion.button
+          type="button"
           onClick={() => setShowDashSettings(!showDashSettings)}
-          className="text-[12px] text-accent-foreground font-medium"
+          whileTap={{ scale: 0.95 }}
+          aria-expanded={showDashSettings}
+          className={cn(
+            'relative flex h-9 items-center gap-1.5 overflow-hidden rounded-full px-3.5 text-[12.5px] font-semibold transition-colors',
+            showDashSettings
+              ? 'bg-primary text-primary-foreground shadow-fab'
+              : 'bg-primary/10 text-primary ring-1 ring-primary/20 hover:bg-primary/15'
+          )}
         >
-          {showDashSettings ? 'Done' : 'Customize'}
-        </button>
+          {!showDashSettings && (
+            <motion.span
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+              animate={{ x: ['0%', '400%'] }}
+              transition={{ duration: 2.4, repeat: Infinity, repeatDelay: 3.5, ease: 'easeInOut' }}
+            />
+          )}
+          {showDashSettings ? <Check className="h-3.5 w-3.5" strokeWidth={2.6} /> : <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />}
+          <span className="relative">{showDashSettings ? 'Done' : 'Customize'}</span>
+        </motion.button>
       </div>
 
-      {/* Dashboard Layout Settings (Phase 16) */}
-      <AnimatePresence>
+      <AnimatePresence initial={false}>
         {showDashSettings && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}
             className="overflow-hidden"
           >
-            <div className="p-3 rounded-2xl bg-secondary/30 border border-border/50 space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-foreground">Show/Hide Cards</p>
-                <button onClick={resetDashLayout} className="text-[9px] text-destructive font-bold">Reset Default</button>
+            <div className="overflow-hidden rounded-[22px] border border-border bg-card shadow-card">
+              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold text-foreground">Choose your Home cards</p>
+                  <p className="text-[11.5px] text-muted-foreground">Switch cards on or off. Drag the handle to reorder.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetDashLayout}
+                  className="flex min-h-[36px] flex-shrink-0 items-center rounded-full bg-secondary px-3 text-[11.5px] font-semibold text-muted-foreground hover:text-foreground"
+                >
+                  Reset
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {DEFAULT_DASH_ORDER.map(id => (
-                  <button
-                    key={id}
-                    onClick={() => toggleCardVisibility(id)}
-                    className={cn(
-                      "px-3 py-2 rounded-xl text-[10px] font-semibold transition-all border",
-                      hiddenCards.includes(id)
-                        ? "bg-secondary/50 text-muted-foreground border-border/30 opacity-50"
-                        : "bg-primary/10 text-primary border-primary/20"
-                    )}
-                  >
-                    {hiddenCards.includes(id) ? '○' : '●'} {id}
-                  </button>
-                ))}
+
+              <div className="divide-y divide-border">
+                <Reorder.Group
+                  axis="y"
+                  values={panelOrder}
+                  onReorder={(next: DashCardId[]) => handleDashReorder([...next, ...dashOrder.filter(id => !next.includes(id))])}
+                  className="divide-y divide-border"
+                >
+                  {panelOrder.map(id => {
+                    const card = DASH_CARD_META.find(c => c.id === id)!
+                    return (
+                      <CustomizeCardRow
+                        key={id}
+                        card={card}
+                        on={!hiddenCards.includes(id)}
+                        onToggle={() => toggleCardVisibility(id)}
+                      />
+                    )
+                  })}
+                </Reorder.Group>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={compactMode}
+                  onClick={toggleCompactMode}
+                  className="flex min-h-[60px] w-full items-center gap-3 bg-secondary/30 px-4 py-2.5 text-left"
+                >
+                  <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[12px] bg-foreground/5">
+                    <Zap className="h-[18px] w-[18px] text-foreground/70" strokeWidth={2.1} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-semibold text-foreground">Compact mode</span>
+                    <span className="block truncate text-[11.5px] text-muted-foreground">Tighter spacing between cards</span>
+                  </span>
+                  <span className={cn('relative block h-6 w-11 flex-shrink-0 rounded-full transition-colors', compactMode ? 'bg-primary' : 'bg-muted-foreground/30')}>
+                    <motion.span
+                      className="absolute left-0 top-0.5 block h-5 w-5 rounded-full bg-white shadow-sm"
+                      animate={{ x: compactMode ? 22 : 2 }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                    />
+                  </span>
+                </button>
               </div>
-              <button
-                onClick={toggleCompactMode}
-                className={cn(
-                  "w-full py-2 rounded-xl text-[10px] font-bold transition-all border",
-                  compactMode ? "bg-primary/10 text-primary border-primary/20" : "bg-secondary text-muted-foreground border-border/30"
-                )}
-              >
-                {compactMode ? '✓ Compact Mode ON' : 'Enable Compact Mode'}
-              </button>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <Reorder.Group axis="y" values={visibleDashOrder} onReorder={handleDashReorder} className={cn("space-y-4", compactMode && "space-y-2")}>
+      <div className={cn("space-y-4", compactMode && "space-y-2")}>
         {visibleDashOrder.map((cardId) => {
           switch (cardId) {
             case 'spending':
@@ -862,19 +861,21 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
                         <span className="text-2xl font-bold text-foreground">{formatCurrency(Math.round(monthActualSpent / Math.max(1, new Date().getDate())))}</span>
                         <span className="text-xs text-muted-foreground">/day avg</span>
                       </div>
-                      <div className="grid grid-cols-3 gap-3">
-                        <div className="p-2.5 rounded-xl bg-secondary/50">
-                          <p className="text-[9px] text-muted-foreground uppercase">This month</p>
-                          <p className="text-sm font-bold text-foreground mt-0.5">{formatCurrency(monthActualSpent)}</p>
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-secondary/50">
-                          <p className="text-[9px] text-muted-foreground uppercase">Income</p>
-                          <p className="text-sm font-bold text-positive mt-0.5">{formatCurrency(monthIncomeTotal)}</p>
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-secondary/50">
-                          <p className="text-[9px] text-muted-foreground uppercase">Saved</p>
-                          <p className={cn("text-sm font-bold mt-0.5", monthNet >= 0 ? "text-positive" : "text-negative")}>{formatCurrency(Math.abs(monthNet))}</p>
-                        </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { label: 'Spent', value: monthActualSpent, cls: 'text-foreground' },
+                          { label: 'Income', value: monthIncomeTotal, cls: 'text-positive' },
+                          { label: monthNet >= 0 ? 'Saved' : 'Overspent', value: Math.abs(monthNet), cls: monthNet >= 0 ? 'text-positive' : 'text-negative' },
+                        ].map(t => {
+                          const txt = formatCurrency(t.value)
+                          const size = txt.length <= 9 ? 'text-[14px]' : txt.length <= 11 ? 'text-[12.5px]' : txt.length <= 13 ? 'text-[11px]' : 'text-[10px]'
+                          return (
+                            <div key={t.label} className="min-w-0 rounded-xl bg-secondary/50 px-2 py-2.5">
+                              <p className="text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground">{t.label}</p>
+                              <p className={cn('mt-0.5 whitespace-nowrap font-bold tabular-nums tracking-tight', size, t.cls)} title={txt}>{txt}</p>
+                            </div>
+                          )
+                        })}
                       </div>
                     </CardContent>
                   </Card>
@@ -896,34 +897,73 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
                 if (topCats.length === 0) return null
                 return (
                   <DashReorderCard key="topcat" cardId="topcat">
-                    <Card>
-                      <CardContent className="pt-6">
-                        <div className="flex items-center justify-between mb-4">
-                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Top Categories</p>
-                          <button onClick={() => onNavigateToTab('analytics')} className="text-[10px] text-accent-foreground font-medium">Details →</button>
-                        </div>
-                        <div className="space-y-3">
-                          {topCats.map(([cat, amt]) => {
-                            const pct = totalExp > 0 ? Math.round((amt / totalExp) * 100) : 0
-                            const cfg = getCategoryConfig(cat)
-                            return (
-                              <div key={cat} className="flex items-center gap-3">
-                                <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0", cfg.bg)}>{cfg.emoji}</div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex justify-between items-center mb-1">
-                                    <span className="text-[12px] font-medium text-foreground capitalize">{cat}</span>
-                                    <span className="text-[12px] font-bold text-foreground">{formatCurrency(amt)}</span>
-                                  </div>
-                                  <div className="h-1.5 rounded-full bg-secondary overflow-hidden">
-                                    <div className="h-full rounded-full bg-accent-foreground/60" style={{ width: `${pct}%` }} />
-                                  </div>
-                                </div>
+                    <div className="overflow-hidden rounded-[24px] border border-border bg-card p-5 shadow-card">
+                      {(() => {
+                        const PALETTE = [
+                          ['#7c5cff', '#a78bfa'],
+                          ['#0ea5e9', '#38bdf8'],
+                          ['#f59e0b', '#fbbf24'],
+                          ['#10b981', '#34d399'],
+                          ['#ec4899', '#f472b6'],
+                        ]
+                        return (
+                          <>
+                            <div className="mb-5 flex items-start justify-between">
+                              <div>
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Top Categories</p>
+                                <p className="mt-1 text-[22px] font-bold leading-none text-foreground">{formatCurrency(totalExp)}</p>
+                                <p className="mt-1 text-[11.5px] text-muted-foreground">spent this month</p>
                               </div>
-                            )
-                          })}
-                        </div>
-                      </CardContent>
-                    </Card>
+                              <button
+                                type="button"
+                                onClick={() => onNavigateToTab('analytics')}
+                                className="flex items-center gap-1 rounded-full bg-primary/10 px-3 py-1.5 text-[11.5px] font-semibold text-primary"
+                              >
+                                Details <ArrowRight className="h-3 w-3" strokeWidth={2.5} />
+                              </button>
+                            </div>
+
+                            <div className="space-y-3.5">
+                              {topCats.map(([cat, amt], i) => {
+                                const pct = totalExp > 0 ? (amt / totalExp) * 100 : 0
+                                const cfg = getCategoryConfig(cat)
+                                const [c1, c2] = PALETTE[i]
+                                return (
+                                  <div key={cat} className="flex items-center gap-3">
+                                    <div
+                                      className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl text-[20px]"
+                                      style={{ backgroundColor: `${c1}1a`, boxShadow: `inset 0 0 0 1px ${c1}33` }}
+                                    >
+                                      {cfg.emoji}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                                        <span className="truncate text-[13.5px] font-semibold capitalize text-foreground">{cat}</span>
+                                        <span className="flex-shrink-0 text-[13px] font-bold text-foreground">{formatCurrency(amt)}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <div className="h-2 flex-1 overflow-hidden rounded-full" style={{ backgroundColor: `${c1}14` }}>
+                                          <motion.div
+                                            className="h-full rounded-full"
+                                            style={{ background: `linear-gradient(90deg, ${c1}, ${c2})`, minWidth: 6 }}
+                                            initial={{ width: 0 }}
+                                            animate={{ width: `${Math.max(pct, 1)}%` }}
+                                            transition={{ duration: 0.8, delay: 0.1 + i * 0.08, ease: [0.32, 0.72, 0, 1] }}
+                                          />
+                                        </div>
+                                        <span className="w-9 flex-shrink-0 text-right text-[11px] font-semibold" style={{ color: c1 }}>
+                                          {pct < 1 ? '<1' : Math.round(pct)}%
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </>
+                        )
+                      })()}
+                    </div>
                   </DashReorderCard>
                 )
               }
@@ -1091,7 +1131,7 @@ export function Dashboard({ onNavigateToTab }: DashboardProps) {
               return null
           }
         })}
-      </Reorder.Group>
+      </div>
 
       {/* Empty State - only show if truly nothing exists */}
       {safeTransactions.length === 0 && safeAssets.length === 0 && safeBills.length === 0 && safeGoals.length === 0 && (
@@ -1305,7 +1345,7 @@ function CashCardInteractive({ availableCash, liquidAssets, monthlyExpenses, mon
                `🚨 Only ${runwayDays} days of runway`}
             </p>
           </div>
-          <DollarSign className={cn(
+          <CurrencyIcon className={cn(
             "w-7 h-7",
             cashStatus === 'healthy' ? 'text-emerald-500' :
             cashStatus === 'warning' ? 'text-amber-500' : 'text-red-500'
@@ -1352,50 +1392,71 @@ function CashCardInteractive({ availableCash, liquidAssets, monthlyExpenses, mon
   )
 }
 
-// Dashboard reorderable card — long-press to drag (works on mobile + desktop)
-function DashReorderCard({ cardId, children }: { cardId: DashCardId; children: React.ReactNode }) {
-  const [isDragActive, setIsDragActive] = React.useState(false)
-  const longPressTimer = React.useRef<NodeJS.Timeout | null>(null)
-  const itemRef = React.useRef<HTMLDivElement>(null)
+// Cards are reordered from the Customize panel, not by dragging on Home.
+function DashReorderCard({ children }: { cardId: DashCardId; children: React.ReactNode }) {
+  return <div>{children}</div>
+}
 
-  const startLongPress = () => {
-    longPressTimer.current = setTimeout(() => {
-      setIsDragActive(true)
-      // Haptic feedback on supported devices
-      if (navigator.vibrate) navigator.vibrate(30)
-    }, 400)
-  }
-
-  const cancelLongPress = () => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current)
-      longPressTimer.current = null
-    }
-  }
-
-  const endDrag = () => {
-    cancelLongPress()
-    setIsDragActive(false)
-  }
-
+/** One draggable row in the Customize panel: grip handle -> icon -> name -> switch. */
+function CustomizeCardRow({
+  card,
+  on,
+  onToggle,
+}: {
+  card: (typeof DASH_CARD_META)[number]
+  on: boolean
+  onToggle: () => void
+}) {
+  const controls = useDragControls()
+  const [dragging, setDragging] = React.useState(false)
   return (
     <Reorder.Item
-      value={cardId}
-      dragListener={isDragActive}
-      className={isDragActive ? "cursor-grabbing z-50 relative" : ""}
-      style={{ touchAction: isDragActive ? 'none' : 'pan-y' }}
-      whileDrag={{ scale: 1.02, boxShadow: '0 8px 24px rgba(0,0,0,0.15)' }}
-      transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-      onPointerDown={startLongPress}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onDragEnd={endDrag}
-      ref={itemRef}
+      value={card.id}
+      dragListener={false}
+      dragControls={controls}
+      onDragStart={() => {
+        setDragging(true)
+        if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15)
+      }}
+      onDragEnd={() => setDragging(false)}
+      whileDrag={{ scale: 1.02, boxShadow: '0 12px 28px rgba(76,63,214,0.18)', zIndex: 10 }}
+      transition={{ type: 'spring', damping: 28, stiffness: 340 }}
+      className={cn('relative flex min-h-[60px] items-center gap-3 bg-card py-2.5 pl-1.5 pr-4', dragging && 'rounded-2xl')}
     >
-      {isDragActive && (
-        <div className="absolute inset-0 rounded-2xl border-2 border-dashed border-ring/40 pointer-events-none z-10" />
-      )}
-      {children}
+      <button
+        type="button"
+        aria-label={`Drag to move ${card.label}`}
+        onPointerDown={(e) => { e.preventDefault(); controls.start(e) }}
+        className="flex h-11 w-8 flex-shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted-foreground/70 hover:bg-secondary hover:text-foreground active:cursor-grabbing"
+      >
+        <GripVertical className="h-[18px] w-[18px]" strokeWidth={2} />
+      </button>
+      <span
+        className={cn('flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[12px] transition-opacity', !on && 'opacity-40')}
+        style={{ backgroundColor: `${card.color}1f` }}
+      >
+        <card.icon className="h-[18px] w-[18px]" style={{ color: card.color }} strokeWidth={2.1} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={cn('block text-[14px] font-semibold', on ? 'text-foreground' : 'text-muted-foreground')}>{card.label}</span>
+        <span className="block truncate text-[11.5px] text-muted-foreground">{card.desc}</span>
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={`Show ${card.label} on Home`}
+        onClick={onToggle}
+        className="flex h-11 flex-shrink-0 items-center"
+      >
+        <span className={cn('relative block h-6 w-11 rounded-full transition-colors', on ? 'bg-primary' : 'bg-muted-foreground/30')}>
+          <motion.span
+            className="absolute left-0 top-0.5 block h-5 w-5 rounded-full bg-white shadow-sm"
+            animate={{ x: on ? 22 : 2 }}
+            transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+          />
+        </span>
+      </button>
     </Reorder.Item>
   )
 }

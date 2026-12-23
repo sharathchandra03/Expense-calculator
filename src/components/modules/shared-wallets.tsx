@@ -1,5 +1,6 @@
 'use client'
 
+import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -14,7 +15,7 @@ import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Plus, X, Check, Users, Trash2, ChevronLeft, UserPlus,
-  Receipt, ArrowRight, Copy, Wallet, Scale,
+  ArrowRight, Copy, Wallet, Scale,
 } from 'lucide-react'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Select } from '@/components/ui/select'
@@ -391,7 +392,7 @@ function WalletDetail({ wallet, onBack }: { wallet: SharedWallet; onBack: () => 
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-secondary">
-                  <Receipt className="w-4 h-4 text-muted-foreground" />
+                  <CurrencyReceiptIcon className="w-4 h-4 text-muted-foreground" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground truncate">{tx.description || tx.category || 'Expense'}</p>
@@ -419,7 +420,7 @@ function WalletDetail({ wallet, onBack }: { wallet: SharedWallet; onBack: () => 
           </div>
         )) : (
           <div className="text-center py-6 rounded-2xl bg-secondary/20 border border-dashed border-border/50">
-            <Receipt className="w-6 h-6 text-muted-foreground/30 mx-auto mb-2" />
+            <CurrencyReceiptIcon className="w-6 h-6 text-muted-foreground/30 mx-auto mb-2" />
             <p className="text-xs text-muted-foreground">No expenses logged yet</p>
           </div>
         )}

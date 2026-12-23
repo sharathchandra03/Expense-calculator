@@ -32,6 +32,7 @@ import { AddAccountSheet } from '@/components/modules/account-manager'
 import { AccountSelect } from '@/components/ui/account-select'
 import { LendingService } from '@/services/LendingService'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 // Validation schemas
 const transactionSchema = z.object({
@@ -93,6 +94,8 @@ interface QuickAddModalProps {
   isOpen: boolean
   onClose: () => void
   onNavigateToTab?: (tab: string) => void
+  /** Which Expense / Income / Transfer tab to show when the sheet opens. */
+  initialMode?: PrimaryMode
 }
 
 // Accent colors mirror the reference: orange (expense), lime (income), blue (transfer)
@@ -123,7 +126,7 @@ const MORE_TO_ADD: { key: 'planned' | 'lending' | 'asset' | 'bill' | 'goal'; lab
 
 export const SUGGESTED_TAGS = ['vacation 🏝️', 'amazon 📦', 'business']
 
-export function QuickAddModal({ isOpen, onClose, onNavigateToTab }: QuickAddModalProps) {
+export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 'expense' }: QuickAddModalProps) {
   // step: 'transaction' = the Expense/Income/Transfer screen (default when + is tapped)
   //       'select' = grid of the other record types (lending/asset/bill/goal)
   //       'form' = one of the other record forms
@@ -132,6 +135,10 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab }: QuickAddModa
   const [step, setStep] = useState<'transaction' | 'select' | 'form' | 'planned'>('transaction')
   const [submitted, setSubmitted] = useState(false)
   const accounts = useLiveQuery(() => db.accounts.toArray()) || []
+  // Open on the requested tab (Home's Transfer / Add Funds buttons pre-select one).
+  useEffect(() => {
+    if (isOpen) setPrimary(initialMode)
+  }, [isOpen, initialMode])
 
   const getCurrentTime = () => {
     const now = new Date()
@@ -759,30 +766,18 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
 
       <div className="flex-1 overflow-y-auto px-5 pb-32">
         {/* Segmented tabs */}
-        <div className="grid grid-cols-3 rounded-full bg-secondary/70 p-1 mb-6">
-          {(['expense', 'income', 'transfer'] as PrimaryMode[]).map((t) => {
-            const active = primary === t
-            return (
-              <button
-                key={t}
-                onClick={() => setPrimary(t)}
-                className={cn(
-                  'relative h-10 rounded-full text-[14px] font-semibold capitalize transition-colors',
-                  active ? 'text-foreground' : 'text-muted-foreground'
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="tx-tab"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-full bg-background shadow-sm"
-                  />
-                )}
-                <span className="relative z-10">{t}</span>
-              </button>
-            )
-          })}
-        </div>
+        <SegmentedControl
+          ariaLabel="Transaction type"
+          size="lg"
+          className="mb-6"
+          value={primary}
+          onChange={setPrimary}
+          options={[
+            { value: 'expense' as PrimaryMode, label: 'Expense', color: '#f59e0b' },
+            { value: 'income' as PrimaryMode, label: 'Income', color: '#22c55e' },
+            { value: 'transfer' as PrimaryMode, label: 'Transfer', color: '#0ea5e9' },
+          ]}
+        />
 
         {/* Date + Time row */}
         <div className="flex items-center justify-between mb-6">

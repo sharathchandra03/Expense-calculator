@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* dark: utilities follow the app theme (.dark on <html>), not the OS setting */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-background: var(--background);
@@ -26,6 +28,8 @@
   --color-destructive-foreground: var(--destructive-foreground);
 
   --color-border: var(--border);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
   --color-input: var(--input);
   --color-ring: var(--ring);
 
@@ -145,6 +149,8 @@
   }
 
   .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .safe-top { padding-top: env(safe-area-inset-top, 0px); }
+  .safe-area-launch-bottom { bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); }
   .overflow-y-auto { -webkit-overflow-scrolling: touch; }
   button, [role="button"] { -webkit-user-select: none; user-select: none; }
 

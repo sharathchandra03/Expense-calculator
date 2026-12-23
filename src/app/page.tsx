@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import { seedDatabaseIfEmpty } from '@/db/schema'
+import { AppLaunch } from '@/components/layout/app-launch'
 import { BottomNav, TabType } from '@/components/layout/bottom-nav'
 import { Dashboard } from '@/components/modules/dashboard'
 import { RecurringTransactionService } from '@/services/RecurringTransactionService'
@@ -52,16 +53,25 @@ const CalendarViewPage = dynamic(() => import('@/components/modules/calendar-vie
 const CustomView = dynamic(() => import('@/components/modules/custom-view').then(m => ({ default: m.CustomView })), { ssr: false, ...LOADING })
 const PlannedPayments = dynamic(() => import('@/components/modules/planned-payments').then(m => ({ default: m.PlannedPayments })), { ssr: false, ...LOADING })
 const ConnectAccounts = dynamic(() => import('@/components/modules/connect-accounts').then(m => ({ default: m.ConnectAccounts })), { ssr: false, ...LOADING })
+const WalletScreen = dynamic(() => import('@/components/modules/wallet-screen').then(m => ({ default: m.WalletScreen })), { ssr: false, ...LOADING })
+const InsightsScreen = dynamic(() => import('@/components/modules/insights-screen').then(m => ({ default: m.InsightsScreen })), { ssr: false, ...LOADING })
 const Statistics = dynamic(() => import('@/components/modules/statistics').then(m => ({ default: m.Statistics })), { ssr: false, ...LOADING })
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard')
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false)
+  const [quickAddMode, setQuickAddMode] = useState<'expense' | 'income' | 'transfer'>('expense')
+  const openQuickAdd = (mode: 'expense' | 'income' | 'transfer' = 'expense') => {
+    setQuickAddMode(mode)
+    setIsQuickAddOpen(true)
+  }
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isBackupOpen, setIsBackupOpen] = useState(false)
   const [backupVersion, setBackupVersion] = useState(0)
   const [isFirstTime, setIsFirstTime] = useState(true)
   const [dbReady, setDbReady] = useState(false)
+  const [launchDone, setLaunchDone] = useState(false)
+  const handleLaunchComplete = React.useCallback(() => setLaunchDone(true), [])
   const [isUpdating, setIsUpdating] = useState(false)
   const scrollRef = React.useRef<HTMLDivElement>(null)
 
@@ -240,52 +250,18 @@ export default function Home() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  if (!dbReady) {
-    return (
-      <div className="min-h-screen flex flex-1 items-center justify-center bg-background text-foreground">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.94 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
-          className="flex flex-col items-center space-y-5"
-        >
-          <div className="relative">
-            {/* Soft brand glow */}
-            <div className="absolute inset-0 rounded-3xl bg-[#6d5efc]/25 blur-2xl animate-pulse" />
-            <motion.img
-              src="/app-assets/pennyflow-logo.png"
-              alt="PennyFlow"
-              className="relative w-16 h-16 rounded-3xl object-contain"
-              animate={{ y: [0, -6, 0] }}
-              transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-            />
-          </div>
-          {/* Progress track */}
-          <div className="w-28 h-1 rounded-full bg-secondary overflow-hidden">
-            <motion.div
-              className="h-full rounded-full bg-gradient-to-r from-[#6d5efc] to-[#a78bfa]"
-              initial={{ x: '-100%' }}
-              animate={{ x: ['-100%', '100%'] }}
-              transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
-              style={{ width: '60%' }}
-            />
-          </div>
-          <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-[0.2em]">
-            PennyFlow
-          </p>
-        </motion.div>
-      </div>
-    )
-  }
-
   // Active module renderer
   const renderModule = () => {
     try {
       switch (activeTab) {
         case 'dashboard':
-          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAdd={openQuickAdd} />
+        case 'wallet':
+          return <WalletScreen key="wallet" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={openQuickAdd} onSearch={() => setIsSearchOpen(true)} />
+        case 'insights':
+          return <InsightsScreen key="insights" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'ledger':
-          return <TransactionsLedger key="ledger" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <TransactionsLedger key="ledger" onNavigateToTab={(tab) => handleTabChange(tab as any)} onQuickAdd={() => openQuickAdd()} />
         case 'accounts':
           return <AccountManager key="accounts" />
         case 'analytics':
@@ -338,7 +314,7 @@ export default function Home() {
         case 'more':
           return <MorePage key="more" onNavigateToTab={(tab) => handleTabChange(tab)} onBackupClick={() => setIsBackupOpen(true)} backupVersion={backupVersion} />
         case 'dayview':
-          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAddClick={() => setIsQuickAddOpen(true)} />
+          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAddClick={() => openQuickAdd()} />
         case 'calendarview':
           return <CalendarViewPage key="calendarview" onNavigateToTab={(tab) => handleTabChange(tab)} />
         case 'customview':
@@ -348,7 +324,7 @@ export default function Home() {
         case 'connect':
           return <ConnectAccounts key="connect" />
         default:
-          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAdd={openQuickAdd} />
       }
     } catch (error) {
       console.error('Error rendering module:', error)
@@ -367,15 +343,15 @@ export default function Home() {
   }
 
   // Dashboard has its own full-bleed purple hero; other modules get standard padding
-  const isDashboard = activeTab === 'dashboard'
+  const isDashboard = activeTab === 'dashboard' || activeTab === 'wallet'
 
   return (
-    <div className="min-h-screen bg-[#e8e8ec] dark:bg-[#050505] flex items-center justify-center p-0 md:p-6">
+    <div className="min-h-screen bg-[#e9ebef] dark:bg-[#050505] flex items-center justify-center p-0 md:p-6">
       {/* Desktop phone frame / Mobile fullbleed */}
-      <div className="w-full h-[100dvh] md:h-[860px] md:max-w-[400px] md:rounded-[2.5rem] bg-background text-foreground md:shadow-elevated overflow-hidden relative flex flex-col">
+      <div className="w-full h-[100dvh] md:h-[860px] md:max-w-[400px] md:rounded-[2.25rem] bg-background text-foreground md:shadow-elevated overflow-hidden relative flex flex-col">
 
         {/* Scrollable content area */}
-        <div ref={scrollRef} className="flex-1 w-full overflow-y-auto pb-28 bg-background">
+        <div ref={scrollRef} className="no-scrollbar flex-1 w-full overflow-y-auto overflow-x-hidden pb-24 bg-background safe-top">
           <AnimatePresence mode="popLayout">
             <motion.div
               key={activeTab}
@@ -386,7 +362,7 @@ export default function Home() {
               className={cn("w-full", !isDashboard && "px-5 pt-6")}
             >
               <ErrorBoundary key={activeTab} onReset={() => handleTabChange('dashboard')}>
-                {renderModule()}
+                {dbReady ? renderModule() : null}
               </ErrorBoundary>
             </motion.div>
           </AnimatePresence>
@@ -396,12 +372,13 @@ export default function Home() {
         <BottomNav
           activeTab={activeTab}
           setActiveTab={handleTabChange}
-          onQuickAddClick={() => setIsQuickAddOpen(true)}
+          onQuickAddClick={() => openQuickAdd()}
         />
 
         {/* Global Quick Add Dialog */}
         <QuickAddModal
           isOpen={isQuickAddOpen}
+          initialMode={quickAddMode}
           onClose={() => setIsQuickAddOpen(false)}
           onNavigateToTab={(tab) => { setIsQuickAddOpen(false); handleTabChange(tab as TabType) }}
         />
@@ -421,10 +398,14 @@ export default function Home() {
 
         {/* Onboarding Tutorial */}
         <Onboarding
-          isFirstTime={isFirstTime}
+          isFirstTime={isFirstTime && launchDone}
           onComplete={() => setIsFirstTime(false)}
         />
 
+        {/* Branded cold-launch overlay; stays up until the DB is ready and the intro has played */}
+        <AnimatePresence>
+          {!launchDone && <AppLaunch key="launch" ready={dbReady} onComplete={handleLaunchComplete} />}
+        </AnimatePresence>
         {/* App-update toast: shown briefly before the tab reloads into the new version */}
         <AnimatePresence>
           {isUpdating && (

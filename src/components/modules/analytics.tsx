@@ -4,17 +4,20 @@ import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
-import { motion } from 'framer-motion'
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin } from 'lucide-react'
+import { ProfileAvatar, SectionHeader, useProfileIdentity } from '@/components/ui/fintech'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
+import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ *
  * Types & constants
  * ------------------------------------------------------------------ */
-type Period = 'week' | 'month' | 'year' | 'custom'
-type CatMode = 'spending' | 'income'
+type Period = 'week' | 'month' | 'year' | 'all' | 'custom'
+type CatMode = 'spending' | 'income' | 'daily'
 type PayMode = 'spending' | 'income' | 'transfers'
 
 /* Picks a font-size class based on the length of the formatted amount string,
@@ -36,6 +39,9 @@ const toYMD = (d: Date) => {
   return `${y}-${m}-${day}`
 }
 
+const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const BREAKDOWN_COLORS = ['#6d5efc', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899']
+
 const startOfWeek = (d: Date) => {
   const x = new Date(d)
   const day = (x.getDay() + 6) % 7 // Monday = 0
@@ -44,12 +50,82 @@ const startOfWeek = (d: Date) => {
   return x
 }
 
+const PAY_ICONS: Record<string, { Icon: React.ElementType; color: string; plural: string; singular: string }> = {
+  cash: { Icon: Banknote, color: '#10b981', plural: 'Cash', singular: 'Cash' },
+  bank: { Icon: Landmark, color: '#6366f1', plural: 'Bank accounts', singular: 'Bank account' },
+  card: { Icon: CreditCard, color: '#d946ef', plural: 'Credit cards', singular: 'Credit card' },
+  wallet: { Icon: Wallet, color: '#f59e0b', plural: 'Wallets', singular: 'Wallet' },
+  investment: { Icon: TrendingUp, color: '#0ea5e9', plural: 'Investments', singular: 'Investment' },
+  crypto: { Icon: Bitcoin, color: '#eab308', plural: 'Crypto', singular: 'Crypto' },
+}
+function PayModeIcon({ type, size = 'lg' }: { type: string; size?: 'lg' | 'sm' }) {
+  const { Icon, color } = PAY_ICONS[type] ?? PAY_ICONS.cash
+  return (
+    <div
+      className={cn('flex flex-shrink-0 items-center justify-center', size === 'lg' ? 'h-11 w-11 rounded-2xl' : 'h-8 w-8 rounded-xl')}
+      style={{ background: `color-mix(in srgb, ${color} 15%, transparent)`, color }}
+    >
+      <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-4 w-4'} strokeWidth={2.2} />
+    </div>
+  )
+}
+/** One group of payment modes (same account type) with a total and an optional breakdown dropdown. */
+function PayModeGroup({ group, total }: { group: { type: string; value: number; items: { name: string; value: number }[] }; total: number }) {
+  const [open, setOpen] = useState(false)
+  const meta = PAY_ICONS[group.type] ?? PAY_ICONS.cash
+  const multi = group.items.length > 1
+  const share = total > 0 ? (group.value / total) * 100 : 0
+  const label = multi ? meta.plural : group.items[0]?.name ?? meta.singular
+  const Row = multi ? 'button' : 'div'
+  return (
+    <div className="border-b border-border/40 last:border-0">
+      <Row
+        {...(multi ? { type: 'button' as const, onClick: () => setOpen(o => !o), 'aria-expanded': open } : {})}
+        className="flex w-full items-center gap-3 py-3 text-left"
+      >
+        <PayModeIcon type={group.type} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[15px] font-semibold text-foreground">{label}</p>
+          <p className="truncate text-[11.5px] text-muted-foreground">
+            {multi ? `${group.items.length} accounts · ` : ''}{Math.round(share)}% of total
+          </p>
+        </div>
+        <span className="flex-shrink-0 text-[15px] font-extrabold tabular-nums text-foreground">{formatCurrency(group.value)}</span>
+        {multi && <ChevronDown className={cn('h-4 w-4 flex-shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')} />}
+      </Row>
+      <AnimatePresence initial={false}>
+        {multi && open && (
+          <motion.ul
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+            className="mb-3 ml-[22px] overflow-hidden border-l-2 pl-4"
+            style={{ borderColor: `color-mix(in srgb, ${meta.color} 30%, transparent)` }}
+          >
+            {group.items.map(it => (
+              <li key={it.name} className="flex items-center gap-2 py-2">
+                <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ background: meta.color }} />
+                <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">{it.name}</span>
+                <span className="flex-shrink-0 text-[14px] font-bold tabular-nums text-foreground">{formatCurrency(it.value)}</span>
+              </li>
+            ))}
+          </motion.ul>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
 /* ------------------------------------------------------------------ *
  * Component
  * ------------------------------------------------------------------ */
 export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budgets') => void } = {}) {
+  const { displayName, avatar } = useProfileIdentity()
   const [period, setPeriod] = useState<Period>('month')
+  const [selectedDay, setSelectedDay] = useState<number | null>(null)
   const [anchor, setAnchor] = useState(() => new Date())
+  // Direction of the last ‹ / › tap, so the period label slides the matching way.
+  const [navDir, setNavDir] = useState<1 | -1>(1)
   const [customRange, setCustomRange] = useState(() => {
     const now = new Date()
     const start = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -87,14 +163,21 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
       const end = new Date(customRange.end + 'T23:59:59')
       return { start, end }
     }
+    if (period === 'all') {
+      const end = new Date(); end.setHours(23, 59, 59, 999)
+      const first = safeTx.reduce((min, t) => (t.date < min ? t.date : min), toYMD(end))
+      return { start: new Date(first + 'T00:00:00'), end }
+    }
     // month
     const start = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
     const end = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0, 23, 59, 59, 999)
     return { start, end }
-  }, [period, anchor, customRange])
+  }, [period, anchor, customRange, safeTx])
 
   /* ---- Navigation ---- */
   const navigate = (dir: -1 | 1) => {
+    if (period === 'all' || period === 'custom') return
+    setNavDir(dir)
     setAnchor(prev => {
       const d = new Date(prev)
       if (period === 'week') d.setDate(d.getDate() + dir * 7)
@@ -114,6 +197,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
       return sameMonth ? `${s.getDate()} – ${eFmt}` : `${sFmt} – ${eFmt}`
     }
     if (period === 'year') return String(anchor.getFullYear())
+    if (period === 'all') return 'All time'
     if (period === 'custom') {
       const s = new Date(customRange.start + 'T00:00:00')
       const e = new Date(customRange.end + 'T00:00:00')
@@ -139,6 +223,56 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     const income = incomeTx.reduce((s, t) => s + t.amount, 0)
     return { spending, income, net: income - spending }
   }, [spendingTx, incomeTx])
+
+  /* ---- Previous period (same length, directly before) for the % change and ghost bars ---- */
+  const prevRange = React.useMemo(() => {
+    if (period === 'all') return null
+    const start = new Date(range.start)
+    const end = new Date(range.end)
+    if (period === 'week') { start.setDate(start.getDate() - 7); end.setDate(end.getDate() - 7) }
+    else if (period === 'month') {
+      return {
+        start: new Date(range.start.getFullYear(), range.start.getMonth() - 1, 1),
+        end: new Date(range.start.getFullYear(), range.start.getMonth(), 0, 23, 59, 59, 999),
+      }
+    } else if (period === 'year') {
+      return {
+        start: new Date(range.start.getFullYear() - 1, 0, 1),
+        end: new Date(range.start.getFullYear() - 1, 11, 31, 23, 59, 59, 999),
+      }
+    } else {
+      const len = range.end.getTime() - range.start.getTime()
+      return { start: new Date(range.start.getTime() - len - 1), end: new Date(range.start.getTime() - 1) }
+    }
+    return { start, end }
+  }, [period, range])
+
+  const prevSpendingTx = React.useMemo(() => {
+    if (!prevRange) return []
+    return safeTx.filter(t => {
+      if (t.type !== 'expense') return false
+      const d = new Date(t.date + 'T00:00:00')
+      return d >= prevRange.start && d <= prevRange.end
+    })
+  }, [safeTx, prevRange])
+
+  const changePct = React.useMemo(() => {
+    if (!prevRange) return null
+    const prev = prevSpendingTx.reduce((s, t) => s + t.amount, 0)
+    if (prev <= 0) return null
+    return ((summary.spending - prev) / prev) * 100
+  }, [prevRange, prevSpendingTx, summary.spending])
+
+  /* ---- Daily spending by weekday (Mon–Sun) ---- */
+  const weekdayData = React.useMemo(() => {
+    const cur = Array(7).fill(0) as number[]
+    const prev = Array(7).fill(0) as number[]
+    const idx = (ymdStr: string) => (new Date(ymdStr + 'T00:00:00').getDay() + 6) % 7
+    spendingTx.forEach(t => { cur[idx(t.date)] += t.amount })
+    prevSpendingTx.forEach(t => { prev[idx(t.date)] += t.amount })
+    const max = Math.max(...cur, ...prev, 1)
+    return { cur, prev, max }
+  }, [spendingTx, prevSpendingTx])
 
   /* ---- Days in the selected range (for per-day averages) ---- */
   const daysInRange = React.useMemo(() => {
@@ -197,7 +331,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   }, [safeBudgets, safeTx, range, today])
   /* ---- Categories (donut + ranked list) ---- */
   const categoryData = React.useMemo(() => {
-    const src = catMode === 'spending' ? spendingTx : incomeTx
+    const src = catMode === 'income' ? incomeTx : spendingTx
     const total = src.reduce((s, t) => s + t.amount, 0)
     const map: Record<string, number> = {}
     src.forEach(t => { map[t.category] = (map[t.category] || 0) + t.amount })
@@ -214,13 +348,22 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     else if (payMode === 'income') src = periodTx.filter(t => t.type === 'income' && t.category !== 'Transfer')
     else src = periodTx.filter(t => t.category === 'Transfer')
 
-    const map: Record<string, number> = {}
+    const map: Record<string, { value: number; type: string }> = {}
     src.forEach(t => {
       const acct = safeAccounts.find(a => a.id === t.accountId)
       const name = acct?.name || 'Cash'
-      map[name] = (map[name] || 0) + t.amount
+      map[name] = map[name] || { value: 0, type: acct?.type || 'cash' }
+      map[name].value += t.amount
     })
-    return Object.entries(map).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value)
+    const groups: Record<string, { type: string; value: number; items: { name: string; value: number }[] }> = {}
+    Object.entries(map).forEach(([name, m]) => {
+      const g = (groups[m.type] = groups[m.type] || { type: m.type, value: 0, items: [] })
+      g.value += m.value
+      g.items.push({ name, value: m.value })
+    })
+    return Object.values(groups)
+      .map(g => ({ ...g, items: g.items.sort((a, b) => b.value - a.value) }))
+      .sort((a, b) => b.value - a.value)
   }, [periodTx, payMode, safeAccounts])
 
   /* ---- Stats (averages recompute per period) ---- */
@@ -232,138 +375,175 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     return { spendPerDay, spendPerTx, incomePerDay, incomePerTx }
   }, [summary, daysInRange, spendingTx.length, incomeTx.length])
 
-  /* ---- CSV export of the current period ---- */
-  const exportCsv = () => {
-    const rows = [['Date', 'Type', 'Category', 'Amount', 'Account', 'Description']]
-    periodTx
-      .slice()
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .forEach(t => {
-        const acct = safeAccounts.find(a => a.id === t.accountId)
-        rows.push([t.date, t.type, t.category, String(t.amount), acct?.name || '', (t.description || '').replace(/,/g, ' ')])
-      })
-    const csv = rows.map(r => r.join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `analysis-${rangeLabel.replace(/\s+/g, '-').toLowerCase()}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+  const [exportOpen, setExportOpen] = useState(false)
 
   const PERIODS: { key: Period; label: string }[] = [
     { key: 'week', label: 'Week' },
     { key: 'month', label: 'Month' },
     { key: 'year', label: 'Year' },
-    { key: 'custom', label: 'Custom' },
+    { key: 'all', label: 'All' },
   ]
 
   return (
-    <div className="flex flex-col space-y-5 pb-8">
+    <div className="flex flex-col space-y-6 pb-8">
       {/* ===== Header ===== */}
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold tracking-tight text-foreground">Analysis</h1>
-        <button
-          onClick={exportCsv}
-          className="w-10 h-10 rounded-full bg-secondary flex items-center justify-center text-foreground hover:bg-secondary/70 transition-colors"
-          aria-label="Export this period as CSV"
-        >
-          <Download className="w-[18px] h-[18px]" strokeWidth={2.2} />
-        </button>
+        <div className="flex items-center gap-3">
+          <ProfileAvatar name={displayName} avatar={avatar} size={40} />
+          <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Analytics</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setPeriod(p => (p === 'custom' ? 'month' : 'custom'))}
+            className={cn(
+              'flex h-10 w-10 items-center justify-center rounded-full border shadow-card transition-colors',
+              period === 'custom' ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground'
+            )}
+            aria-label="Pick a custom date range"
+            aria-pressed={period === 'custom'}
+          >
+            <CalendarRange className="h-[18px] w-[18px]" strokeWidth={2} />
+          </button>
+          <button
+            onClick={() => setExportOpen(true)}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-card"
+            aria-label="Export transactions"
+          >
+            <Download className="h-[18px] w-[18px]" strokeWidth={2} />
+          </button>
+        </div>
       </div>
 
       {/* ===== Period selector ===== */}
-      <div className="grid grid-cols-4 gap-1 p-1.5 rounded-full bg-secondary/70">
-        {PERIODS.map(p => {
-          const active = period === p.key
-          return (
-            <button
-              key={p.key}
-              onClick={() => setPeriod(p.key)}
-              className={cn(
-                'relative h-9 rounded-full text-[13px] font-bold transition-colors',
-                active ? 'text-foreground' : 'text-muted-foreground'
-              )}
-            >
-              {active && (
-                <motion.span
-                  layoutId="period-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 rounded-full bg-background shadow-sm"
-                />
-              )}
-              <span className="relative z-10">{p.label}</span>
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Period"
+        value={period === 'custom' ? 'custom' : period}
+        onChange={v => setPeriod(v as Period)}
+        options={PERIODS.map(p => ({ value: p.key, label: p.label }))}
+      />
 
-      {/* ===== Period navigator ===== */}
+      {/* ===== Period navigator / custom range ===== */}
       {period === 'custom' ? (
         <RangeCalendar
           start={customRange.start}
           end={customRange.end}
           onChange={(start, end) => setCustomRange({ start, end })}
         />
-      ) : (
-        <div className="rounded-full bg-secondary/40 border border-border/60 flex items-center justify-between px-2 py-2.5">
-          <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full flex items-center justify-center text-foreground hover:bg-secondary transition-colors" aria-label="Previous period">
-            <ChevronLeft className="w-5 h-5" strokeWidth={2.4} />
-          </button>
-          <div className="text-center">
-            <p className="text-[17px] font-extrabold tracking-tight text-foreground leading-tight">{rangeLabel}</p>
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground mt-0.5">
-              {periodTx.length} {periodTx.length === 1 ? 'Transaction' : 'Transactions'}
-            </p>
+      ) : period !== 'all' ? (
+        <div
+          className="relative flex items-center justify-between rounded-[22px] border border-[#dcd6f3] px-2 py-1.5 dark:border-white/10"
+          style={{
+            background: 'linear-gradient(180deg, var(--card) 0%, color-mix(in srgb, var(--secondary) 70%, var(--card)) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.9), 0 1px 2px rgba(36, 26, 82, 0.08), 0 8px 18px -8px rgba(76, 63, 214, 0.28)',
+          }}
+        >
+          <NavArrow dir={-1} onClick={() => navigate(-1)} />
+          <div className="relative h-[42px] min-w-0 flex-1 overflow-hidden">
+            <AnimatePresence initial={false} custom={navDir} mode="popLayout">
+              <motion.div
+                key={rangeLabel}
+                custom={navDir}
+                variants={{
+                  enter: (d: number) => ({ x: d * 40, opacity: 0, filter: 'blur(2px)' }),
+                  center: { x: 0, opacity: 1, filter: 'blur(0px)' },
+                  exit: (d: number) => ({ x: d * -40, opacity: 0, filter: 'blur(2px)' }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 flex flex-col items-center justify-center text-center"
+              >
+                <p className="text-[15px] font-bold leading-tight tracking-tight text-foreground">{rangeLabel}</p>
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                  <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-b from-[#8a7dff] to-[#4c3fd6]" />
+                  {periodTx.length} {periodTx.length === 1 ? 'transaction' : 'transactions'}
+                </p>
+              </motion.div>
+            </AnimatePresence>
           </div>
-          <button onClick={() => navigate(1)} className="w-10 h-10 rounded-full flex items-center justify-center text-foreground hover:bg-secondary transition-colors" aria-label="Next period">
-            <ChevronRight className="w-5 h-5" strokeWidth={2.4} />
-          </button>
+          <NavArrow dir={1} onClick={() => navigate(1)} />
         </div>
-      )}
+      ) : null}
 
-      {/* ===== Spending / Income summary ===== */}
-      <div className="relative rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card overflow-hidden">
-        {/* soft color glows */}
-        <div className="pointer-events-none absolute -top-10 -left-10 w-40 h-40 rounded-full bg-negative/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-10 -right-10 w-40 h-40 rounded-full bg-positive/10 blur-3xl" />
+      {/* ===== Total spent (centred hero) + Income / Net / Budget ===== */}
+      <section
+        className="relative overflow-hidden rounded-[24px] border border-border bg-card px-5 pb-5 pt-6 shadow-card"
+        aria-label="Spending summary"
+      >
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-primary/10 to-transparent" />
+        <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-[#a78bfa]/20 blur-2xl" />
+
+        <div className="relative flex flex-col items-center text-center">
+          <p className="text-[12.5px] font-medium text-muted-foreground">
+            Total Spent {({ week: 'this Week', month: 'this Month', year: 'this Year', all: 'in All Time', custom: 'in this Range' } as Record<Period, string>)[period]}
+          </p>
+          {(() => {
+            const spendStr = formatCurrency(summary.spending)
+            const sizeCls = spendStr.length <= 11 ? 'text-[36px]' : spendStr.length <= 14 ? 'text-[30px]' : spendStr.length <= 17 ? 'text-[25px]' : 'text-[20px]'
+            return (
+              <p className={cn('mt-1 whitespace-nowrap font-bold leading-tight tracking-tight text-foreground tabular-nums', sizeCls)}>{spendStr}</p>
+            )
+          })()}
+          {changePct !== null ? (
+            <span
+              className={cn(
+                'mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold',
+                changePct > 0 ? 'bg-negative/10 text-negative' : 'bg-positive/10 text-positive'
+              )}
+            >
+              {changePct > 0 ? <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.4} /> : <ArrowDownRight className="h-3.5 w-3.5" strokeWidth={2.4} />}
+              {Math.abs(changePct).toFixed(1)}% {changePct > 0 ? 'more' : 'less'} than last {period === 'custom' ? 'period' : period}
+            </span>
+          ) : (
+            <span className="mt-2 inline-flex rounded-full bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
+              {periodTx.length} {periodTx.length === 1 ? 'transaction' : 'transactions'}
+            </span>
+          )}
+        </div>
+
+        {/* Income | Net balance: open two-column split, no boxes */}
         {(() => {
-          const spendStr = formatCurrency(summary.spending)
-          const incomeStr = formatCurrency(summary.income)
-          // Size both numbers off the longer string so they stay visually balanced
-          const sizeClass = amountSizeClass(spendStr.length >= incomeStr.length ? spendStr : incomeStr)
+          const income = formatCurrency(summary.income)
+          const net = `${summary.net < 0 ? '-' : ''}${formatCurrency(Math.abs(summary.net))}`
+          const longest = Math.max(income.length, net.length)
+          const size = longest <= 11 ? 'text-[19px]' : longest <= 13 ? 'text-[17px]' : longest <= 15 ? 'text-[15px]' : 'text-[13px]'
+          const netPos = summary.net >= 0
+          const cols = [
+            { label: 'Income', value: income, icon: ArrowDownRight, dot: 'bg-positive/12 text-positive', fg: 'text-positive' },
+            { label: 'Net balance', value: net, icon: Wallet, dot: netPos ? 'bg-primary/12 text-primary' : 'bg-negative/12 text-negative', fg: netPos ? 'text-primary' : 'text-negative' },
+          ]
           return (
-            <div className="relative flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-negative">Spending</p>
-                <p className={cn('font-bold tracking-tight text-foreground mt-1 tabular-nums truncate', sizeClass)}>{spendStr}</p>
-              </div>
-              <div className="min-w-0 flex-1 text-right">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-positive">Income</p>
-                <p className={cn('font-bold tracking-tight text-foreground mt-1 tabular-nums truncate', sizeClass)}>{incomeStr}</p>
-              </div>
+            <div className="relative mt-6 grid grid-cols-2 border-t border-border pt-5">
+              <div className="pointer-events-none absolute bottom-1 left-1/2 top-5 w-px -translate-x-1/2 bg-border" />
+              {cols.map(c => (
+                <div key={c.label} className="flex min-w-0 flex-col items-center px-2 text-center">
+                  <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
+                    <span className={cn('flex h-5 w-5 items-center justify-center rounded-full', c.dot)}>
+                      <c.icon className="h-3 w-3" strokeWidth={2.6} />
+                    </span>
+                    {c.label}
+                  </span>
+                  <p className={cn('mt-1.5 whitespace-nowrap font-bold leading-tight tracking-tight tabular-nums', size, c.fg)} title={c.value}>
+                    {c.value}
+                  </p>
+                </div>
+              ))}
             </div>
           )
         })()}
-        <div className="relative mt-5 flex items-center justify-between rounded-2xl bg-secondary/60 px-4 py-3.5">
-          <span className="text-[14px] font-semibold text-muted-foreground">Net Balance</span>
-          <span className={cn('text-[18px] font-extrabold', summary.net >= 0 ? 'text-foreground' : 'text-negative')}>
-            {summary.net < 0 ? '-' : ''}{formatCurrency(Math.abs(summary.net))}
-          </span>
-        </div>
-      </div>
+      </section>
 
       {/* ===== Budget ===== */}
       <div>
-        <h2 className="text-[19px] font-semibold tracking-tight text-foreground mb-3">Budget</h2>
+        <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Budget</h2>
         {budgetData.hasBudget ? (
           <BudgetOverview
             items={budgetData.items}
             onManage={onNavigateToTab ? () => onNavigateToTab('budgets') : undefined}
           />
         ) : (
-          <div className="flex items-center justify-between gap-3 rounded-[1.6rem] border border-dashed border-border bg-card px-4 py-4">
+          <div className="flex items-center justify-between gap-3 rounded-[20px] border border-dashed border-border bg-card px-4 py-4">
             <div className="min-w-0">
               <p className="text-[14px] font-semibold text-foreground">No budget covers these dates</p>
               <p className="mt-0.5 text-[12px] text-muted-foreground">Budgets show up here for the months they cover.</p>
@@ -381,70 +561,111 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
         )}
       </div>
 
-      {/* ===== Categories ===== */}
-      <div>
-        <h2 className="text-[19px] font-semibold tracking-tight text-foreground mb-3">Categories</h2>
-        <div className="rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card space-y-5">
-          {/* Spending / Income toggle */}
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-secondary/70 w-[220px] mx-auto">
-            {(['spending', 'income'] as CatMode[]).map(m => {
-              const active = catMode === m
-              return (
-                <button
-                  key={m}
-                  onClick={() => setCatMode(m)}
-                  className={cn('relative h-8 rounded-full text-[12px] font-bold capitalize transition-colors', active ? 'text-foreground' : 'text-muted-foreground')}
-                >
-                  {active && (
-                    <motion.span layoutId="cat-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-                  )}
-                  <span className="relative z-10">{m}</span>
-                </button>
-              )
-            })}
+      {/* ===== Breakdown ===== */}
+      <section aria-label="Breakdown">
+        <SectionHeader title="Breakdown" />
+        <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
+          <div className="border-b border-border p-2">
+            <SegmentedControl
+              ariaLabel="Breakdown view"
+              size="sm"
+              value={catMode}
+              onChange={setCatMode}
+              options={[
+                { value: 'spending' as CatMode, label: 'Spending', color: '#f43f5e' },
+                { value: 'income' as CatMode, label: 'Income', color: '#10b981' },
+                { value: 'daily' as CatMode, label: 'Daily' },
+              ]}
+            />
           </div>
-
-          <CategoryBreakdown
-            key={catMode}
-            items={categoryData.list.map(c => ({ name: c.name, value: c.value }))}
-            type={catMode === 'spending' ? 'expense' : 'income'}
-            variant="donut"
-            emptyText={`No ${catMode} in this period.`}
-          />
+          <div className="p-4">
+            {catMode === 'daily' ? (
+              <div>
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-medium text-muted-foreground">Spending by day of week</p>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-primary" />Current</span>
+              {prevRange && <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-border" />Previous</span>}
+            </div>
+          </div>
+          <div className="relative mt-4 h-[176px]">
+            {/* grid */}
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+              {[0, 1, 2, 3].map(i => <div key={i} className="h-px w-full bg-border/70" />)}
+            </div>
+            {/* bars */}
+            <div className="relative flex h-full items-end gap-2.5">
+              {WEEKDAY_LABELS.map((_, i) => {
+                const cur = weekdayData.cur[i]
+                const prev = weekdayData.prev[i]
+                const curH = (cur / weekdayData.max) * 100
+                const prevH = (prev / weekdayData.max) * 100
+                const isSel = selectedDay === i
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setSelectedDay(isSel ? null : i)}
+                    aria-label={`${WEEKDAY_LABELS[i]}: ${formatCurrency(cur)}`}
+                    aria-pressed={isSel}
+                    className="relative flex h-full flex-1 items-end justify-center"
+                  >
+                    {prevH > 0 && <div className="absolute bottom-0 w-full rounded-t-[10px] bg-secondary" style={{ height: `${prevH}%` }} />}
+                    <motion.div
+                      className={cn('relative w-full rounded-t-[10px] bg-gradient-to-t from-primary to-[#a78bfa] transition-opacity', selectedDay !== null && !isSel && 'opacity-50')}
+                      initial={{ height: 0 }}
+                      animate={{ height: `${curH}%` }}
+                      transition={{ type: 'spring', stiffness: 220, damping: 26, delay: i * 0.03 }}
+                      style={{ minHeight: cur > 0 ? 4 : 0 }}
+                    />
+                    {isSel && (
+                      <span className="absolute -top-6 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold text-background">
+                        {formatCurrency(cur)}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <div className="mt-2 flex gap-2.5">
+            {WEEKDAY_LABELS.map(d => (
+              <span key={d} className="flex-1 text-center text-[10px] font-medium text-muted-foreground">{d}</span>
+            ))}
+          </div>
+              </div>
+            ) : (
+              <CategoryBreakdown
+                key={catMode}
+                items={categoryData.list.map(c => ({ name: c.name, value: c.value }))}
+                type={catMode === 'spending' ? 'expense' : 'income'}
+                variant="donut"
+                emptyText={`No ${catMode} in this period.`}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      </section>
 
       {/* ===== Payment modes ===== */}
       <div>
-        <h2 className="text-[19px] font-semibold tracking-tight text-foreground mb-3">Payment modes</h2>
-        <div className="rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card space-y-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-secondary/70">
-            {(['spending', 'income', 'transfers'] as PayMode[]).map(m => {
-              const active = payMode === m
-              return (
-                <button
-                  key={m}
-                  onClick={() => setPayMode(m)}
-                  className={cn('relative h-8 rounded-full text-[12px] font-bold capitalize transition-colors', active ? 'text-foreground' : 'text-muted-foreground')}
-                >
-                  {active && (
-                    <motion.span layoutId="pay-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-                  )}
-                  <span className="relative z-10">{m}</span>
-                </button>
-              )
-            })}
-          </div>
+        <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Payment modes</h2>
+        <div className="rounded-[20px] bg-card border border-border/70 p-5 shadow-card space-y-4">
+          <SegmentedControl
+            ariaLabel="Payment modes"
+            size="sm"
+            value={payMode}
+            onChange={setPayMode}
+            options={[
+              { value: 'spending' as PayMode, label: 'Spending', color: '#f43f5e' },
+              { value: 'income' as PayMode, label: 'Income', color: '#10b981' },
+              { value: 'transfers' as PayMode, label: 'Transfers', color: '#0ea5e9' },
+            ]}
+          />
 
           {paymentData.length > 0 ? (
             <div className="space-y-1">
-              {paymentData.map((pm) => (
-                <div key={pm.name} className="flex items-center gap-3 py-2.5 border-b border-border/40 last:border-0">
-                  <div className="w-10 h-10 rounded-2xl bg-positive/10 flex items-center justify-center text-lg flex-shrink-0">💵</div>
-                  <span className="flex-1 text-[15px] font-semibold text-foreground truncate">{pm.name}</span>
-                  <span className="text-[15px] font-extrabold text-foreground flex-shrink-0">{formatCurrency(pm.value)}</span>
-                </div>
-              ))}
+              {paymentData.map(g => <PayModeGroup key={g.type} group={g} total={paymentData.reduce((x, y) => x + y.value, 0)} />)}
             </div>
           ) : (
             <p className="text-center text-[13px] text-muted-foreground py-4">No {payMode} in this period.</p>
@@ -454,8 +675,8 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
 
       {/* ===== Stats ===== */}
       <div>
-        <h2 className="text-[19px] font-semibold tracking-tight text-foreground mb-3">Stats</h2>
-        <div className="rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card space-y-5">
+        <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Stats</h2>
+        <div className="rounded-[20px] bg-card border border-border/70 p-5 shadow-card space-y-5">
           {/* Average spending */}
           <div>
             <p className="text-[12px] font-bold uppercase tracking-wider text-negative mb-3">Average Spending</p>
@@ -487,7 +708,36 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
           </div>
         </div>
       </div>
+      <ExportSheet
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        transactions={safeTx}
+        accounts={safeAccounts}
+        currentRange={{ start: toYMD(range.start), end: toYMD(range.end), label: period === 'all' ? 'All time' : rangeLabel }}
+      />
     </div>
+  )
+}
+
+/* Raised round ‹ / › button that presses down when tapped. */
+function NavArrow({ dir, onClick }: { dir: -1 | 1; onClick: () => void }) {
+  const Icon = dir < 0 ? ChevronLeft : ChevronRight
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      aria-label={dir < 0 ? 'Previous period' : 'Next period'}
+      whileHover={{ y: -1 }}
+      whileTap={{ y: 1, scale: 0.94 }}
+      transition={{ type: 'spring', stiffness: 600, damping: 30 }}
+      className="relative flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-[#d3ccf0] text-[#4c3fd6] dark:border-white/10 dark:text-[#c3b4ff]"
+      style={{
+        background: 'linear-gradient(180deg, var(--card) 0%, color-mix(in srgb, var(--secondary) 75%, var(--card)) 100%)',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,1), 0 1px 2px rgba(36,26,82,0.10), 0 4px 10px -2px rgba(76,63,214,0.25)',
+      }}
+    >
+      <Icon className="h-[18px] w-[18px]" strokeWidth={2.6} />
+    </motion.button>
   )
 }
 
@@ -506,32 +756,29 @@ function RangeCalendar({ start, end, onChange }: { start: string; end: string; o
   // Which endpoint the next tap sets. Starts fresh: the first tap sets a new
   // start date, the next tap sets the end. Then it cycles.
   const [picking, setPicking] = useState<'start' | 'end'>('start')
+  // Day grid, or jump straight to a month / year.
+  const [view, setView] = useState<'day' | 'month' | 'year'>('day')
 
   const year = viewDate.getFullYear()
   const month = viewDate.getMonth()
   const firstDay = new Date(year, month, 1).getDay()
   const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const yearPageStart = year - (year % 12)
 
   const startD = start ? new Date(start + 'T00:00:00') : null
   const endD = end ? new Date(end + 'T00:00:00') : null
+  const now = new Date()
 
   const handleDay = (day: number) => {
     const picked = ymd(year, month, day)
     const pickedD = new Date(picked + 'T00:00:00')
-
     if (picking === 'start') {
-      // Starting a fresh range
       onChange(picked, picked)
       setPicking('end')
       return
     }
-    // picking the end of the current range
-    if (startD && pickedD < startD) {
-      // Picked a date before the start → make it the new start
-      onChange(picked, start)
-    } else {
-      onChange(start, picked)
-    }
+    if (startD && pickedD < startD) onChange(picked, start)
+    else onChange(start, picked)
     setPicking('start')
   }
 
@@ -549,66 +796,186 @@ function RangeCalendar({ start, end, onChange }: { start: string; end: string; o
 
   const fmt = (d: Date | null) => d ? d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
 
+  /* Quick ranges, including "Since <year>" for the last few years. */
+  const todayYMD = toYMD(now)
+  const presets: { label: string; start: string }[] = [
+    { label: 'Last 30 days', start: toYMD(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)) },
+    { label: 'Last 3 months', start: toYMD(new Date(now.getFullYear(), now.getMonth() - 2, 1)) },
+    { label: 'Last 6 months', start: toYMD(new Date(now.getFullYear(), now.getMonth() - 5, 1)) },
+    { label: 'This year', start: toYMD(new Date(now.getFullYear(), 0, 1)) },
+    ...[1, 2, 3].map(n => ({ label: `Since ${now.getFullYear() - n}`, start: toYMD(new Date(now.getFullYear() - n, 0, 1)) })),
+  ]
+  const applyPreset = (from: string) => {
+    onChange(from, todayYMD)
+    setPicking('start')
+    setView('day')
+    setViewDate(new Date(from + 'T00:00:00'))
+  }
+
+  const prev = () => setViewDate(view === 'day' ? new Date(year, month - 1, 1) : new Date(year - (view === 'year' ? 12 : 1), month, 1))
+  const next = () => setViewDate(view === 'day' ? new Date(year, month + 1, 1) : new Date(year + (view === 'year' ? 12 : 1), month, 1))
+  const title = view === 'day' ? `${MONTHS[month]} ${year}` : view === 'month' ? String(year) : `${yearPageStart} – ${yearPageStart + 11}`
+
+  const focusEndpoint = (which: 'start' | 'end') => {
+    setPicking(which)
+    const d = which === 'start' ? startD : endD
+    if (d) setViewDate(new Date(d.getFullYear(), d.getMonth(), 1))
+    setView('day')
+  }
+
   return (
-    <div className="rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card">
-      {/* Selected range summary */}
-      <div className="flex items-center justify-center gap-2 mb-4">
-        <span className={cn('px-3 py-1.5 rounded-full text-[12px] font-bold', picking === 'start' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground')}>
-          {fmt(startD)}
-        </span>
-        <span className="text-muted-foreground text-[13px] font-bold">→</span>
-        <span className={cn('px-3 py-1.5 rounded-full text-[12px] font-bold', picking === 'end' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground')}>
-          {fmt(endD)}
-        </span>
-      </div>
-
-      {/* Month header */}
-      <div className="flex items-center justify-between mb-3">
-        <button type="button" onClick={() => setViewDate(new Date(year, month - 1, 1))} className="w-9 h-9 rounded-full bg-secondary/60 flex items-center justify-center hover:bg-secondary transition-colors">
-          <ChevronLeft className="w-4 h-4" strokeWidth={2.4} />
-        </button>
-        <span className="text-[15px] font-extrabold text-foreground">{MONTHS[month]} {year}</span>
-        <button type="button" onClick={() => setViewDate(new Date(year, month + 1, 1))} className="w-9 h-9 rounded-full bg-secondary/60 flex items-center justify-center hover:bg-secondary transition-colors">
-          <ChevronRight className="w-4 h-4" strokeWidth={2.4} />
-        </button>
-      </div>
-
-      {/* Weekday row */}
-      <div className="grid grid-cols-7 mb-1">
-        {WEEKDAYS.map((wd, i) => (
-          <div key={i} className="text-center text-[11px] font-bold text-muted-foreground py-1">{wd}</div>
+    <div className="rounded-[20px] border border-border/70 bg-card p-5 shadow-card">
+      {/* Selected range: tap either end to change it */}
+      <div className="mb-4 flex items-center justify-center gap-2">
+        {(['start', 'end'] as const).map((which, i) => (
+          <React.Fragment key={which}>
+            {i === 1 && <span className="text-[13px] font-bold text-muted-foreground">→</span>}
+            <button
+              type="button"
+              onClick={() => focusEndpoint(which)}
+              aria-pressed={picking === which}
+              className={cn(
+                'rounded-full px-3 py-1.5 text-[12px] font-bold transition-colors',
+                picking === which ? 'bg-primary text-primary-foreground shadow-fab' : 'bg-secondary text-foreground hover:bg-accent'
+              )}
+            >
+              {fmt(which === 'start' ? startD : endD)}
+            </button>
+          </React.Fragment>
         ))}
       </div>
 
-      {/* Days */}
-      <div className="grid grid-cols-7 gap-y-1">
-        {cells.map((day, idx) => {
-          if (day === null) return <div key={idx} />
-          const s = isStart(day)
-          const e = isEnd(day)
-          const mid = inRange(day)
-          const endpoint = s || e
+      {/* Quick ranges */}
+      <div className="no-scrollbar -mx-5 mb-4 flex gap-2 overflow-x-auto px-5">
+        {presets.map(p => {
+          const on = start === p.start && end === todayYMD
           return (
-            <div key={idx} className={cn('flex justify-center', mid && 'bg-primary/12', s && !e && 'bg-primary/12 rounded-l-full', e && !s && 'bg-primary/12 rounded-r-full')}>
-              <button
-                type="button"
-                onClick={() => handleDay(day)}
-                className={cn(
-                  'w-10 h-10 rounded-full text-[13px] font-semibold flex items-center justify-center transition-all',
-                  endpoint ? 'bg-primary text-primary-foreground shadow-card' : mid ? 'text-primary font-semibold' : 'text-foreground hover:bg-secondary'
-                )}
-              >
-                {day}
-              </button>
-            </div>
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => applyPreset(p.start)}
+              className={cn(
+                'h-8 flex-shrink-0 whitespace-nowrap rounded-full border px-3 text-[12px] font-semibold transition-colors',
+                on ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-secondary'
+              )}
+            >
+              {p.label}
+            </button>
           )
         })}
       </div>
 
-      {/* Footer helper */}
-      <div className="mt-3 pt-3 border-t border-border/60 text-center">
+      {/* Header: tap the title to jump to a month, then a year */}
+      <div className="mb-3 flex items-center justify-between">
+        <button type="button" onClick={prev} aria-label="Previous" className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary/60 transition-colors hover:bg-secondary">
+          <ChevronLeft className="h-4 w-4" strokeWidth={2.4} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setView(v => (v === 'day' ? 'month' : v === 'month' ? 'year' : 'day'))}
+          className="flex items-center gap-1 rounded-full px-3 py-1.5 text-[15px] font-extrabold text-foreground transition-colors hover:bg-secondary"
+          aria-label="Choose month or year"
+        >
+          {title}
+          <ChevronDown className={cn('h-4 w-4 text-primary transition-transform', view !== 'day' && 'rotate-180')} strokeWidth={2.6} />
+        </button>
+        <button type="button" onClick={next} aria-label="Next" className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary/60 transition-colors hover:bg-secondary">
+          <ChevronRight className="h-4 w-4" strokeWidth={2.4} />
+        </button>
+      </div>
+
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={view}
+          initial={{ opacity: 0, scale: 0.97 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.97 }}
+          transition={{ duration: 0.16 }}
+        >
+          {view === 'day' && (
+            <>
+              <div className="mb-1 grid grid-cols-7">
+                {WEEKDAYS.map((wd, i) => (
+                  <div key={i} className="py-1 text-center text-[11px] font-bold text-muted-foreground">{wd}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-y-1">
+                {cells.map((day, idx) => {
+                  if (day === null) return <div key={idx} />
+                  const st = isStart(day)
+                  const en = isEnd(day)
+                  const mid = inRange(day)
+                  const endpoint = st || en
+                  return (
+                    <div key={idx} className={cn('flex justify-center', mid && 'bg-primary/12', st && !en && 'rounded-l-full bg-primary/12', en && !st && 'rounded-r-full bg-primary/12')}>
+                      <button
+                        type="button"
+                        onClick={() => handleDay(day)}
+                        className={cn(
+                          'flex h-10 w-10 items-center justify-center rounded-full text-[13px] font-semibold transition-all',
+                          endpoint ? 'bg-primary text-primary-foreground shadow-card' : mid ? 'font-semibold text-primary' : 'text-foreground hover:bg-secondary'
+                        )}
+                      >
+                        {day}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          {view === 'month' && (
+            <div className="grid grid-cols-3 gap-2">
+              {MONTHS.map((m, i) => {
+                const on = i === month
+                const isNow = i === now.getMonth() && year === now.getFullYear()
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => { setViewDate(new Date(year, i, 1)); setView('day') }}
+                    className={cn(
+                      'h-12 rounded-2xl text-[13.5px] font-semibold transition-colors',
+                      on ? 'bg-primary text-primary-foreground shadow-fab' : isNow ? 'bg-primary/10 text-primary' : 'bg-secondary/50 text-foreground hover:bg-secondary'
+                    )}
+                  >
+                    {m.slice(0, 3)}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {view === 'year' && (
+            <div className="grid grid-cols-3 gap-2">
+              {Array.from({ length: 12 }, (_, i) => yearPageStart + i).map(y => {
+                const on = y === year
+                const isNow = y === now.getFullYear()
+                return (
+                  <button
+                    key={y}
+                    type="button"
+                    onClick={() => { setViewDate(new Date(y, month, 1)); setView('month') }}
+                    className={cn(
+                      'h-12 rounded-2xl text-[13.5px] font-semibold tabular-nums transition-colors',
+                      on ? 'bg-primary text-primary-foreground shadow-fab' : isNow ? 'bg-primary/10 text-primary' : 'bg-secondary/50 text-foreground hover:bg-secondary'
+                    )}
+                  >
+                    {y}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
+
+      <div className="mt-3 border-t border-border/60 pt-3 text-center">
         <p className="text-[12px] text-muted-foreground">
-          {picking === 'start' ? 'Tap to pick a start date' : 'Now pick an end date'}
+          {view !== 'day'
+            ? `Pick a ${view} to jump to`
+            : picking === 'start' ? 'Tap a day to set the start date' : 'Now tap a day to set the end date'}
         </p>
       </div>
     </div>

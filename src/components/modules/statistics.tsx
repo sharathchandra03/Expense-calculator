@@ -10,6 +10,7 @@ import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { Amount } from '@/components/ui/amount'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ *
  * Types & constants
@@ -154,35 +155,15 @@ export function Statistics() {
       </div>
 
       {/* ===== Date range filter (TOP) — 7D / 1M / 6M / 1Y / Custom ===== */}
-      <div className="grid grid-cols-5 gap-1 p-1.5 rounded-full bg-secondary/70">
-        {RANGES.map(r => {
-          const active = range === r.key
-          return (
-            <button
-              key={r.key}
-              onClick={() => setRange(r.key)}
-              className={cn('relative h-9 rounded-full text-[13px] font-bold transition-colors', active ? 'text-foreground' : 'text-muted-foreground')}
-            >
-              {active && (
-                <motion.span layoutId="stat-range-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-              )}
-              <span className="relative z-10">{r.label}</span>
-            </button>
-          )
-        })}
-        <button
-          onClick={() => {
-            setRange('custom')
-            setPicker('start')
-          }}
-          className={cn('relative h-9 rounded-full text-[13px] font-bold transition-colors', isCustom ? 'text-foreground' : 'text-muted-foreground')}
-        >
-          {isCustom && (
-            <motion.span layoutId="stat-range-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-          )}
-          <span className="relative z-10">Custom</span>
-        </button>
-      </div>
+      <SegmentedControl
+        ariaLabel="Date range"
+        value={isCustom ? 'custom' : range}
+        onChange={v => {
+          setRange(v as typeof range)
+          if (v === 'custom') setPicker('start')
+        }}
+        options={[...RANGES.map(r => ({ value: r.key as string, label: r.label })), { value: 'custom', label: 'Custom' }]}
+      />
 
       {/* ===== Custom from/to selector — only when Custom is active ===== */}
       {isCustom && (

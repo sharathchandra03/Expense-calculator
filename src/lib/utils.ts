@@ -39,6 +39,16 @@ function getActiveCurrency(): string {
 /** Call when currency preference changes to bust the cache */
 export function invalidateCurrencyCache() {
   _cachedCurrency = null
+  _currencyListeners.forEach(l => l())
+}
+const _currencyListeners = new Set<() => void>()
+/** Subscribe to currency changes (used by CurrencyIcon). */
+export function subscribeCurrency(cb: () => void) {
+  _currencyListeners.add(cb)
+  return () => { _currencyListeners.delete(cb) }
+}
+export function getActiveCurrencyCode(): string {
+  return getActiveCurrency()
 }
 
 // Locale map for number formatting

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 
 interface PlannedPaymentsProps {
   onNavigateToTab?: (tab: string) => void
@@ -173,23 +174,12 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-4 gap-1 p-1.5 rounded-full bg-secondary/70">
-        {FILTERS.map(f => {
-          const activeF = filter === f.key
-          return (
-            <button
-              key={f.key}
-              onClick={() => setFilter(f.key)}
-              className={cn('relative h-9 rounded-full text-[13px] font-bold transition-colors', activeF ? 'text-foreground' : 'text-muted-foreground')}
-            >
-              {activeF && (
-                <motion.span layoutId="planned-filter-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-background shadow-sm" />
-              )}
-              <span className="relative z-10">{f.label}</span>
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        ariaLabel="Filter planned payments"
+        value={filter}
+        onChange={setFilter}
+        options={FILTERS.map(f => ({ value: f.key, label: f.label }))}
+      />
 
       {/* List */}
       {visible.length > 0 ? (

@@ -4,6 +4,7 @@
  */
 
 import { Transaction, Bill, db, generateUUID } from '@/db/schema'
+import { formatCurrency } from '@/lib/utils'
 
 export interface AutomationJob {
   id: string
@@ -197,8 +198,8 @@ export class RecurringAutomationService {
 🤖 Automation Summary
 
 Processed:
-  📝 ${processedTransactions.length} recurring transactions (₹${totalTransactionAmount.toFixed(2)})
-  📋 ${processedBills.length} recurring bills (₹${totalBillAmount.toFixed(2)})
+  📝 ${processedTransactions.length} recurring transactions (${formatCurrency(totalTransactionAmount)})
+  📋 ${processedBills.length} recurring bills (${formatCurrency(totalBillAmount)})
 
 Next Run: ${new Date(new Date().getTime() + 24 * 60 * 60 * 1000).toISOString().split('T')[0]}
     `.trim()

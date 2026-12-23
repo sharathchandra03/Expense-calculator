@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Clock, Wallet, Tag, RefreshCw, Crown, ChevronRight,
   BarChart3, LayoutDashboard, PieChart, Settings as SettingsIcon,
-  HelpCircle, Bell, ShieldCheck, Pencil, AlertTriangle,
+  HelpCircle, Bell, ShieldCheck,
   Users, CreditCard, Link2, Camera, TrendingUp, Landmark, Upload, HeartHandshake, Target, TrendingDown,
   Megaphone, Star, MessageSquare, Info, LogOut, CalendarDays, SlidersHorizontal, Rows3,
   CalendarClock,
@@ -38,47 +38,42 @@ interface MorePageProps {
 interface GridItem {
   id: TabType
   label: string
+  hint: string
   icon: React.ElementType
-  color: string
-  accent?: boolean
 }
 
-// Primary feature grid (2 columns) — mirrors the reference "Transactions / Scheduled" style.
-const FEATURE_GRID: GridItem[] = [
-  { id: 'ledger', label: 'Transactions', icon: Clock, color: 'text-blue-400' },
-  { id: 'plannedpayments', label: 'Planned Payments', icon: CalendarClock, color: 'text-violet-400' },
-  { id: 'budgets', label: 'Budgets', icon: Wallet, color: 'text-pink-400' },
-  { id: 'categories', label: 'Categories', icon: Tag, color: 'text-emerald-400' },
-  { id: 'subscriptions', label: 'Subscriptions', icon: RefreshCw, color: 'text-sky-400' },
-  { id: 'goals', label: 'Goals', icon: Target, color: 'text-amber-400' },
+// Money — everyday tools.
+const MONEY_GRID: GridItem[] = [
+  { id: 'ledger', label: 'Transactions', hint: 'All activity', icon: Clock },
+  { id: 'plannedpayments', label: 'Planned', hint: 'Upcoming', icon: CalendarClock },
+  { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet },
+  { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag },
+  { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw },
+  { id: 'goals', label: 'Goals', hint: 'Save for more', icon: Target },
 ]
 
-// "Insights" row (3 columns) — icon stacked above label.
-const VIEW_ITEMS: GridItem[] = [
-  { id: 'dashboard', label: 'Home', icon: LayoutDashboard, color: 'text-foreground' },
-  { id: 'analytics', label: 'Analysis', icon: BarChart3, color: 'text-foreground' },
-  { id: 'statistics', label: 'Statistics', icon: PieChart, color: 'text-foreground' },
+// Views & insights — different ways to look at the same data.
+const VIEW_GRID: GridItem[] = [
+  { id: 'dashboard', label: 'Home', hint: '', icon: LayoutDashboard },
+  { id: 'analytics', label: 'Analysis', hint: '', icon: BarChart3 },
+  { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart },
+  { id: 'dayview', label: 'Day', hint: '', icon: Rows3 },
+  { id: 'calendarview', label: 'Calendar', hint: '', icon: CalendarDays },
+  { id: 'customview', label: 'Custom', hint: '', icon: SlidersHorizontal },
 ]
 
-// Transaction "Views" row (3 columns) — Day / Calendar / Custom views of transactions.
-const TRANSACTION_VIEWS: GridItem[] = [
-  { id: 'dayview', label: 'Day', icon: Rows3, color: 'text-foreground' },
-  { id: 'calendarview', label: 'Calendar', icon: CalendarDays, color: 'text-foreground' },
-  { id: 'customview', label: 'Custom', icon: SlidersHorizontal, color: 'text-foreground' },
-]
-
-// Secondary feature grid — the rest of the modules, grouped under "Manage".
+// Manage — accounts, wealth and sharing.
 const MANAGE_GRID: GridItem[] = [
-  { id: 'accounts', label: 'Accounts', icon: CreditCard, color: 'text-indigo-400' },
-  { id: 'connect', label: 'Connect Banks', icon: Link2, color: 'text-sky-400' },
-  { id: 'investments', label: 'Investments', icon: TrendingUp, color: 'text-green-400' },
-  { id: 'lending', label: 'Lending', icon: HeartHandshake, color: 'text-rose-400' },
-  { id: 'assets', label: 'Assets', icon: Landmark, color: 'text-cyan-400' },
-  { id: 'splits', label: 'Split Expenses', icon: Users, color: 'text-orange-400' },
-  { id: 'sharedwallets', label: 'Shared Wallets', icon: Wallet, color: 'text-teal-400' },
-  { id: 'receipts', label: 'Receipts', icon: Camera, color: 'text-fuchsia-400' },
-  { id: 'debtplanner', label: 'Debt Planner', icon: TrendingDown, color: 'text-red-400' },
-  { id: 'csvimport', label: 'Import / Export', icon: Upload, color: 'text-violet-400' },
+  { id: 'accounts', label: 'Accounts', hint: 'Banks & cash', icon: CreditCard },
+  { id: 'connect', label: 'Connect Banks', hint: 'Auto-import', icon: Link2 },
+  { id: 'investments', label: 'Investments', hint: 'Portfolio', icon: TrendingUp },
+  { id: 'lending', label: 'Lending', hint: 'Lent & borrowed', icon: HeartHandshake },
+  { id: 'assets', label: 'Assets', hint: 'What you own', icon: Landmark },
+  { id: 'splits', label: 'Split Expenses', hint: 'Split bills', icon: Users },
+  { id: 'sharedwallets', label: 'Shared Wallets', hint: 'Joint money', icon: Wallet },
+  { id: 'receipts', label: 'Receipts', hint: 'Photos & bills', icon: Camera },
+  { id: 'debtplanner', label: 'Debt Planner', hint: 'Get debt-free', icon: TrendingDown },
+  { id: 'csvimport', label: 'Import / Export', hint: 'CSV & files', icon: Upload },
 ]
 
 export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: MorePageProps) {
@@ -212,208 +207,139 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
   const displayName = profileName || (isSignedIn ? 'Your account' : 'Guest User')
   const subtitle = isSignedIn ? (user?.email ?? 'Signed in') : 'Sign in to back up'
 
-  return (
-    <div className="flex flex-col space-y-5 pb-6">
-      {/* ── Profile card ───────────────────────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="rounded-3xl bg-card border border-border/60 p-4 shadow-sm"
-      >
-        <div className="flex items-center gap-3">
-          {/* Avatar */}
-          <div className="relative h-14 w-14 flex-shrink-0 rounded-full overflow-hidden bg-secondary flex items-center justify-center">
-            {profileAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={profileAvatar} alt={displayName} className="h-full w-full object-cover" />
-            ) : (
-              <Users className="h-7 w-7 text-muted-foreground" strokeWidth={1.6} />
-            )}
-          </div>
+  const container = { hidden: {}, show: { transition: { staggerChildren: 0.04 } } }
+  const rise = { hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }
+  const initial = (displayName[0] || 'G').toUpperCase()
 
-          {/* Name + action */}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-[17px] font-bold text-foreground">{displayName}</h2>
-              <button
-                onClick={openEditProfile}
-                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-secondary transition-colors"
-                aria-label="Edit profile"
-              >
-                <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-              </button>
-            </div>
+  return (
+    <div className="-mx-5 -mt-6 min-h-full bg-background">
+      {/* ── Header: identity + backup ──────────────────────────────── */}
+      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
+        <div className="relative flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] font-bold leading-tight">More</h1>
+            <p className="text-[12px] text-white/70">Tools, accounts and help</p>
+          </div>
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setIsSyncOpen(true)}
-              className="truncate text-left text-[13px] text-muted-foreground hover:text-foreground transition-colors"
+              onClick={() => onNavigateToTab('notifications')}
+              aria-label="Notifications"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 active:scale-95"
             >
-              {subtitle}
+              <Bell className="h-5 w-5 text-white" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[9px] font-bold leading-none text-[#4c3fd6]">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => onNavigateToTab('settings')}
+              aria-label="Settings"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 active:scale-95"
+            >
+              <SettingsIcon className="h-5 w-5 text-white" />
             </button>
           </div>
-
-          {/* Security / backup shield */}
-          <button
-            onClick={() => setIsSyncOpen(true)}
-            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-secondary hover:bg-accent transition-colors"
-            aria-label="Security & backup"
-          >
-            <ShieldCheck className="h-5 w-5 text-muted-foreground" />
-          </button>
         </div>
 
-        {/* Backup banner — shows last backup time, or a warning if never backed up */}
-        <div className="my-3 h-px w-full bg-border/60" />
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            {!lastBackup && (
-              <AlertTriangle className="h-5 w-5 flex-shrink-0 text-amber-400" strokeWidth={1.8} />
-            )}
-            <p className="text-[13px] leading-snug text-muted-foreground">
-              {lastBackup ? formatBackup(lastBackup) : "Your data hasn't been backed up yet."}
+        {/* Profile card (same treatment as Settings) */}
+        <div className="relative mt-5 rounded-2xl bg-white/15 p-3 backdrop-blur">
+          <button onClick={openEditProfile} className="flex w-full items-center gap-3 text-left" aria-label="Edit profile">
+            <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/90 text-[16px] font-bold text-primary">
+              {profileAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={profileAvatar} alt={displayName} className="h-full w-full object-cover" />
+              ) : (
+                initial
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px] font-semibold">{displayName}</span>
+              <span className="block truncate text-[12px] text-white/70">{subtitle}</span>
+            </span>
+            <ChevronRight className="h-4 w-4 flex-shrink-0 text-white/70" />
+          </button>
+          <div className="mt-3 flex items-center gap-3 border-t border-white/15 pt-3">
+            <span className={cn('h-2 w-2 flex-shrink-0 rounded-full', lastBackup ? 'bg-emerald-300' : 'bg-amber-300')} />
+            <p className="min-w-0 flex-1 text-[12px] leading-snug text-white/75">
+              {lastBackup ? formatBackup(lastBackup).replace('Last backup: ', 'Backed up · ') : 'Not backed up yet'}
             </p>
+            <button
+              onClick={onBackupClick}
+              className="flex-shrink-0 rounded-full bg-white px-3.5 py-1.5 text-[12px] font-bold text-[#4c3fd6] active:scale-95 transition-transform"
+            >
+              Back up now
+            </button>
           </div>
+        </div>
+      </header>
+
+      <motion.div variants={container} initial="hidden" animate="show" className="space-y-7 px-4 pb-10 pt-6">
+        {/* ── Financial health ─────────────────────────────────────── */}
+        <motion.button
+          variants={rise}
+          onClick={() => onNavigateToTab('health')}
+          className="flex w-full items-center gap-4 overflow-hidden rounded-[20px] bg-gradient-to-br from-[#1d1745] to-[#0f0c26] p-4 text-left shadow-elevated ring-1 ring-white/10 active:scale-[0.99] transition-transform"
+        >
+          <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-amber-300/15 ring-1 ring-amber-300/30">
+            <Crown className="h-5 w-5 text-amber-300" strokeWidth={1.8} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-white">Financial health</span>
+            <span className="mt-0.5 block text-[12px] leading-snug text-white/60">Your score and what to improve</span>
+          </span>
+          <ChevronRight className="h-5 w-5 flex-shrink-0 text-white/50" />
+        </motion.button>
+
+        <MoreSection title="Money">
+          <CellGrid cols={2}>
+            {MONEY_GRID.map((item) => (
+              <FeatureCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+            ))}
+          </CellGrid>
+        </MoreSection>
+
+        <MoreSection title="Views & insights">
+          <CellGrid cols={3}>
+            {VIEW_GRID.map((item) => (
+              <ViewCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+            ))}
+          </CellGrid>
+        </MoreSection>
+
+        <MoreSection title="Manage">
+          <CellGrid cols={2}>
+            {MANAGE_GRID.map((item) => (
+              <FeatureCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+            ))}
+          </CellGrid>
+        </MoreSection>
+
+        <MoreSection title="Help & app">
+          <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
+            <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
+            <ListRow icon={Star} label="Rate app" onClick={handleRateApp} />
+            <ListRow icon={MessageSquare} label="Query / feedback" onClick={() => onNavigateToTab('support')} />
+            <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('support')} />
+            <ListRow icon={Info} label="About app" onClick={() => onNavigateToTab('about')} last={!isOperator} />
+            {isOperator && (
+              <ListRow icon={ShieldCheck} label="Support Inbox" onClick={() => onNavigateToTab('supportadmin')} last />
+            )}
+          </div>
+        </MoreSection>
+
+        <motion.div variants={rise} className="space-y-3">
           <button
-            onClick={onBackupClick}
-            className="flex-shrink-0 text-[13px] font-semibold text-foreground hover:text-primary transition-colors"
-          >
-            Back up now
-          </button>
-        </div>
-      </motion.div>
-
-      {/* ── Feature grid (2 columns) ──────────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.03 }}
-        className="grid grid-cols-2 gap-3"
-      >
-        {FEATURE_GRID.map((item) => (
-          <GridCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
-        ))}
-      </motion.div>
-
-      {/* ── Transaction Views row (Day / Calendar / Custom) ───────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.05 }}
-      >
-        <p className="px-1 pb-2 text-[13px] font-semibold text-muted-foreground">Views</p>
-        <div className="grid grid-cols-3 gap-3">
-          {TRANSACTION_VIEWS.map((item) => {
-            const Icon = item.icon
-            return (
-              <button
-                key={item.id}
-                onClick={() => onNavigateToTab(item.id)}
-                className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-card border border-border/60 py-5 hover:bg-accent active:scale-[0.98] transition-all"
-              >
-                <Icon className="h-5 w-5 text-foreground" strokeWidth={1.8} />
-                <span className="text-[13px] font-medium text-foreground">{item.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </motion.div>
-
-      {/* ── Insights row (3 columns) ──────────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.06 }}
-      >
-        <p className="px-1 pb-2 text-[13px] font-semibold text-muted-foreground">Insights</p>
-        <div className="grid grid-cols-3 gap-3">
-          {VIEW_ITEMS.map((item) => {
-            const Icon = item.icon
-            return (
-              <button
-                key={item.id}
-                onClick={() => onNavigateToTab(item.id)}
-                className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-card border border-border/60 py-5 hover:bg-accent active:scale-[0.98] transition-all"
-              >
-                <Icon className="h-5 w-5 text-foreground" strokeWidth={1.8} />
-                <span className="text-[13px] font-medium text-foreground">{item.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </motion.div>
-
-      {/* ── Highlight banner (adapted from the Pro upsell) ────────── */}
-      <motion.button
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.09 }}
-        onClick={() => onNavigateToTab('health')}
-        className="flex items-center gap-3 rounded-2xl border border-amber-400/40 bg-gradient-to-br from-amber-500/10 to-purple-500/5 p-4 text-left hover:border-amber-400/70 active:scale-[0.99] transition-all"
-      >
-        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-amber-500/15">
-          <Crown className="h-5 w-5 text-amber-400" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-bold text-foreground">See your financial health</p>
-          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
-            Understand where your money goes with a full health score.
-          </p>
-        </div>
-        <ChevronRight className="h-5 w-5 flex-shrink-0 text-amber-400" />
-      </motion.button>
-
-      {/* ── Manage grid (rest of the modules) ─────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.12 }}
-      >
-        <p className="px-1 pb-2 text-[13px] font-semibold text-muted-foreground">Manage</p>
-        <div className="grid grid-cols-2 gap-3">
-          {MANAGE_GRID.map((item) => (
-            <GridCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
-          ))}
-        </div>
-      </motion.div>
-
-      {/* ── More options list ─────────────────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.15 }}
-      >
-        <p className="px-1 pb-2 text-[13px] font-semibold text-muted-foreground">More options</p>
-        <div className="overflow-hidden rounded-2xl bg-card border border-border/60">
-          <ListRow icon={SettingsIcon} label="Settings" onClick={() => onNavigateToTab('settings')} />
-          <ListRow
-            icon={Bell}
-            label="Notifications"
-            badge={unreadCount > 0 ? (unreadCount > 9 ? '9+' : String(unreadCount)) : undefined}
-            onClick={() => onNavigateToTab('notifications')}
-          />
-          <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
-          <ListRow icon={Star} label="Rate app" onClick={handleRateApp} />
-          <ListRow icon={MessageSquare} label="Query / feedback" onClick={() => onNavigateToTab('support')} />
-          <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('support')} />
-          <ListRow
-            icon={Info}
-            label="About app"
-            onClick={() => onNavigateToTab('about')}
-          />
-          {isOperator && (
-            <ListRow
-              icon={ShieldCheck}
-              label="Support Inbox"
-              onClick={() => onNavigateToTab('supportadmin')}
-            />
-          )}
-          <ListRow
-            icon={LogOut}
-            label="Sign out"
             onClick={() => setShowSignOutConfirm(true)}
-            danger
-            last
-          />
-        </div>
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[18px] border border-border bg-card text-[14px] font-semibold text-red-500 shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
+          >
+            <LogOut className="h-[17px] w-[17px]" strokeWidth={2} />
+            Sign out
+          </button>
+          <p className="text-center text-[11px] text-muted-foreground">{APP_NAME} · private &amp; offline-first</p>
+        </motion.div>
       </motion.div>
 
       {/* Sign out confirmation */}
@@ -631,59 +557,85 @@ function SyncSheet({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }
 }
 
 /* ── Reusable pieces ─────────────────────────────────────────────── */
+function MoreSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <motion.section variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }} className="space-y-2.5">
+      <h2 className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{title}</h2>
+      {children}
+    </motion.section>
+  )
+}
 
-function GridCard({ item, onClick }: { item: GridItem; onClick: () => void }) {
-  const Icon = item.icon
+/** One bordered card; 1px gaps over the border colour draw hairline dividers between cells. */
+function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'grid gap-px overflow-hidden rounded-[20px] border border-border bg-border shadow-card',
+        cols === 2 ? 'grid-cols-2' : 'grid-cols-3'
+      )}
+    >
+      {children}
+      {/* Odd trailing cell: fill the gap so the divider grid stays clean */}
+      {React.Children.count(children) % cols !== 0 && <div className="bg-card" />}
+    </div>
+  )
+}
+
+function IconTile({ icon: Icon, size = 'md' }: { icon: React.ElementType; size?: 'md' | 'lg' }) {
+  return (
+    <span
+      className={cn(
+        'flex flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary',
+        size === 'lg' ? 'h-11 w-11' : 'h-10 w-10'
+      )}
+    >
+      <Icon className="h-[19px] w-[19px]" strokeWidth={1.8} />
+    </span>
+  )
+}
+
+function FeatureCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="flex items-center gap-3 rounded-2xl bg-card border border-border/60 px-4 py-4 text-left hover:bg-accent active:scale-[0.98] transition-all"
+      className="flex min-h-[72px] items-center gap-3 bg-card px-3.5 py-3 text-left transition-colors hover:bg-accent active:bg-accent/70"
     >
-      <Icon className={cn('h-5 w-5 flex-shrink-0', item.color)} strokeWidth={1.9} />
-      <span className="min-w-0 flex-1 text-[14px] font-medium leading-tight text-foreground">{item.label}</span>
+      <IconTile icon={item.icon} />
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-[13.5px] font-semibold leading-[1.2] text-foreground">{item.label}</span>
+        <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
+      </span>
+    </button>
+  )
+}
+
+function ViewCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex flex-col items-center justify-center gap-2.5 bg-card py-5 transition-colors hover:bg-accent active:bg-accent/70"
+    >
+      <IconTile icon={item.icon} />
+      <span className="text-[12.5px] font-semibold text-foreground">{item.label}</span>
     </button>
   )
 }
 
 function ListRow({
-  icon: Icon,
-  label,
-  onClick,
-  badge,
-  last,
-  danger,
-}: {
-  icon: React.ElementType
-  label: string
-  onClick: () => void
-  badge?: string
-  last?: boolean
-  danger?: boolean
-}) {
+  icon: Icon, label, onClick, last,
+}: { icon: React.ElementType; label: string; onClick: () => void; last?: boolean }) {
   return (
     <button
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-accent active:bg-accent/70 transition-colors',
-        !last && 'border-b border-border/60'
+        'flex min-h-[54px] w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors hover:bg-accent active:bg-accent/70',
+        !last && 'border-b border-border/70'
       )}
     >
-      <Icon
-        className={cn(
-          'h-[18px] w-[18px] flex-shrink-0',
-          danger ? 'text-red-500' : 'text-muted-foreground'
-        )}
-        strokeWidth={1.8}
-      />
-      <span className={cn('flex-1 text-[14px] font-medium', danger ? 'text-red-500' : 'text-foreground')}>
-        {label}
-      </span>
-      {badge && (
-        <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-destructive text-white text-[10px] font-bold flex items-center justify-center leading-none">
-          {badge}
-        </span>
-      )}
-      <ChevronRight className={cn('h-4 w-4 flex-shrink-0', danger ? 'text-red-500' : 'text-muted-foreground')} />
+      <Icon className="h-[19px] w-[19px] flex-shrink-0 text-primary" strokeWidth={1.8} />
+      <span className="flex-1 text-[14px] font-medium text-foreground">{label}</span>
+      <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground/70" />
     </button>
   )
 }
