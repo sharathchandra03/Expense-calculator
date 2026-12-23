@@ -3,6 +3,8 @@ import { getProvider, isProviderId, ProviderNotReadyError } from '@/lib/fin/prov
 import { fail, guard, json, serverError } from '@/lib/fin/server/http'
 import { refreshConsent, toPublic } from '@/lib/fin/server/consents'
 import { getConsentStore, type ConsentRecord } from '@/lib/fin/server/store'
+import { requireEntitlement } from '@/lib/billing/server/entitlements'
+import { entitlementFailure } from '@/lib/billing/server/http'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,6 +42,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const g = await guard(req, 'consents:create', 10)
   if ('res' in g) return g.res
+
+  try {
+    await requireEntitlement(g.user.id, 'bank_sync')
+  } catch (error) {
+    return entitlementFailure(error) ?? serverError('consents:entitlement', error)
+  }
 
   const parsed = Body.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return fail(400, 'invalid_request', 'Invalid request.')

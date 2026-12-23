@@ -4,44 +4,7 @@
  */
 
 import { Transaction, Bill, Goal, Asset, Lending, Budget, db } from '@/db/schema'
-
-/** All IndexedDB tables included in a full local backup. */
-const BACKUP_TABLES = [
-  'transactions',
-  'accounts',
-  'assets',
-  'lending',
-  'bills',
-  'goals',
-  'budgets',
-  'investments',
-  'customCategories',
-  'tags',
-  'notifications',
-  'financialBriefs',
-  'systemLogs',
-  'userProfile',
-  'debts',
-  'subscriptions',
-  'templates',
-  'splits',
-  'sharedWallets',
-] as const
-
-/** localStorage preference keys included in a full local backup. */
-const BACKUP_PREF_KEYS = [
-  'finance-os-currency',
-  'finance-os-theme',
-  'finance-os-notifications',
-  'finance-os-profile',
-  'finance-os-onboarding-done',
-  'pennyflow-hidden-categories',
-  'pennyflow-category-order',
-  'pennyflow-custom-account-types',
-  'pennyflow-hidden-account-types',
-  'pennyflow-dash-order',
-  'pennyflow-overview-order',
-] as const
+import { BACKUP_PREFERENCE_KEYS, USER_DATA_TABLES } from '@/db/user-data-registry'
 
 /** Shape of the local backup file this app produces. */
 export interface FullBackupFile {
@@ -135,20 +98,17 @@ export class DataExportService {
    */
   static async buildFullBackup(): Promise<FullBackupFile> {
     const tables: Record<string, unknown[]> = {}
-    for (const name of BACKUP_TABLES) {
-      const table = (db as unknown as Record<string, { toArray?: () => Promise<unknown[]> }>)[name]
-      if (table && typeof table.toArray === 'function') {
-        try {
-          tables[name] = await table.toArray()
-        } catch {
-          tables[name] = []
-        }
+    for (const name of USER_DATA_TABLES) {
+      try {
+        tables[name] = await db.table(name).toArray()
+      } catch {
+        tables[name] = []
       }
     }
 
     const preferences: Record<string, string> = {}
     if (typeof window !== 'undefined') {
-      for (const key of BACKUP_PREF_KEYS) {
+      for (const key of BACKUP_PREFERENCE_KEYS) {
         const val = localStorage.getItem(key)
         if (val !== null) preferences[key] = val
       }
@@ -157,7 +117,7 @@ export class DataExportService {
     return {
       app: 'pennyflow',
       type: 'full-backup',
-      version: 1,
+      version: 2,
       exportDate: new Date().toISOString(),
       tables,
       preferences,

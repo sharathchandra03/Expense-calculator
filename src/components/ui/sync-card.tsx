@@ -2,12 +2,15 @@
 
 import React, { useState, useEffect } from 'react'
 import { useAuth } from '@/providers/AuthProvider'
+import { useSubscription } from '@/providers/SubscriptionProvider'
 import { SyncService } from '@/services/SyncService'
-import { Cloud, CloudOff, LogOut, Check, AlertTriangle, RefreshCw, Download, UploadCloud } from 'lucide-react'
+import { Cloud, CloudOff, LogOut, Check, AlertTriangle, RefreshCw, Download, UploadCloud, LockKeyhole } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 export function SyncCard({ compact = false }: { compact?: boolean }) {
   const { user, loading, isConfigured, reachable, signInWithGoogle, signOut, checkReachability } = useAuth()
+  const { can } = useSubscription()
+  const cloudAllowed = can('cloud_sync')
   const [visible, setVisible] = useState(true)
   const [lastSync, setLastSync] = useState<string | null>(null)
   const [signInError, setSignInError] = useState<string | null>(null)
@@ -68,8 +71,8 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
         setSigningIn(false)
       }
       // On success the page redirects to Google, so we leave signingIn true.
-    } catch (err: any) {
-      setSignInError(err?.message || 'Sign-in failed. Please try again.')
+    } catch (err: unknown) {
+      setSignInError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.')
       setSigningIn(false)
     }
   }
@@ -85,6 +88,23 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
   }
 
   if (loading) return null
+
+  if (!cloudAllowed) {
+    if (compact) return null
+    return (
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))}
+        className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-primary/15 bg-primary/5 p-4 text-left"
+      >
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-4 w-4" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-bold text-foreground">Cloud sync is in Plus</span>
+          <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">Local backup and data export remain free.</span>
+        </span>
+      </button>
+    )
+  }
 
   // Dashboard compact mode: if logged in, don't clutter the dashboard.
   if (compact && user) return null

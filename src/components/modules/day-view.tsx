@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronLeft, ChevronRight, ArrowLeft, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ArrowLeft } from 'lucide-react'
 import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
@@ -11,7 +11,6 @@ import type { TabType } from '@/components/layout/bottom-nav'
 
 interface DayViewProps {
   onNavigateToTab?: (tab: TabType) => void
-  onQuickAddClick?: () => void
 }
 
 /** Format a Date to a local YYYY-MM-DD string (avoids UTC shift from toISOString). */
@@ -22,7 +21,7 @@ function toDateKey(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
-export function DayView({ onNavigateToTab, onQuickAddClick }: DayViewProps) {
+export function DayView({ onNavigateToTab }: DayViewProps) {
   const [selected, setSelected] = useState<Date>(() => new Date())
 
   const rawTransactions = useLiveQuery(() => db.transactions.toArray()) ?? []
@@ -168,15 +167,6 @@ export function DayView({ onNavigateToTab, onQuickAddClick }: DayViewProps) {
           )}
         </AnimatePresence>
       </div>
-
-      {/* Floating add button */}
-      <button
-        onClick={onQuickAddClick}
-        className="fixed bottom-[88px] right-6 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#7c6ffd] to-[#5b3df5] text-white shadow-fab md:absolute md:bottom-6"
-        aria-label="Add transaction"
-      >
-        <Plus className="h-6 w-6" strokeWidth={2.5} />
-      </button>
     </div>
   )
 }

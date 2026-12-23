@@ -1,18 +1,19 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect, useId } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Budget, Transaction, generateUUID } from '@/db/schema'
 import { AmountInput } from '@/components/ui/amount-input'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { CategoryIcon } from '@/components/ui/category-icon'
+import { Amount } from '@/components/ui/amount'
 import { formatCurrency, getCurrencySymbol, cn } from '@/lib/utils'
 import {
-  Plus, ArrowLeft, HelpCircle, Calendar, ChevronRight, Pencil, Check, X,
-  Search, Trash2, PiggyBank,
+  Plus, ArrowLeft, Bell, Calendar, ChevronRight, ChevronLeft, Pencil, Check, X,
+  Search, Trash2, PiggyBank, History, ChevronDown, ChevronUp,
 } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { useToast } from '@/components/ui/toast-notification'
 import { useUndo } from '@/components/ui/undo-toast'
@@ -44,47 +45,168 @@ function yearEnd(year: number): string {
   return `${year + 1}-01-01`
 }
 
+function periodWindow(anchor: Date, period: Period): { start: string; end: string } {
+  return period === 'monthly'
+    ? { start: monthStart(anchor.getFullYear(), anchor.getMonth()), end: monthEnd(anchor.getFullYear(), anchor.getMonth()) }
+    : { start: yearStart(anchor.getFullYear()), end: yearEnd(anchor.getFullYear()) }
+}
+
+function shiftPeriod(anchor: Date, period: Period, amount: number): Date {
+  return period === 'monthly'
+    ? new Date(anchor.getFullYear(), anchor.getMonth() + amount, 1)
+    : new Date(anchor.getFullYear() + amount, 0, 1)
+}
+
+function periodTitle(anchor: Date, period: Period): string {
+  return period === 'monthly'
+    ? anchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+    : String(anchor.getFullYear())
+}
+
+function isCurrentAnchor(anchor: Date, period: Period): boolean {
+  const now = new Date()
+  return period === 'monthly'
+    ? anchor.getFullYear() === now.getFullYear() && anchor.getMonth() === now.getMonth()
+    : anchor.getFullYear() === now.getFullYear()
+}
+
+type LiquidTone = 'green' | 'purple' | 'orange' | 'red'
+
+const LIQUID_PALETTE: Record<LiquidTone, {
+  top: string
+  middle: string
+  bottom: string
+  shadow: string
+  label: string
+}> = {
+  green: {
+    top: '#6ee7b7', middle: '#10b981', bottom: '#047857', shadow: '#059669', label: 'Plenty available',
+  },
+  purple: {
+    top: '#a99bff', middle: '#6d5efc', bottom: '#4b3fc9', shadow: '#5145cd', label: 'Available',
+  },
+  orange: {
+    top: '#fcd34d', middle: '#f59e0b', bottom: '#c2410c', shadow: '#d97706', label: 'Getting low',
+  },
+  red: {
+    top: '#fb7185', middle: '#ef4444', bottom: '#be123c', shadow: '#dc2626', label: 'Low budget',
+  },
+}
+
+function getLiquidTone(limit: number, spent: number): LiquidTone {
+  const remainingPercent = limit > 0 ? ((limit - spent) / limit) * 100 : 0
+  if (remainingPercent > 80) return 'green'
+  if (remainingPercent < 40) return 'red'
+  if (remainingPercent >= 40 && remainingPercent < 60) return 'orange'
+  return 'purple'
+}
+
+function buildWavePath(y: number): string {
+  return [
+    `M -320 ${y}`,
+    `C -300 ${y - 9}, -260 ${y - 9}, -240 ${y}`,
+    `C -220 ${y + 9}, -180 ${y + 9}, -160 ${y}`,
+    `C -140 ${y - 9}, -100 ${y - 9}, -80 ${y}`,
+    `C -60 ${y + 9}, -20 ${y + 9}, 0 ${y}`,
+    `C 20 ${y - 9}, 60 ${y - 9}, 80 ${y}`,
+    `C 100 ${y + 9}, 140 ${y + 9}, 160 ${y}`,
+    `C 180 ${y - 9}, 220 ${y - 9}, 240 ${y}`,
+    `C 260 ${y + 9}, 300 ${y + 9}, 320 ${y}`,
+    `C 340 ${y - 9}, 380 ${y - 9}, 400 ${y}`,
+    `C 420 ${y + 9}, 460 ${y + 9}, 480 ${y}`,
+    'L 480 260 L -320 260 Z',
+  ].join(' ')
+}
+
 /* ------------------------------------------------------------------ *
- * Semicircle gauge (Remaining / Over by)
+ * Liquid budget sphere. The water level is the remaining budget ratio,
+ * while two repeating waves keep the surface flowing continuously.
  * ------------------------------------------------------------------ */
-function BudgetGauge({ remaining, pct }: { remaining: number; pct: number }) {
-  const R = 80
-  const cx = 100
-  const cy = 100
-  const circumference = Math.PI * R
-  const progress = Math.max(0, Math.min(1, pct / 100))
-  const over = remaining < 0
-  const arcColor = over ? 'var(--negative, #ef4444)' : 'var(--positive, #22c55e)'
+function LiquidBudgetSphere({ limit, spent, detail }: { limit: number; spent: number; detail: string }) {
+  const clipId = useId().replace(/:/g, '')
+  const reduceMotion = useReducedMotion()
+  const remaining = limit - spent
+  const availableRatio = limit > 0 ? Math.max(0, Math.min(1, remaining / limit)) : 0
+  const waterY = 216 - (availableRatio * 192)
+  const tone = getLiquidTone(limit, spent)
+  const palette = LIQUID_PALETTE[tone]
+  const frontWave = buildWavePath(waterY)
+  const backWave = buildWavePath(waterY - 4)
+  const label = remaining < 0 ? 'Over by' : palette.label
 
   return (
-    <div className="relative w-full flex flex-col items-center">
-      <svg viewBox="0 0 200 110" className="w-full max-w-[280px]">
-        {/* Track */}
-        <path
-          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`}
-          fill="none"
-          stroke="var(--secondary, #27272a)"
-          strokeWidth="14"
-          strokeLinecap="round"
-        />
-        {/* Progress */}
-        <path
-          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`}
-          fill="none"
-          stroke={arcColor}
-          strokeWidth="14"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - progress)}
-        />
+    <div className="relative mx-auto aspect-square w-full max-w-[252px]">
+      <svg viewBox="0 0 240 240" className="h-full w-full overflow-visible" aria-hidden="true">
+        <defs>
+          <radialGradient id={`${clipId}-bowl`} cx="35%" cy="25%" r="80%">
+            <stop offset="0%" stopColor="#514a78" />
+            <stop offset="62%" stopColor="#29253f" />
+            <stop offset="100%" stopColor="#171522" />
+          </radialGradient>
+          <linearGradient id={`${clipId}-water`} x1="0" y1="0" x2="0" y2="1">
+            <motion.stop offset="0%" animate={{ stopColor: palette.top }} transition={{ duration: 0.45 }} />
+            <motion.stop offset="55%" animate={{ stopColor: palette.middle }} transition={{ duration: 0.45 }} />
+            <motion.stop offset="100%" animate={{ stopColor: palette.bottom }} transition={{ duration: 0.45 }} />
+          </linearGradient>
+          <clipPath id={`${clipId}-clip`}>
+            <circle cx="120" cy="120" r="98" />
+          </clipPath>
+          <filter id={`${clipId}-shadow`} x="-30%" y="-30%" width="160%" height="170%">
+            <feDropShadow dx="0" dy="11" stdDeviation="10" floodColor={palette.shadow} floodOpacity="0.34" />
+          </filter>
+        </defs>
+
+        <circle cx="120" cy="120" r="99" fill={`url(#${clipId}-bowl)`} filter={`url(#${clipId}-shadow)`} />
+        <g clipPath={`url(#${clipId}-clip)`}>
+          <motion.g
+            initial={reduceMotion ? false : { opacity: 0, y: 192 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.8, ease: 'easeOut' }}
+          >
+            <motion.path
+              d={backWave}
+              fill={`url(#${clipId}-water)`}
+              opacity="0.42"
+              animate={reduceMotion ? { x: 0 } : { x: [0, -160] }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 7.4, repeat: Infinity, ease: 'linear' }}
+            />
+            <motion.path
+              d={frontWave}
+              fill={`url(#${clipId}-water)`}
+              animate={reduceMotion ? { x: 0 } : { x: [-160, 0] }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 4.8, repeat: Infinity, ease: 'linear' }}
+            />
+            <motion.path
+              d={frontWave}
+              fill="none"
+              stroke="rgba(255,255,255,0.30)"
+              strokeWidth="1.35"
+              animate={reduceMotion ? { x: 0 } : { x: [-160, 0] }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 4.8, repeat: Infinity, ease: 'linear' }}
+            />
+            {availableRatio > 0 && (
+              <motion.ellipse
+                cy={waterY + 16}
+                rx="55"
+                ry="13"
+                fill="rgba(255,255,255,0.10)"
+                animate={reduceMotion ? { cx: 94 } : { cx: [78, 108, 78], opacity: [0.07, 0.14, 0.07] }}
+                transition={reduceMotion ? { duration: 0 } : { duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
+              />
+            )}
+          </motion.g>
+        </g>
+        <circle cx="120" cy="120" r="99" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="2" />
+        <ellipse cx="88" cy="67" rx="39" ry="18" fill="rgba(255,255,255,0.08)" transform="rotate(-22 88 67)" />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-end pb-1">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-          {over ? 'Over by' : 'Remaining'}
-        </p>
-        <p className={cn('text-[30px] font-extrabold tracking-tight', over ? 'text-negative' : 'text-foreground')}>
-          {formatCurrency(Math.abs(remaining))}
-        </p>
+
+      <div
+        className="pointer-events-none absolute inset-[16%] flex flex-col items-center justify-center text-center text-white"
+        style={{ textShadow: '0 1px 3px rgba(17, 12, 36, 0.7)' }}
+      >
+        <p className="text-[13px] font-semibold text-white/90">{label}</p>
+        <Amount value={Math.abs(remaining)} size="hero" className="mt-1 text-white" />
+        <p className="mt-1 max-w-[180px] text-[11.5px] font-semibold leading-snug text-white/90">{detail}</p>
       </div>
     </div>
   )
@@ -112,7 +234,12 @@ function CategoryPickerBody({
     () => all.filter(c => c.toLowerCase().includes(query.toLowerCase())),
     [all, query]
   )
-  const allSelected = all.length > 0 && all.every(c => local.includes(c))
+  const allSet = useMemo(() => new Set(all.map(category => category.toLowerCase())), [all])
+  const validLocal = useMemo(
+    () => local.filter(category => allSet.has(category.toLowerCase())),
+    [local, allSet]
+  )
+  const allSelected = all.length > 0 && all.every(c => validLocal.includes(c))
 
   const toggle = (c: string) =>
     setLocal(prev => (prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]))
@@ -151,7 +278,7 @@ function CategoryPickerBody({
         </div>
 
         <div className="flex items-center justify-between mb-3">
-          <span className="text-[13px] text-muted-foreground">{local.length} categories selected</span>
+          <span className="text-[13px] text-muted-foreground">{validLocal.length} categories selected</span>
           <button onClick={toggleAll} className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
             <span className={cn(
               'w-5 h-5 rounded-md flex items-center justify-center border',
@@ -165,7 +292,7 @@ function CategoryPickerBody({
 
         <div className="flex-1 overflow-y-auto space-y-2 pb-2">
           {filtered.map(cat => {
-            const on = local.includes(cat)
+            const on = validLocal.includes(cat)
             return (
               <button
                 key={cat}
@@ -193,7 +320,7 @@ function CategoryPickerBody({
           })}
         </div>
 
-        <Button onClick={() => onDone(local)} size="pill" className="w-full mt-3">
+        <Button onClick={() => onDone(validLocal)} size="pill" className="w-full mt-3">
           Done
         </Button>
       </motion.div>
@@ -222,87 +349,227 @@ function CategoryPickerSheet({
 }
 
 /* ------------------------------------------------------------------ *
- * Page header (back + title + help)
+ * Page header
  * ------------------------------------------------------------------ */
-function Header({ title, onBack, onAdd }: { title: string; onBack?: () => void; onAdd?: () => void }) {
+function Header({ title, onBack, onAdd, onNotifications }: {
+  title: string
+  onBack?: () => void
+  onAdd?: () => void
+  onNotifications?: () => void
+}) {
   return (
-    <div className="flex items-center justify-between px-1 mb-5">
+    <div className="mb-5 flex items-center justify-between px-1">
       <div className="flex items-center gap-3">
         {onBack && (
-          <button onClick={onBack} className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center">
-            <ArrowLeft className="w-5 h-5 text-foreground" />
+          <button onClick={onBack} className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary" aria-label="Go back">
+            <ArrowLeft className="h-5 w-5 text-foreground" />
           </button>
         )}
-        <h1 className="text-[22px] font-bold text-foreground tracking-tight">{title}</h1>
+        <h1 className="text-[24px] font-extrabold tracking-tight text-foreground">{title}</h1>
       </div>
       <div className="flex items-center gap-2">
+        {onNotifications && (
+          <button
+            onClick={onNotifications}
+            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-foreground"
+            aria-label="Open notifications"
+          >
+            <Bell className="h-5 w-5" />
+            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-background" />
+          </button>
+        )}
         {onAdd && (
           <button
             onClick={onAdd}
-            className="h-8 pl-2 pr-3 rounded-full bg-primary text-primary-foreground flex items-center gap-1 font-semibold text-[12px]"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-card"
             aria-label="Add budget"
             title="Add budget"
           >
-            <Plus className="w-3.5 h-3.5" />
-            Add Budget
+            <Plus className="h-5 w-5" />
           </button>
         )}
-        <button className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center" aria-label="Help">
-          <HelpCircle className="w-5 h-5 text-muted-foreground" />
-        </button>
       </div>
     </div>
   )
 }
 
-export function BudgetManager() {
+function normalizeBudgetCategories(budget: Budget, availableByLower: Map<string, string>): Budget {
+  if (!Array.isArray(budget.categories)) {
+    if (!budget.category) return budget
+    const canonical = availableByLower.get(budget.category.toLowerCase())
+    return canonical
+      ? { ...budget, category: canonical }
+      : { ...budget, category: '', categories: [], categoryLimits: {} }
+  }
+
+  const categories = budget.categories
+    .map(category => availableByLower.get(category.toLowerCase()))
+    .filter((category): category is string => Boolean(category))
+  const categoryLimits: Record<string, number> = {}
+  for (const [category, amount] of Object.entries(budget.categoryLimits || {})) {
+    const canonical = availableByLower.get(category.toLowerCase())
+    if (canonical && categories.includes(canonical)) categoryLimits[canonical] = amount
+  }
+
+  return {
+    ...budget,
+    categories,
+    category: categories[0] || '',
+    categoryLimits,
+  }
+}
+
+function PeriodNavigator({ period, anchor, onChange }: {
+  period: Period
+  anchor: Date
+  onChange: (date: Date) => void
+}) {
+  const current = isCurrentAnchor(anchor, period)
+  return (
+    <div className="mb-4">
+      <div className="flex items-center gap-2 rounded-2xl border border-border/70 bg-card p-1.5 shadow-card">
+        <button
+          type="button"
+          onClick={() => onChange(shiftPeriod(anchor, period, -1))}
+          className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground active:translate-y-px"
+          aria-label={`Previous ${period === 'monthly' ? 'month' : 'year'}`}
+        >
+          <ChevronLeft className="h-4.5 w-4.5" />
+        </button>
+        <div className="min-w-0 flex-1 text-center">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.p
+              key={`${period}-${periodTitle(anchor, period)}`}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -5 }}
+              className="truncate text-[14px] font-bold text-foreground"
+            >
+              {periodTitle(anchor, period)}
+            </motion.p>
+          </AnimatePresence>
+          <p className="text-[10.5px] text-muted-foreground">{current ? `This ${period === 'monthly' ? 'month' : 'year'}` : 'Saved budget period'}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onChange(shiftPeriod(anchor, period, 1))}
+          className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground active:translate-y-px"
+          aria-label={`Next ${period === 'monthly' ? 'month' : 'year'}`}
+        >
+          <ChevronRight className="h-4.5 w-4.5" />
+        </button>
+      </div>
+      {!current && (
+        <button
+          type="button"
+          onClick={() => onChange(new Date())}
+          className="mx-auto mt-2 flex h-8 items-center gap-1.5 rounded-full bg-primary/10 px-3 text-[11.5px] font-bold text-primary"
+        >
+          <Calendar className="h-3.5 w-3.5" />
+          {period === 'monthly' ? 'This month' : 'This year'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function BudgetManager({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void }) {
   const { showToast } = useToast()
   const { showUndo } = useUndo()
+  const { expenseItems, categoriesReady } = useCategoryItems()
 
   const allBudgets = useLiveQuery(() => db.budgets.toArray())
   const allTransactions = useLiveQuery(() => db.transactions.toArray())
   const safeBudgets = useMemo(() => (Array.isArray(allBudgets) ? allBudgets : []), [allBudgets])
   const safeTransactions = useMemo(() => (Array.isArray(allTransactions) ? allTransactions : []), [allTransactions])
+  const availableByLower = useMemo(
+    () => new Map(expenseItems.map(item => [item.name.toLowerCase(), item.name])),
+    [expenseItems]
+  )
+  const itemByName = useMemo(() => new Map(expenseItems.map(item => [item.name, item])), [expenseItems])
+  const categorySignature = useMemo(() => expenseItems.map(item => item.name.toLowerCase()).sort().join('|'), [expenseItems])
 
   const [period, setPeriod] = useState<Period>('monthly')
+  const [anchor, setAnchor] = useState(() => new Date())
   const [view, setView] = useState<View>('list')
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; id?: string; name?: string }>({ open: false })
 
-  // Budgets for the active tab (monthly or yearly)
-  const periodBudgets = useMemo(
-    () => safeBudgets.filter(b => b.period === period && b.isActive),
-    [safeBudgets, period]
-  )
+  const window = useMemo(() => periodWindow(anchor, period), [anchor, period])
 
-  const active = useMemo(
-    () => periodBudgets.filter(b => BudgetManagementService.getTiming(b) === 'active'),
-    [periodBudgets]
-  )
-  const upcoming = useMemo(
-    () => periodBudgets
-      .filter(b => BudgetManagementService.getTiming(b) === 'upcoming')
-      .sort((a, b) => a.startDate.localeCompare(b.startDate)),
-    [periodBudgets]
-  )
+  // Repair older budgets that still reference categories removed before the
+  // category system became shared. Dexie's live query updates every consumer.
+  useEffect(() => {
+    if (!Array.isArray(allBudgets) || !categoriesReady) return
+    void Promise.all(allBudgets.map(async budget => {
+      if (!Array.isArray(budget.categories)) return
+      const normalized = normalizeBudgetCategories(budget, availableByLower)
+      const categoriesChanged = JSON.stringify(normalized.categories) !== JSON.stringify(budget.categories)
+      const limitsChanged = JSON.stringify(normalized.categoryLimits || {}) !== JSON.stringify(budget.categoryLimits || {})
+      if (!categoriesChanged && !limitsChanged && normalized.category === budget.category) return
+      await db.budgets.update(budget.id, {
+        category: normalized.category,
+        categories: normalized.categories,
+        categoryLimits: normalized.categoryLimits,
+      })
+    }))
+  }, [allBudgets, availableByLower, categorySignature, categoriesReady])
 
-  const selectedBudget = safeBudgets.find(b => b.id === selectedBudgetId) || null
+  const periodBudgets = useMemo(() => safeBudgets
+    .filter(budget => {
+      if (budget.period !== period) return false
+      if (budget.endDate) return budget.startDate < window.end && budget.endDate > window.start
+      return budget.startDate <= window.start
+    })
+    .map(budget => {
+      const normalized = normalizeBudgetCategories(budget, availableByLower)
+      return budget.endDate ? normalized : { ...normalized, startDate: window.start, endDate: window.end }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name)), [safeBudgets, period, window, availableByLower])
+
+  const historyAnchors = useMemo(() => {
+    const seen = new Set<string>()
+    return safeBudgets
+      .filter(budget => budget.period === period)
+      .map(budget => new Date(`${budget.startDate}T00:00:00`))
+      .filter(date => !Number.isNaN(date.getTime()))
+      .filter(date => {
+        const key = period === 'monthly'
+          ? `${date.getFullYear()}-${date.getMonth()}`
+          : String(date.getFullYear())
+        if (seen.has(key)) return false
+        seen.add(key)
+        return !(
+          date.getFullYear() === anchor.getFullYear()
+          && (period === 'yearly' || date.getMonth() === anchor.getMonth())
+        )
+      })
+      .sort((a, b) => b.getTime() - a.getTime())
+      .slice(0, 8)
+  }, [safeBudgets, period, anchor])
+
+  const selectedBudget = useMemo(() => {
+    if (!selectedBudgetId) return null
+    const inWindow = periodBudgets.find(budget => budget.id === selectedBudgetId)
+    if (inWindow) return inWindow
+    const stored = safeBudgets.find(budget => budget.id === selectedBudgetId)
+    return stored ? normalizeBudgetCategories(stored, availableByLower) : null
+  }, [selectedBudgetId, periodBudgets, safeBudgets, availableByLower])
 
   const handleDelete = (id: string) => {
-    const b = safeBudgets.find(x => x.id === id)
-    setDeleteConfirm({ open: true, id, name: b?.name || 'this budget' })
+    const budget = safeBudgets.find(item => item.id === id)
+    setDeleteConfirm({ open: true, id, name: budget?.name || 'this budget' })
   }
   const confirmDelete = async () => {
     const id = deleteConfirm.id
     if (!id) return
-    const b = safeBudgets.find(x => x.id === id)
+    const budget = safeBudgets.find(item => item.id === id)
     await db.budgets.delete(id)
-    if (b) showUndo(`"${b.name}" deleted`, async () => { await db.budgets.add(b) })
+    if (budget) showUndo(`"${budget.name}" deleted`, async () => { await db.budgets.add(budget) })
     setDeleteConfirm({ open: false })
     if (view === 'analysis') setView('list')
   }
 
-  /* ========================= ANALYSIS VIEW ========================= */
   if (view === 'analysis' && selectedBudget) {
     return (
       <BudgetAnalysis
@@ -318,11 +585,11 @@ export function BudgetManager() {
     )
   }
 
-  /* ============================ ADD VIEW ============================ */
   if (view === 'add') {
     return (
       <AddBudgetFlow
         period={period}
+        initialDate={anchor}
         existing={selectedBudget}
         onCancel={() => { setView('list'); setSelectedBudgetId(null) }}
         onSaved={(id) => {
@@ -334,76 +601,81 @@ export function BudgetManager() {
     )
   }
 
-  /* ============================ LIST VIEW =========================== */
   return (
-    <div className="flex flex-col pb-24 relative min-h-[70vh]">
-      <Header title="Budgets" onAdd={() => { setSelectedBudgetId(null); setView('add') }} />
+    <div className="relative flex min-h-[70vh] flex-col pb-24">
+      <Header
+        title="Budgets"
+        onNotifications={onNavigateToTab ? () => onNavigateToTab('notifications') : undefined}
+        onAdd={() => { setSelectedBudgetId(null); setView('add') }}
+      />
 
-      {/* Monthly / Yearly tabs */}
       <SegmentedControl
         ariaLabel="Budget period"
         size="lg"
-        className="mb-6"
+        className="mb-4"
         value={period}
-        onChange={setPeriod}
+        onChange={(next) => { setPeriod(next); setAnchor(new Date()) }}
         options={[
           { value: 'monthly' as Period, label: 'Monthly' },
           { value: 'yearly' as Period, label: 'Yearly' },
         ]}
       />
 
+      <PeriodNavigator period={period} anchor={anchor} onChange={setAnchor} />
+
+      {historyAnchors.length > 0 && (
+        <div className="-mx-1 mb-5 flex items-center gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
+          <span className="flex flex-shrink-0 items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+            <History className="h-3.5 w-3.5" /> Previous
+          </span>
+          {historyAnchors.map(date => (
+            <button
+              key={`${date.getFullYear()}-${date.getMonth()}`}
+              type="button"
+              onClick={() => setAnchor(date)}
+              className="h-8 flex-shrink-0 rounded-full border border-border/70 bg-card px-3 text-[11px] font-semibold text-foreground shadow-sm"
+            >
+              {period === 'monthly'
+                ? date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                : date.getFullYear()}
+            </button>
+          ))}
+        </div>
+      )}
+
       {periodBudgets.length === 0 ? (
-        /* Empty state */
-        <div className="flex flex-col items-center text-center px-6 pt-10 flex-1">
-          <div className="w-28 h-28 rounded-full bg-amber-500/10 flex items-center justify-center mb-8">
-            <PiggyBank className="w-14 h-14 text-amber-500" />
+        <div className="flex flex-1 flex-col items-center px-6 pt-8 text-center">
+          <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-primary/10">
+            <PiggyBank className="h-12 w-12 text-primary" />
           </div>
-          <h2 className="text-[24px] font-bold text-foreground leading-tight mb-3">
-            Set Up Your First<br />{period === 'monthly' ? 'Monthly' : 'Yearly'} Budget
-          </h2>
-          <p className="text-[14px] text-muted-foreground leading-relaxed max-w-xs">
-            Budgeting is one of the most important steps you can take to manage your finances effectively.
+          <h2 className="text-[22px] font-extrabold leading-tight text-foreground">No budget for {periodTitle(anchor, period)}</h2>
+          <p className="mt-2 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
+            Create a {period === 'monthly' ? 'monthly' : 'yearly'} budget here, or choose a previous period above to review its results.
           </p>
-          <Button onClick={() => { setSelectedBudgetId(null); setView('add') }} size="lg" className="w-full mt-10">
-            Set Up Budget
+          <Button onClick={() => { setSelectedBudgetId(null); setView('add') }} size="lg" className="mt-8 w-full">
+            Create {period === 'monthly' ? 'monthly' : 'yearly'} budget
           </Button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Active */}
-          {active.length > 0 && (
-            <section>
-              <p className="text-[13px] font-semibold text-muted-foreground mb-3 px-1">Active</p>
-              <div className="space-y-4">
-                {active.map(b => (
-                  <ActiveBudgetCard
-                    key={b.id}
-                    budget={b}
-                    transactions={safeTransactions}
-                    onClick={() => { setSelectedBudgetId(b.id); setView('analysis') }}
-                  />
-                ))}
-              </div>
+        <div className="space-y-8">
+          {periodBudgets.map((budget, index) => (
+            <section key={budget.id} className="space-y-5">
+              {periodBudgets.length > 1 && (
+                <p className="px-1 text-[12px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Budget {index + 1}</p>
+              )}
+              <LiquidBudgetCard
+                budget={budget}
+                transactions={safeTransactions}
+                onClick={() => { setSelectedBudgetId(budget.id); setView('analysis') }}
+              />
+              <CategoryBudgetPanel
+                budget={budget}
+                transactions={safeTransactions}
+                itemByName={itemByName}
+                onEdit={() => { setSelectedBudgetId(budget.id); setView('add') }}
+              />
             </section>
-          )}
-
-          {/* Upcoming */}
-          {upcoming.length > 0 && (
-            <section>
-              <p className="text-[13px] font-semibold text-muted-foreground mb-3 px-1">Upcoming</p>
-              <div className="space-y-3">
-                {upcoming.map(b => (
-                  <UpcomingBudgetCard
-                    key={b.id}
-                    budget={b}
-                    transactions={safeTransactions}
-                    onClick={() => { setSelectedBudgetId(b.id); setView('analysis') }}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
+          ))}
         </div>
       )}
 
@@ -421,77 +693,188 @@ export function BudgetManager() {
   )
 }
 
-/* ================================================================== *
- * Active budget card — gauge + spent/limit + safe-to-spend
- * ================================================================== */
-function ActiveBudgetCard({
-  budget, transactions, onClick,
-}: { budget: Budget; transactions: Transaction[]; onClick: () => void }) {
+function LiquidBudgetCard({ budget, transactions, onClick }: {
+  budget: Budget
+  transactions: Transaction[]
+  onClick: () => void
+}) {
   const status = BudgetManagementService.getAggregateStatus(budget, transactions)
-  const safePerDay = BudgetManagementService.getSafeToSpend(budget, transactions)
-  const label = BudgetManagementService.getPeriodLabel(budget)
-  const { end } = BudgetManagementService.getCurrentPeriod(budget)
-  const endLabel = new Date(end + 'T00:00:00').toLocaleDateString('en-US', { month: 'long' })
+  const { start, end } = BudgetManagementService.getCurrentPeriod(budget)
+  const today = toLocalYMD(new Date())
+  const timing = today < start ? 'upcoming' : today >= end ? 'past' : 'active'
+  const remaining = budget.limit - status.spent
+  const endDate = new Date(`${end}T00:00:00`)
+  const daysLeft = Math.max(0, Math.ceil((endDate.getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000))
+  const safePerDay = timing === 'active' && remaining > 0 ? remaining / Math.max(1, daysLeft) : 0
+  const detail = timing === 'past'
+    ? 'Period complete'
+    : timing === 'upcoming'
+      ? `Starts ${new Date(`${start}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })}`
+      : `${formatCurrency(safePerDay)}/day · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`
+  const liquidTone = getLiquidTone(budget.limit, status.spent)
+  const statusLabel = timing === 'past'
+    ? (remaining < 0 ? 'Finished over budget' : 'Period completed')
+    : remaining < 0
+      ? 'Over budget'
+      : liquidTone === 'green'
+        ? 'Healthy budget'
+        : liquidTone === 'orange'
+          ? 'Budget getting low'
+          : liquidTone === 'red'
+            ? 'Low budget'
+            : 'On track'
 
   return (
-    <button onClick={onClick} className="w-full text-left card-surface p-5 rounded-[1.5rem]">
-      <div className="mb-2">
-        <h3 className="text-[20px] font-bold text-foreground leading-tight">{budget.name}</h3>
-        <p className="text-[13px] text-muted-foreground">{label}</p>
+    <button
+      type="button"
+      onClick={onClick}
+      className="relative w-full overflow-hidden rounded-[1.7rem] border border-border/70 bg-card p-5 text-left shadow-card"
+    >
+      <div className="mb-1 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold text-muted-foreground">Total budget</p>
+          <p className="truncate text-[12px] text-muted-foreground/75">{budget.name}</p>
+        </div>
+        <span className="flex flex-shrink-0 items-center gap-1 text-[12px] font-bold text-primary">
+          {budget.period === 'monthly' ? 'Monthly' : 'Yearly'} · from {new Date(`${start}T00:00:00`).getDate()}
+          <ChevronRight className="h-4 w-4" />
+        </span>
       </div>
-      <BudgetGauge remaining={budget.limit - status.spent} pct={status.percentUsed} />
-      <div className="flex items-end justify-between mt-3">
-        <div>
-          <p className="text-[12px] text-muted-foreground">Spent</p>
-          <p className="text-[16px] font-extrabold text-foreground">{formatCurrency(status.spent)}</p>
+
+      <LiquidBudgetSphere limit={budget.limit} spent={status.spent} detail={detail} />
+
+      <div className="flex justify-center">
+        <span className={cn(
+          'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-bold',
+          liquidTone === 'green' && 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          liquidTone === 'purple' && 'border-primary/25 bg-primary/10 text-primary',
+          liquidTone === 'orange' && 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+          liquidTone === 'red' && 'border-red-500/25 bg-red-500/10 text-red-500'
+        )}>
+          <span className={cn(
+            'h-1.5 w-1.5 rounded-full',
+            liquidTone === 'green' && 'bg-emerald-500',
+            liquidTone === 'purple' && 'bg-primary',
+            liquidTone === 'orange' && 'bg-amber-500',
+            liquidTone === 'red' && 'bg-red-500'
+          )} />
+          {statusLabel}
+        </span>
+      </div>
+
+      <div className="mt-4 space-y-2 border-t border-border/60 pt-4">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[14px] font-medium text-muted-foreground">Budget</span>
+          <Amount value={budget.limit} size="md" className="text-primary" />
         </div>
-        <div className="text-right">
-          <p className="text-[12px] text-muted-foreground flex items-center gap-1 justify-end">
-            Limit <Pencil className="w-3 h-3" />
-          </p>
-          <p className="text-[16px] font-extrabold text-foreground">{formatCurrency(budget.limit)}</p>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[14px] font-medium text-muted-foreground">Spent</span>
+          <Amount value={status.spent} size="md" className={remaining < 0 ? 'text-red-500' : 'text-foreground'} />
         </div>
       </div>
-      {safePerDay > 0 && budget.period === 'monthly' && (
-        <div className="mt-4 pt-4 border-t border-border/60 text-center">
-          <p className="text-[12px] text-muted-foreground">
-            Safe to spend: <span className="font-bold text-positive">{formatCurrency(safePerDay)}/day</span> for rest of {endLabel}.
-          </p>
-        </div>
-      )}
     </button>
   )
 }
 
-/* ================================================================== *
- * Upcoming budget card — compact progress row
- * ================================================================== */
-function UpcomingBudgetCard({
-  budget, transactions, onClick,
-}: { budget: Budget; transactions: Transaction[]; onClick: () => void }) {
-  const status = BudgetManagementService.getAggregateStatus(budget, transactions)
-  const label = BudgetManagementService.getPeriodLabel(budget)
+function CategoryBudgetPanel({ budget, transactions, itemByName, onEdit }: {
+  budget: Budget
+  transactions: Transaction[]
+  itemByName: Map<string, ReturnType<typeof useCategoryItems>['expenseItems'][number]>
+  onEdit: () => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const breakdown = BudgetManagementService.getCategoryBreakdown(budget, transactions)
+  const assigned = breakdown.reduce((sum, row) => sum + row.limit, 0)
+  const leftToAssign = budget.limit - assigned
+  const assignmentPct = budget.limit > 0 ? Math.min(100, (assigned / budget.limit) * 100) : 0
+  const visible = expanded ? breakdown : breakdown.slice(0, 5)
+  const hiddenCount = Math.max(0, breakdown.length - 5)
 
   return (
-    <button onClick={onClick} className="w-full text-left card-surface p-5 rounded-[1.5rem]">
-      <div className="flex items-start justify-between mb-3">
-        <div>
-          <h3 className="text-[18px] font-bold text-foreground leading-tight">{budget.name}</h3>
-          <p className="text-[12px] text-muted-foreground">{label}</p>
-          <p className="text-[13px] text-muted-foreground mt-0.5">Budget: {formatCurrency(budget.limit)}</p>
+    <div>
+      <div className="mb-3 flex items-center justify-between px-1">
+        <h2 className="text-[21px] font-extrabold tracking-tight text-foreground">Category budgets</h2>
+        <button type="button" onClick={onEdit} className="text-[12px] font-bold text-primary">Edit</button>
+      </div>
+      <div className="overflow-hidden rounded-[1.7rem] border border-border/70 bg-card shadow-card">
+        <div className="p-5 pb-4">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-[14px] font-medium text-muted-foreground">Left to assign</span>
+            <Amount value={Math.abs(leftToAssign)} size="md" className={leftToAssign < 0 ? 'text-red-500' : 'text-primary'} />
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-secondary">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${assignmentPct}%` }}
+              transition={{ duration: 0.55, ease: 'easeOut' }}
+              className="h-full rounded-full bg-primary"
+            />
+          </div>
         </div>
-        <div className="text-right">
-          <p className="text-[18px] font-extrabold text-foreground">{formatCurrency(budget.limit - status.spent)}</p>
-          <p className="text-[12px] text-muted-foreground">Available</p>
-        </div>
+
+        {breakdown.length === 0 ? (
+          <button type="button" onClick={onEdit} className="flex w-full flex-col items-center border-t border-border/60 px-5 py-8 text-center">
+            <span className="text-[14px] font-bold text-foreground">Choose categories for this budget</span>
+            <span className="mt-1 text-[12px] text-muted-foreground">Deleted categories were removed. Select at least one current category.</span>
+          </button>
+        ) : (
+          <div className={cn('border-t border-border/60 px-3', expanded && 'max-h-[360px] overflow-y-auto')}>
+            {visible.map(row => {
+              const item = itemByName.get(row.category)
+              const remaining = row.limit > 0 ? row.limit - row.spent : 0
+              return (
+                <button
+                  key={row.category}
+                  type="button"
+                  onClick={onEdit}
+                  className="flex w-full items-center gap-3 border-b border-border/50 px-2 py-3.5 text-left last:border-b-0"
+                >
+                  <CategoryIcon
+                    name={row.category}
+                    type="expense"
+                    isCustom={item?.isCustom}
+                    icon={item?.icon}
+                    color={item?.color}
+                    size={40}
+                    iconSize={19}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14px] font-bold text-foreground">{row.category}</p>
+                    {row.limit > 0 ? (
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className={cn('h-full rounded-full', row.status === 'exceeded' ? 'bg-red-500' : row.status === 'warning' ? 'bg-amber-500' : 'bg-primary')}
+                          style={{ width: `${Math.min(100, row.percentUsed)}%` }}
+                        />
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">No category limit</p>
+                    )}
+                  </div>
+                  <div className="flex-shrink-0 text-right">
+                    <Amount value={row.spent} size="sm" className="text-foreground" />
+                    <p className={cn('mt-0.5 text-[10.5px] font-semibold', row.limit > 0 ? (remaining < 0 ? 'text-red-500' : 'text-primary') : 'text-primary')}>
+                      {row.limit > 0 ? `${formatCurrency(Math.abs(remaining))} ${remaining < 0 ? 'over' : 'left'}` : 'Set budget'}
+                    </p>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpanded(value => !value)}
+            className="flex h-11 w-full items-center justify-center gap-1.5 border-t border-border/60 text-[12px] font-bold text-primary"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            {expanded ? 'Show less' : `Show ${hiddenCount} more`}
+          </button>
+        )}
       </div>
-      <div className="flex items-center justify-end mb-1.5">
-        <span className="text-[12px] font-semibold text-positive">{Math.round(status.percentUsed)}%</span>
-      </div>
-      <div className="h-2 rounded-full bg-secondary overflow-hidden">
-        <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, status.percentUsed)}%` }} />
-      </div>
-    </button>
+    </div>
   )
 }
 
@@ -513,6 +896,18 @@ function BudgetAnalysis({
   const status = BudgetManagementService.getAggregateStatus(budget, transactions)
   const breakdown = BudgetManagementService.getCategoryBreakdown(budget, transactions)
   const label = BudgetManagementService.getPeriodLabel(budget)
+  const { expenseItems } = useCategoryItems()
+  const itemByName = useMemo(() => new Map(expenseItems.map(item => [item.name, item])), [expenseItems])
+  const { start, end } = BudgetManagementService.getCurrentPeriod(budget)
+  const today = toLocalYMD(new Date())
+  const timing = today < start ? 'upcoming' : today >= end ? 'past' : 'active'
+  const remaining = budget.limit - status.spent
+  const daysLeft = Math.max(0, Math.ceil((new Date(`${end}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000))
+  const detail = timing === 'past'
+    ? 'Period complete'
+    : timing === 'upcoming'
+      ? `Starts ${new Date(`${start}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })}`
+      : `${formatCurrency(remaining > 0 ? remaining / Math.max(1, daysLeft) : 0)}/day · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`
 
   return (
     <div className="flex flex-col pb-24 relative">
@@ -529,7 +924,7 @@ function BudgetAnalysis({
             </p>
           )}
         </div>
-        <BudgetGauge remaining={budget.limit - status.spent} pct={status.percentUsed} />
+        <LiquidBudgetSphere limit={budget.limit} spent={status.spent} detail={detail} />
         <div className="flex items-end justify-between mt-3">
           <div>
             <p className="text-[12px] text-muted-foreground">Spent</p>
@@ -560,7 +955,15 @@ function BudgetAnalysis({
             <div key={row.category} className="card-surface p-4 rounded-[1.25rem]">
               <div className="flex items-start justify-between mb-2">
                 <div className="flex items-center gap-3">
-                  <CategoryIcon name={row.category} type="expense" size={40} iconSize={20} />
+                  <CategoryIcon
+                    name={row.category}
+                    type="expense"
+                    isCustom={itemByName.get(row.category)?.isCustom}
+                    icon={itemByName.get(row.category)?.icon}
+                    color={itemByName.get(row.category)?.color}
+                    size={40}
+                    iconSize={20}
+                  />
                   <div>
                     <p className="text-[15px] font-bold text-foreground">{row.category}</p>
                     <p className="text-[12px] text-muted-foreground">
@@ -665,9 +1068,10 @@ function TrackOption({
  *  Step 2: divide the budget into category-wise limits (optional)
  * ================================================================== */
 function AddBudgetFlow({
-  period: initialPeriod, existing, onCancel, onSaved,
+  period: initialPeriod, initialDate, existing, onCancel, onSaved,
 }: {
   period: Period
+  initialDate: Date
   existing: Budget | null
   onCancel: () => void
   onSaved: (id: string) => void
@@ -678,18 +1082,28 @@ function AddBudgetFlow({
   const [step, setStep] = useState<1 | 2>(1)
   const [name, setName] = useState<string>(existing?.name ?? '')
   const [period, setPeriod] = useState<Period>(existing?.period === 'yearly' ? 'yearly' : initialPeriod)
-  const [year, setYear] = useState(() => existing ? new Date(existing.startDate + 'T00:00:00').getFullYear() : now.getFullYear())
-  const [month, setMonth] = useState(() => existing ? new Date(existing.startDate + 'T00:00:00').getMonth() : now.getMonth())
+  const [year, setYear] = useState(() => existing ? new Date(existing.startDate + 'T00:00:00').getFullYear() : initialDate.getFullYear())
+  const [month, setMonth] = useState(() => existing ? new Date(existing.startDate + 'T00:00:00').getMonth() : initialDate.getMonth())
   const [limit, setLimit] = useState<string>(existing ? String(existing.limit) : '')
   // Live, hidden-aware category list (same source as the Categories screen).
   const { expenseItems } = useCategoryItems()
   const allNames = useMemo(() => expenseItems.map(i => i.name), [expenseItems])
   const itemByName = useMemo(() => new Map(expenseItems.map(i => [i.name, i])), [expenseItems])
-  // null means "all categories" and follows your category list as it loads/changes.
-  const [pickedCategories, setPickedCategories] = useState<string[] | null>(
-    existing?.categories && existing.categories.length > 0 ? existing.categories : null
+  // New budgets start empty. The user explicitly chooses every included category.
+  const [pickedCategories, setPickedCategories] = useState<string[]>(() => {
+    if (Array.isArray(existing?.categories)) return existing.categories
+    return existing?.category ? [existing.category] : []
+  })
+  const availableNamesByLower = useMemo(
+    () => new Map(allNames.map(category => [category.toLowerCase(), category])),
+    [allNames]
   )
-  const categories = pickedCategories ?? allNames
+  const categories = useMemo(
+    () => pickedCategories
+      .map(category => availableNamesByLower.get(category.toLowerCase()))
+      .filter((category): category is string => Boolean(category)),
+    [pickedCategories, availableNamesByLower]
+  )
   const [trackMode, setTrackMode] = useState<'include' | 'fresh'>(existing?.trackFrom ? 'fresh' : 'include')
   const allTransactions = useLiveQuery(() => db.transactions.toArray())
   const [catLimits, setCatLimits] = useState<Record<string, string>>(() => {
@@ -708,6 +1122,9 @@ function AddBudgetFlow({
   const periodLabel = period === 'monthly'
     ? new Date(year, month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
     : String(year)
+  const yearOptions = Array.from({ length: 21 }, (_, index) => now.getFullYear() - 10 + index)
+  if (!yearOptions.includes(year)) yearOptions.push(year)
+  yearOptions.sort((a, b) => a - b)
 
   // Period window and whether it is already underway (spending may exist before today).
   const periodStartStr = period === 'monthly' ? monthStart(year, month) : yearStart(year)
@@ -717,13 +1134,17 @@ function AddBudgetFlow({
   const startLabel = new Date(periodStartStr + 'T00:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short' })
 
   // What is already spent in the chosen categories since the period began.
-  const spentSoFar = useMemo(() => {
-    if (!midPeriod || !Array.isArray(allTransactions)) return 0
-    const wanted = new Set(categories.map(c => c.toLowerCase()))
-    return allTransactions
-      .filter(t => t.type === 'expense' && t.date >= periodStartStr && t.date <= todayStr && wanted.has(t.category.toLowerCase()))
-      .reduce((sum, t) => sum + t.amount, 0)
-  }, [midPeriod, allTransactions, categories, periodStartStr, todayStr])
+  const wantedCategories = new Set(categories.map(category => category.toLowerCase()))
+  const spentSoFar = !midPeriod || !Array.isArray(allTransactions)
+    ? 0
+    : allTransactions
+      .filter(transaction => (
+        transaction.type === 'expense'
+        && transaction.date >= periodStartStr
+        && transaction.date <= todayStr
+        && wantedCategories.has(transaction.category.toLowerCase())
+      ))
+      .reduce((sum, transaction) => sum + transaction.amount, 0)
 
   const handleNext = () => {
     if (!name.trim()) { showToast('Give this budget a name'); return }
@@ -894,10 +1315,7 @@ function AddBudgetFlow({
                 onChange={e => setYear(Number(e.target.value))}
                 className="bg-transparent text-[14px] font-medium text-foreground outline-none"
               >
-                {Array.from({ length: 5 }).map((_, i) => {
-                  const y = now.getFullYear() + i
-                  return <option key={y} value={y}>{y}</option>
-                })}
+                {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
               </select>
             </div>
           </div>
@@ -936,18 +1354,24 @@ function AddBudgetFlow({
           <ChevronRight className="w-5 h-5 text-muted-foreground" />
         </div>
         <p className="text-[13px] text-muted-foreground mb-4">
-          {pickedCategories === null || (allNames.length > 0 && allNames.every(n => categories.includes(n)))
-            ? 'All categories included in your budget'
-            : `${categories.length} categories included`}
+          {categories.length === 0
+            ? 'No categories selected yet'
+            : `${categories.length} ${categories.length === 1 ? 'category' : 'categories'} included`}
         </p>
-        <div className="flex gap-4 overflow-x-auto pb-1">
-          {categories.slice(0, 6).map(cat => (
-            <div key={cat} className="flex flex-col items-center gap-1.5 flex-shrink-0 w-16">
-              <CategoryIcon name={cat} type="expense" isCustom={itemByName.get(cat)?.isCustom} icon={itemByName.get(cat)?.icon} color={itemByName.get(cat)?.color} size={46} iconSize={22} />
-              <span className="text-[10px] text-muted-foreground text-center leading-tight line-clamp-2">{cat}</span>
-            </div>
-          ))}
-        </div>
+        {categories.length > 0 ? (
+          <div className="flex gap-4 overflow-x-auto pb-1">
+            {categories.slice(0, 6).map(cat => (
+              <div key={cat} className="flex flex-col items-center gap-1.5 flex-shrink-0 w-16">
+                <CategoryIcon name={cat} type="expense" isCustom={itemByName.get(cat)?.isCustom} icon={itemByName.get(cat)?.icon} color={itemByName.get(cat)?.color} size={46} iconSize={22} />
+                <span className="text-[10px] text-muted-foreground text-center leading-tight line-clamp-2">{cat}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex h-14 items-center justify-center rounded-2xl border border-dashed border-primary/35 bg-primary/5 text-[12px] font-semibold text-primary">
+            Tap to choose categories
+          </div>
+        )}
       </button>
 
       {/* Mid-period: let the user choose whether earlier spending counts */}

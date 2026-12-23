@@ -1,7 +1,7 @@
-// PennyFlow Service Worker v5 — Production-safe, no mid-session reloads
+// PennyFlow Service Worker v6 — Production-safe, no authenticated API caching
 // IndexedDB and localStorage are NEVER touched by the service worker.
 
-const CACHE_NAME = 'pennyflow-app-v5';
+const CACHE_NAME = 'pennyflow-app-v6';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',
@@ -33,6 +33,11 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+  if (event.data && event.data.type === 'CLEAR_USER_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    );
+  }
 });
 
 // Activate: clean up old cache versions and take control.
@@ -55,7 +60,10 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
-  if (url.hostname.includes('supabase') || url.hostname.includes('google')) return;
+  // Only cache same-origin public app assets. Authenticated and billing/financial
+  // APIs must never enter Cache Storage because cache keys do not isolate users.
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || event.request.headers.has('authorization')) return;
 
   // HTML navigations: network-only, no caching.
   // Caching the HTML document causes stale markup pointing at deleted /_next/
@@ -72,7 +80,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        if (response.ok && response.type === 'basic') {
+        const cacheControl = response.headers.get('cache-control') || '';
+        if (response.ok && response.type === 'basic' && !cacheControl.toLowerCase().includes('no-store')) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, clone);

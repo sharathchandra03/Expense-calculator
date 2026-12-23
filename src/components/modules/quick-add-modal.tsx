@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID, syncAccountToAsset } from '@/db/schema'
+import { db, generateUUID, syncAccountToAsset, type Transaction } from '@/db/schema'
 import { Dialog, DialogContent, DialogHeader, DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { AmountInput } from '@/components/ui/amount-input'
@@ -22,17 +22,25 @@ import {
   ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap,
   X, ChevronRight, Check, Camera, ArrowLeft, Calendar, Clock,
   Calculator, Utensils, Wallet, AlignLeft, Hash, Paperclip,
-  Save, ArrowLeftRight, Plus, Pencil, Search, CalendarClock,
+  Save, ArrowLeftRight, Plus, Pencil, Search, CalendarClock, TrendingUp,
 } from 'lucide-react'
-import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES, getHiddenDefaults, isDefaultHidden } from '@/lib/category-meta'
-import { sortCategories } from '@/lib/category-order'
-import { PlannedPaymentForm, type PlannedPaymentDraft } from '@/components/modules/planned-payment-form'
-import { PlannedPaymentService } from '@/services/PlannedPaymentService'
+import {
+  DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES,
+  getHiddenDefaults, saveHiddenDefaults, isDefaultHidden,
+} from '@/lib/category-meta'
+import { useCategoryItems } from '@/components/modules/custom-categories'
+import {
+  CATEGORY_COLORS, DEFAULT_CATEGORY_COLOR, DEFAULT_ICON_KEY,
+  ICON_SECTIONS, getIconComponent,
+} from '@/lib/category-icon-registry'
+import { PlannedPaymentForm } from '@/components/modules/planned-payment-form'
+import { PlannedPaymentService, type PlannedPaymentDraft } from '@/services/PlannedPaymentService'
 import { AddAccountSheet } from '@/components/modules/account-manager'
 import { AccountSelect } from '@/components/ui/account-select'
 import { LendingService } from '@/services/LendingService'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { InvestmentTrackingService } from '@/services/InvestmentTrackingService'
 
 // Validation schemas
 const transactionSchema = z.object({
@@ -89,6 +97,7 @@ const goalSchema = z.object({
 
 type ModeType = 'expense' | 'income' | 'transfer' | 'lending' | 'asset' | 'bill' | 'goal'
 type PrimaryMode = 'expense' | 'income' | 'transfer'
+export type QuickAddPurpose = 'standard' | 'investment'
 
 interface QuickAddModalProps {
   isOpen: boolean
@@ -96,6 +105,8 @@ interface QuickAddModalProps {
   onNavigateToTab?: (tab: string) => void
   /** Which Expense / Income / Transfer tab to show when the sheet opens. */
   initialMode?: PrimaryMode
+  /** Investment opens the normal expense flow and also creates a linked holding. */
+  purpose?: QuickAddPurpose
 }
 
 // Accent colors mirror the reference: orange (expense), lime (income), blue (transfer)
@@ -126,7 +137,7 @@ const MORE_TO_ADD: { key: 'planned' | 'lending' | 'asset' | 'bill' | 'goal'; lab
 
 export const SUGGESTED_TAGS = ['vacation 🏝️', 'amazon 📦', 'business']
 
-export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 'expense' }: QuickAddModalProps) {
+export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 'expense', purpose = 'standard' }: QuickAddModalProps) {
   // step: 'transaction' = the Expense/Income/Transfer screen (default when + is tapped)
   //       'select' = grid of the other record types (lending/asset/bill/goal)
   //       'form' = one of the other record forms
@@ -180,6 +191,12 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     defaultValues: { targetAmount: 0, currentAmount: 0 }
   })
 
+  useEffect(() => {
+    if (!isOpen || purpose !== 'investment') return
+    expenseForm.setValue('category', 'Investments')
+    expenseForm.setValue('isRecurring', false)
+  }, [isOpen, purpose, expenseForm])
+
   const handleModeSelect = (selectedMode: ModeType) => {
     setMode(selectedMode)
     setStep('form')
@@ -209,22 +226,30 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
   const onExpenseSubmit = async (data: any) => {
     try {
       const currentTime = data.time || getCurrentTime()
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        const txId = generateUUID()
-        await db.transactions.add({
-          id: txId,
+      const isInvestmentExpense = purpose === 'investment'
+      const category = isInvestmentExpense ? 'Investments' : data.category
+      const description = String(data.description || '').trim() || (isInvestmentExpense ? 'Investment purchase' : '')
+
+      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs, db.investments], async () => {
+        const transaction: Transaction = {
+          id: generateUUID(),
           date: data.date,
           time: currentTime,
           type: 'expense',
-          category: data.category,
+          category,
           amount: data.amount,
           accountId: data.accountId,
-          description: data.description,
+          description,
           tags: data.tags,
-          isRecurring: data.isRecurring,
+          isRecurring: isInvestmentExpense ? false : data.isRecurring,
           recurrenceRule: undefined,
           receiptImage: data.receiptImage || undefined,
-        } as any)
+        }
+        await db.transactions.add(transaction)
+
+        if (isInvestmentExpense) {
+          await db.investments.add(InvestmentTrackingService.fromExpense(transaction))
+        }
 
         const account = await db.accounts.get(data.accountId)
         if (account) {
@@ -237,19 +262,23 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           id: generateUUID(),
           timestamp: new Date().toISOString(),
           type: 'transaction',
-          description: `Logged expense: ${data.description} (${formatCurrency(data.amount)})`,
+          description: isInvestmentExpense
+            ? `Recorded investment purchase: ${description} (${formatCurrency(data.amount)})`
+            : `Logged expense: ${description} (${formatCurrency(data.amount)})`,
           amount: -data.amount,
         } as any)
       })
-      try {
-        const unpaidBills = await db.bills.filter(b => !b.isPaid).toArray()
-        const matchingBill = unpaidBills.find(b =>
-          b.title.toLowerCase().includes(data.description?.toLowerCase() || '') ||
-          (data.description && data.description.toLowerCase().includes(b.title.toLowerCase())) ||
-          (b.category.toLowerCase() === data.category.toLowerCase() && Math.abs(b.amount - data.amount) < 1)
-        )
-        if (matchingBill) await db.bills.update(matchingBill.id, { isPaid: true })
-      } catch {}
+      if (!isInvestmentExpense) {
+        try {
+          const unpaidBills = await db.bills.filter(b => !b.isPaid).toArray()
+          const matchingBill = unpaidBills.find(b =>
+            b.title.toLowerCase().includes(description.toLowerCase()) ||
+            (description && description.toLowerCase().includes(b.title.toLowerCase())) ||
+            (b.category.toLowerCase() === category.toLowerCase() && Math.abs(b.amount - data.amount) < 1)
+          )
+          if (matchingBill) await db.bills.update(matchingBill.id, { isPaid: true })
+        } catch {}
+      }
       flashSaved()
     } catch (err) {
       console.error('Error saving expense:', err)
@@ -433,6 +462,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
       onNavigateToTab?.('plannedpayments')
     } catch (err) {
       console.error('Error saving planned payment:', err)
+      throw err
     }
   }
 
@@ -479,7 +509,11 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
                 <Check className="w-6 h-6 text-emerald-500" />
               </div>
               <p className="text-[16px] font-semibold text-foreground">Saved</p>
-              <p className="text-[13px] text-muted-foreground text-center">Your {mode} has been recorded</p>
+              <p className="text-[13px] text-muted-foreground text-center">
+                {purpose === 'investment'
+                  ? 'Your expense is in Transactions and the holding is in Investments.'
+                  : `Your ${mode} has been recorded`}
+              </p>
             </motion.div>
           ) : step === 'transaction' ? (
             <TransactionScreen
@@ -492,6 +526,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
               onBack={handleClose}
               onMore={() => setStep('select')}
               onNavigateToTab={onNavigateToTab}
+              purpose={purpose}
             />
           ) : step === 'select' ? (
             <motion.div
@@ -604,7 +639,7 @@ async function syncAssetBalance(accountName: string, newBalance: number) {
  * Matches the reference UI: header, segmented tabs, date/time row,
  * big amount field, row-style selects, "Other details", floating save.
  * ------------------------------------------------------------------ */
-function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onNavigateToTab }: {
+function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onNavigateToTab, purpose = 'standard' }: {
   primary: PrimaryMode
   setPrimary: (m: PrimaryMode) => void
   form: any
@@ -613,7 +648,9 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   onBack: () => void
   onMore: () => void
   onNavigateToTab?: (tab: string) => void
+  purpose?: QuickAddPurpose
 }) {
+  const isInvestment = purpose === 'investment'
   const accent = PRIMARY_ACCENTS[primary]
   const [clockOpen, setClockOpen] = useState(false)
   const [dateOpen, setDateOpen] = useState(false)
@@ -626,6 +663,11 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   const [newTag, setNewTag] = useState('')
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null)
   const currency = getCurrencySymbol()
+  const { expenseItems, incomeItems } = useCategoryItems()
+  const categoryItems = primary === 'income' ? incomeItems : expenseItems
+  const selectedCategory = categoryItems.find(
+    item => item.name.toLowerCase() === String(form.watch('category') || '').toLowerCase()
+  )
 
   // Saved tags from the DB, merged with the built-in suggestions (no dupes).
   // `createdAt` is not an indexed key on the tags store, so we fetch all and
@@ -761,23 +803,32 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         <button onClick={onBack} className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center text-foreground hover:bg-secondary/80 transition-colors" aria-label="Close">
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-[20px] font-bold text-foreground tracking-tight">Add transaction</h2>
+        <h2 className="text-[20px] font-bold text-foreground tracking-tight">{isInvestment ? 'Add investment expense' : 'Add transaction'}</h2>
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 pb-32">
-        {/* Segmented tabs */}
-        <SegmentedControl
-          ariaLabel="Transaction type"
-          size="lg"
-          className="mb-6"
-          value={primary}
-          onChange={setPrimary}
-          options={[
-            { value: 'expense' as PrimaryMode, label: 'Expense', color: '#f59e0b' },
-            { value: 'income' as PrimaryMode, label: 'Income', color: '#22c55e' },
-            { value: 'transfer' as PrimaryMode, label: 'Transfer', color: '#0ea5e9' },
-          ]}
-        />
+        {/* Investment purchases stay in the expense flow and cannot switch type. */}
+        {isInvestment ? (
+          <div className="mb-6 rounded-[18px] border border-primary/25 bg-primary/10 px-4 py-3">
+            <p className="text-[13px] font-bold text-foreground">Recorded in two places</p>
+            <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
+              This creates one expense in Transactions and one linked holding in Investments. Your account balance changes only once.
+            </p>
+          </div>
+        ) : (
+          <SegmentedControl
+            ariaLabel="Transaction type"
+            size="lg"
+            className="mb-6"
+            value={primary}
+            onChange={setPrimary}
+            options={[
+              { value: 'expense' as PrimaryMode, label: 'Expense', color: '#f59e0b' },
+              { value: 'income' as PrimaryMode, label: 'Income', color: '#22c55e' },
+              { value: 'transfer' as PrimaryMode, label: 'Transfer', color: '#0ea5e9' },
+            ]}
+          />
+        )}
 
         {/* Date + Time row */}
         <div className="flex items-center justify-between mb-6">
@@ -836,16 +887,33 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
           </>
         ) : (
           <>
-            <FieldRow icon={primary === 'income' ? Wallet : Utensils} accent={accent.color} label="Category" error={form.formState.errors.category?.message as string}>
-              <SheetTrigger
-                placeholder="Select category"
-                value={form.watch('category')}
-                icon={form.watch('category')
-                  ? <CategoryIcon name={form.watch('category')} type={primary === 'income' ? 'income' : 'expense'} size={24} iconSize={13} />
-                  : undefined}
-                onClick={() => setCategorySheetOpen(true)}
-              />
-            </FieldRow>
+            {isInvestment ? (
+              <FieldRow icon={TrendingUp} accent={accent.color} label="Category">
+                <div className="flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                  <CategoryIcon name="Investments" type="expense" size={24} iconSize={13} />
+                  Investments
+                </div>
+              </FieldRow>
+            ) : (
+              <FieldRow icon={primary === 'income' ? Wallet : Utensils} accent={accent.color} label="Category" error={form.formState.errors.category?.message as string}>
+                <SheetTrigger
+                  placeholder="Select category"
+                  value={form.watch('category')}
+                  icon={form.watch('category')
+                    ? <CategoryIcon
+                        name={form.watch('category')}
+                        type={primary === 'income' ? 'income' : 'expense'}
+                        isCustom={selectedCategory?.isCustom}
+                        icon={selectedCategory?.icon}
+                        color={selectedCategory?.color}
+                        size={24}
+                        iconSize={13}
+                      />
+                    : undefined}
+                  onClick={() => setCategorySheetOpen(true)}
+                />
+              </FieldRow>
+            )}
             <FieldRow icon={Wallet} accent={accent.color} label="Payment mode" error={form.formState.errors.accountId?.message as string}>
               <SheetTrigger
                 placeholder="Select account"
@@ -853,6 +921,13 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
                 onClick={() => setPaymentSheetOpen(true)}
               />
             </FieldRow>
+            {accounts.find((a: any) => a.id === form.watch('accountId'))?.type === 'card' && (
+              <p className="-mt-1 mb-2 ml-9 rounded-xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
+                {primary === 'income'
+                  ? 'Money into a card (refund or cashback) lowers what you owe on it.'
+                  : 'Counted as spending today. It adds to your card due; your bank balance changes only when you pay the card bill.'}
+              </p>
+            )}
           </>
         )}
 
@@ -863,7 +938,7 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
           <AlignLeft className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
           <input
             {...form.register('description')}
-            placeholder="Write a note"
+            placeholder={isInvestment ? 'Investment name (for example, Nifty 50 SIP)' : 'Write a note'}
             className="flex-1 bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
         </div>
@@ -963,9 +1038,11 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         )}
 
         {/* More record types */}
-        <button type="button" onClick={onMore} className="mt-8 text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
-          + Add lending, asset, bill or goal
-        </button>
+        {!isInvestment && (
+          <button type="button" onClick={onMore} className="mt-8 text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
+            + Add lending, asset, bill or goal
+          </button>
+        )}
       </div>
 
       {/* Floating save FAB */}
@@ -1460,72 +1537,245 @@ export function CategorySheet({ open, type, value, onClose, onSelect }: {
   onSelect: (name: string) => void
 }) {
   const [query, setQuery] = useState('')
-  const customCategories = useLiveQuery(
-    () => db.customCategories.where('type').equals(type).toArray(),
-    [type],
-  ) ?? []
-
-  const transactions = useLiveQuery(() => db.transactions.toArray()) ?? []
-
-  const usageCount = React.useMemo(() => {
-    const map: Record<string, number> = {}
-    const txs = Array.isArray(transactions) ? transactions : []
-    txs.forEach(tx => { if (tx?.category) map[tx.category] = (map[tx.category] || 0) + 1 })
-    return map
-  }, [transactions])
-
-  const categories = React.useMemo(() => {
-    const defaults = type === 'income' ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES
-    // Re-read on every open so defaults removed in the Categories screen vanish here too.
-    const hidden = getHiddenDefaults()
-    const customNames = customCategories.map(c => c.name.toLowerCase())
-    const list: { name: string; isCustom: boolean; icon?: string; color?: string; createdAt?: string }[] = []
-    defaults.forEach(name => {
-      if (!customNames.includes(name.toLowerCase()) && !isDefaultHidden(name, hidden)) {
-        list.push({ name, isCustom: false })
-      }
-    })
-    customCategories.forEach(c => list.push({ name: c.name, isCustom: true, icon: c.icon, color: c.color, createdAt: c.createdAt }))
-    // Same ordering as the Categories screen and the dropdown picker.
-    return sortCategories(list, type, usageCount)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customCategories, type, open, usageCount])
+  const [mode, setMode] = useState<'select' | 'create'>('select')
+  const { expenseItems, incomeItems } = useCategoryItems()
+  const categories = type === 'income' ? incomeItems : expenseItems
 
   const filtered = query.trim()
     ? categories.filter(c => c.name.toLowerCase().includes(query.toLowerCase()))
     : categories
 
+  const closeSheet = () => {
+    setQuery('')
+    setMode('select')
+    onClose()
+  }
+
+  const selectCategory = (name: string) => {
+    setQuery('')
+    setMode('select')
+    onSelect(name)
+  }
+
   return (
-    <FullSheet open={open} title="Select category" onClose={onClose}>
-      <div className="flex items-center gap-2 h-11 px-3 rounded-2xl bg-secondary border border-border/50 mb-4">
-        <Search className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-        <input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search"
-          className="flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
+    <FullSheet
+      open={open}
+      title={mode === 'create' ? `New ${type} category` : 'Select category'}
+      onClose={closeSheet}
+      headerAction={mode === 'select' ? (
+        <button
+          type="button"
+          onClick={() => setMode('create')}
+          className="flex h-8 items-center gap-1 rounded-full bg-primary/10 px-3 text-[12px] font-semibold text-primary"
+          aria-label="Add new category"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          New
+        </button>
+      ) : undefined}
+    >
+      {mode === 'create' ? (
+        <InlineCategoryForm
+          type={type}
+          existingNames={categories.map(category => category.name)}
+          onBack={() => setMode('select')}
+          onCreated={selectCategory}
         />
-      </div>
-      <div className="grid grid-cols-4 gap-2">
-        {filtered.map(cat => (
+      ) : (
+        <>
+          <div className="flex items-center gap-2 h-11 px-3 rounded-2xl bg-secondary border border-border/50 mb-4">
+            <Search className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search"
+              className="flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
+            />
+          </div>
           <button
-            key={cat.name}
             type="button"
-            onClick={() => onSelect(cat.name)}
-            className={cn(
-              'flex flex-col items-center gap-1.5 py-3 px-1 rounded-2xl transition-colors',
-              cat.name === value ? 'bg-primary/10 ring-1 ring-primary/40' : 'hover:bg-secondary/60'
-            )}
+            onClick={() => setMode('create')}
+            className="mb-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-3 text-left text-primary"
           >
-            <CategoryIcon name={cat.name} type={type} isCustom={cat.isCustom} icon={cat.icon} color={cat.color} size={46} />
-            <span className="text-[10px] font-medium text-foreground text-center leading-tight line-clamp-2">{cat.name}</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/12">
+              <Plus className="h-5 w-5" />
+            </span>
+            <span>
+              <span className="block text-[14px] font-bold">Add a new category</span>
+              <span className="block text-[11px] text-muted-foreground">Create it here without losing this transaction.</span>
+            </span>
           </button>
-        ))}
-        {filtered.length === 0 && (
-          <p className="col-span-4 text-center text-[13px] text-muted-foreground py-8">No categories found.</p>
-        )}
-      </div>
+          <div className="grid grid-cols-4 gap-2">
+            {filtered.map(cat => (
+              <button
+                key={cat.name}
+                type="button"
+                onClick={() => selectCategory(cat.name)}
+                className={cn(
+                  'flex flex-col items-center gap-1.5 py-3 px-1 rounded-2xl transition-colors',
+                  cat.name === value ? 'bg-primary/10 ring-1 ring-primary/40' : 'hover:bg-secondary/60'
+                )}
+              >
+                <CategoryIcon name={cat.name} type={type} isCustom={cat.isCustom} icon={cat.icon} color={cat.color} size={46} />
+                <span className="text-[10px] font-medium text-foreground text-center leading-tight line-clamp-2">{cat.name}</span>
+              </button>
+            ))}
+            {filtered.length === 0 && (
+              <p className="col-span-4 text-center text-[13px] text-muted-foreground py-8">No categories found.</p>
+            )}
+          </div>
+        </>
+      )}
     </FullSheet>
+  )
+}
+
+function InlineCategoryForm({ type, existingNames, onBack, onCreated }: {
+  type: 'expense' | 'income'
+  existingNames: string[]
+  onBack: () => void
+  onCreated: (name: string) => void
+}) {
+  const [name, setName] = useState('')
+  const [color, setColor] = useState(type === 'income' ? '#22c55e' : DEFAULT_CATEGORY_COLOR)
+  const [icon, setIcon] = useState(DEFAULT_ICON_KEY)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const previewGlyph = React.createElement(getIconComponent(icon), {
+    style: { width: 30, height: 30, color },
+  })
+
+  const save = async () => {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      setError('Enter a category name')
+      return
+    }
+
+    const existing = existingNames.find(item => item.toLowerCase() === trimmed.toLowerCase())
+    if (existing) {
+      onCreated(existing)
+      return
+    }
+
+    const defaults = type === 'income' ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES
+    const defaultName = defaults.find(item => item.toLowerCase() === trimmed.toLowerCase())
+    if (defaultName) {
+      const hidden = getHiddenDefaults()
+      if (isDefaultHidden(defaultName, hidden)) {
+        saveHiddenDefaults(hidden.filter(item => item.toLowerCase() !== defaultName.toLowerCase()))
+      }
+      onCreated(defaultName)
+      return
+    }
+
+    setSaving(true)
+    setError('')
+    try {
+      await db.customCategories.add({
+        id: generateUUID(),
+        name: trimmed,
+        type,
+        color,
+        icon,
+        createdAt: new Date().toISOString(),
+      })
+      onCreated(trimmed)
+    } catch (err) {
+      console.error('Error creating category:', err)
+      setError('Could not create this category. Try another name.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="pb-4">
+      <button
+        type="button"
+        onClick={onBack}
+        className="mb-5 flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to categories
+      </button>
+
+      <div className="mb-7 flex items-center gap-4">
+        <span
+          className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full"
+          style={{ backgroundColor: `${color}22` }}
+        >
+          {previewGlyph}
+        </span>
+        <div className="min-w-0 flex-1">
+          <label className="text-[11px] text-muted-foreground">Category name</label>
+          <input
+            value={name}
+            onChange={(event) => { setName(event.target.value); setError('') }}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void save() } }}
+            placeholder={type === 'income' ? 'e.g., Side business' : 'e.g., Groceries'}
+            autoFocus
+            className="w-full border-b border-border bg-transparent py-1 text-[18px] font-semibold text-foreground outline-none transition-colors focus:border-primary"
+          />
+          {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
+        </div>
+      </div>
+
+      <div className="mb-7">
+        <h4 className="mb-3 text-[13px] font-semibold text-muted-foreground">Color</h4>
+        <div className="grid grid-cols-7 gap-2.5">
+          {CATEGORY_COLORS.map(option => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setColor(option)}
+              className={cn(
+                'flex aspect-square items-center justify-center rounded-full transition-transform',
+                color === option ? 'scale-110' : 'hover:scale-105'
+              )}
+              style={{ backgroundColor: color === option ? option : `${option}26` }}
+              aria-label={`Use color ${option}`}
+            >
+              {color === option
+                ? <Check className="h-4 w-4 text-white" />
+                : <span className="h-3 w-3 rounded-full" style={{ backgroundColor: option }} />}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mb-7 space-y-5">
+        <h4 className="text-[13px] font-semibold text-muted-foreground">Icon</h4>
+        {ICON_SECTIONS.map(section => (
+          <div key={section.title}>
+            <p className="mb-2 text-[12px] font-bold text-foreground">{section.title}</p>
+            <div className="grid grid-cols-5 gap-3">
+              {section.icons.map(({ key, Icon: OptionIcon }) => {
+                const active = key === icon
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setIcon(key)}
+                    className={cn(
+                      'flex aspect-square items-center justify-center rounded-full transition-all',
+                      active ? 'ring-2 ring-offset-2 ring-offset-card' : 'bg-secondary/60'
+                    )}
+                    style={active ? { backgroundColor: `${color}22`, boxShadow: `0 0 0 2px ${color}` } : undefined}
+                    aria-label={key}
+                  >
+                    <OptionIcon className={active ? '' : 'text-muted-foreground'} style={{ width: 21, height: 21, color: active ? color : undefined }} />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <Button type="button" onClick={() => void save()} disabled={saving} size="lg" className="w-full">
+        {saving ? 'Creating…' : `Create ${type} category`}
+      </Button>
+    </div>
   )
 }
 
@@ -1598,7 +1848,12 @@ export function PaymentModeSheet({ open, title = 'Select payment mode', accounts
                   <p className="text-[15px] font-semibold text-foreground truncate">{acc.name}</p>
                   <p className="text-[11px] text-muted-foreground capitalize">{acc.type}</p>
                 </div>
-                <p className="text-[15px] font-bold text-foreground flex-shrink-0">{formatCurrency(acc.balance)}</p>
+                <p className="flex-shrink-0 text-right">
+                  <span className="block text-[15px] font-bold text-foreground">
+                    {acc.type === 'card' ? formatCurrency(Math.max(0, (acc.creditLimit ?? 0) - (acc.balance || 0))) : formatCurrency(acc.balance)}
+                  </span>
+                  {acc.type === 'card' && <span className="block text-[10.5px] text-muted-foreground">owed</span>}
+                </p>
               </button>
             )
           })

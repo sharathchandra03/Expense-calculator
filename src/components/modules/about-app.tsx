@@ -41,7 +41,7 @@ export function AboutApp() {
         className="bg-gradient-to-br from-purple-500/5 to-blue-500/5 border border-purple-200/30 dark:border-purple-500/20 rounded-2xl p-5"
       >
         <p className="text-[13px] text-foreground leading-relaxed">
-          PennyFlow is a <span className="font-semibold">privacy-first</span> personal finance app that helps you track expenses, manage budgets, set savings goals, and understand your spending habits - all without sending your data to any server.
+          PennyFlow is a <span className="font-semibold">local-first</span> personal finance app that helps you track expenses, manage budgets, set savings goals, and understand your spending habits. Your data stays on this device unless you choose cloud sync or a financial connection.
         </p>
       </motion.div>
 
@@ -55,7 +55,7 @@ export function AboutApp() {
         <h3 className="text-[15px] font-bold text-foreground px-1">Why PennyFlow?</h3>
         <div className="grid grid-cols-2 gap-3">
           {[
-            { icon: Shield, label: '100% Private', desc: 'Your data never leaves your device', color: 'text-emerald-500', bg: 'bg-emerald-500/10', border: 'border-emerald-200/50 dark:border-emerald-500/20' },
+            { icon: Shield, label: 'Local by default', desc: 'Cloud use is your choice', color: 'text-emerald-500', bg: 'bg-emerald-500/10', border: 'border-emerald-200/50 dark:border-emerald-500/20' },
             { icon: Zap, label: 'Lightning Fast', desc: '2-tap expense logging', color: 'text-amber-500', bg: 'bg-amber-500/10', border: 'border-amber-200/50 dark:border-amber-500/20' },
             { icon: Database, label: 'Works Offline', desc: 'No internet required', color: 'text-blue-500', bg: 'bg-blue-500/10', border: 'border-blue-200/50 dark:border-blue-500/20' },
             { icon: Smartphone, label: 'Install Anywhere', desc: 'PWA - works like native app', color: 'text-purple-500', bg: 'bg-purple-500/10', border: 'border-purple-200/50 dark:border-purple-500/20' },
@@ -118,8 +118,8 @@ export function AboutApp() {
         <h3 className="text-[15px] font-bold text-foreground">Privacy & Technology</h3>
         <div className="space-y-2.5">
           {[
-            { label: 'Data storage', value: 'On your device only', highlight: false },
-            { label: 'Cloud sync', value: 'Optional & encrypted', highlight: false },
+            { label: 'Data storage', value: 'Local by default', highlight: false },
+            { label: 'Cloud sync', value: 'Optional Supabase copy', highlight: false },
             { label: 'Analytics/tracking', value: 'None - zero telemetry', highlight: true },
             { label: 'Framework', value: 'Next.js + React', highlight: false },
             { label: 'Database', value: 'Dexie.js (IndexedDB)', highlight: false },

@@ -26,6 +26,14 @@ export interface CategoryMeta {
 const META_KEY = 'pennyflow-category-meta'
 const DEFAULT_CAT_KEY = 'pennyflow-default-category'
 
+/** Same-window notification used by every live category picker/list. */
+export const CATEGORY_CHANGE_EVENT = 'pennyflow:categories-changed'
+
+function notifyCategoryChange() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(CATEGORY_CHANGE_EVENT))
+}
+
 // ---------------------------------------------------------------------------
 // Built-in default categories (names shown out of the box) + sensible icons
 // ---------------------------------------------------------------------------
@@ -63,6 +71,7 @@ export function saveHiddenDefaults(hidden: string[]) {
   if (typeof window === 'undefined') return
   try {
     localStorage.setItem(HIDDEN_KEY, JSON.stringify(hidden))
+    notifyCategoryChange()
   } catch {}
 }
 
@@ -142,6 +151,7 @@ export function setDefaultCategoryMeta(type: CategoryType, name: string, meta: C
   const store = readMetaStore()
   store[metaKey(type, name)] = { ...store[metaKey(type, name)], ...meta }
   writeMetaStore(store)
+  notifyCategoryChange()
 }
 
 function getStoredMeta(type: CategoryType, name: string): CategoryMeta | undefined {
@@ -211,5 +221,6 @@ export function setDefaultCategory(type: CategoryType, name: string) {
   store[type] = name
   try {
     localStorage.setItem(DEFAULT_CAT_KEY, JSON.stringify(store))
+    notifyCategoryChange()
   } catch {}
 }

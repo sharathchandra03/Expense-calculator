@@ -6,7 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Upload, FileText, Check, AlertCircle, X, ArrowRight, Download, FileSpreadsheet } from 'lucide-react'
-import * as XLSX from 'xlsx'
+import type { CellValue, Workbook } from 'exceljs'
 import { useToast } from '@/components/ui/toast-notification'
 import { Select } from '@/components/ui/select'
 import { PageHeader } from '@/components/ui/page-header'
@@ -19,6 +19,22 @@ interface ParsedRow {
   type: 'expense' | 'income'
   category: string
   isDuplicate: boolean
+}
+
+function excelCellToString(value: CellValue): string {
+  if (value === null || value === undefined) return ''
+  if (value instanceof Date) return value.toLocaleDateString('en-GB')
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value).trim()
+  const record = value as unknown as Record<string, unknown>
+  if (Array.isArray(record.richText)) {
+    return record.richText
+      .map((part) => part && typeof part === 'object' && 'text' in part ? String((part as { text: unknown }).text) : '')
+      .join('')
+      .trim()
+  }
+  const display = record.result ?? record.text ?? record.hyperlink ?? record.error
+  if (display instanceof Date) return display.toLocaleDateString('en-GB')
+  return display === null || display === undefined ? '' : String(display).trim()
 }
 
 /**
@@ -39,40 +55,58 @@ export function CSVImport() {
   const [excelSheets, setExcelSheets] = useState<string[]>([])
   const [excelAllRows, setExcelAllRows] = useState<string[][]>([])
   const [selectedHeaderRow, setSelectedHeaderRow] = useState(0)
-  const [workbookRef, setWorkbookRef] = useState<any>(null)
+  const [workbookRef, setWorkbookRef] = useState<Workbook | null>(null)
 
   const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
   const existingTx = useLiveQuery(() => db.transactions.toArray()) ?? []
   const safeAccounts = Array.isArray(accounts) ? accounts : []
   const safeExisting = Array.isArray(existingTx) ? existingTx : []
 
-  // Handle file upload - supports CSV and Excel (.xlsx, .xls)
+  // Handle file upload - supports CSV and modern Excel (.xlsx)
   const handleFileUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
-    const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls')
+    const lowerName = file.name.toLowerCase()
+    const isExcel = lowerName.endsWith('.xlsx')
+
+    if (lowerName.endsWith('.xls')) {
+      showToast('Legacy .xls files are not accepted securely. Save the file as .xlsx or CSV first.', 'info')
+      e.target.value = ''
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Choose a file smaller than 10 MB.', 'error')
+      e.target.value = ''
+      return
+    }
 
     if (isExcel) {
       const reader = new FileReader()
-      reader.onload = (evt) => {
+      reader.onload = async (evt) => {
         try {
-          const data = new Uint8Array(evt.target?.result as ArrayBuffer)
-          const workbook = XLSX.read(data, { type: 'array', cellDates: true, dateNF: 'yyyy-mm-dd' })
+          const buffer = evt.target?.result
+          if (!(buffer instanceof ArrayBuffer)) throw new Error('File could not be read.')
+          const ExcelJS = await import('exceljs')
+          const workbook = new ExcelJS.Workbook()
+          await workbook.xlsx.load(buffer)
 
           setWorkbookRef(workbook)
-          setExcelSheets(workbook.SheetNames)
+          const sheetNames = workbook.worksheets.map((sheet) => sheet.name)
+          setExcelSheets(sheetNames)
 
-          if (workbook.SheetNames.length > 1) {
+          if (sheetNames.length > 1) {
             // Multiple sheets - let user pick
             setStep('sheet')
-          } else {
+          } else if (sheetNames[0]) {
             // Single sheet - process directly
-            processExcelSheet(workbook, workbook.SheetNames[0])
+            processExcelSheet(workbook, sheetNames[0])
+          } else {
+            showToast('This workbook has no readable worksheets.', 'error')
           }
         } catch (err) {
           console.error('Excel parse error:', err)
-          showToast('Could not read this Excel file. It may be corrupted or password-protected.')
+          showToast('Could not read this Excel file. It may be corrupted or password-protected.', 'error')
         }
       }
       reader.readAsArrayBuffer(file)
@@ -108,12 +142,24 @@ export function CSVImport() {
   }, [])
 
   // Process a specific Excel sheet
-  const processExcelSheet = (workbook: any, sheetName: string) => {
-    const sheet = workbook.Sheets[sheetName]
-    const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, dateNF: 'dd/mm/yyyy' }) as any[][]
+  const processExcelSheet = (workbook: Workbook, sheetName: string) => {
+    const sheet = workbook.getWorksheet(sheetName)
+    if (!sheet) {
+      showToast('This worksheet could not be found.', 'error')
+      return
+    }
+    const columnCount = Math.max(sheet.actualColumnCount, sheet.columnCount)
+    const jsonData: string[][] = []
+    for (let rowNumber = 1; rowNumber <= sheet.rowCount; rowNumber += 1) {
+      const row = sheet.getRow(rowNumber)
+      jsonData.push(Array.from(
+        { length: columnCount },
+        (_, index) => excelCellToString(row.getCell(index + 1).value),
+      ))
+    }
 
     // Filter out completely empty rows
-    const nonEmptyRows = jsonData.filter(row => row && row.some(cell => cell !== null && cell !== undefined && String(cell).trim() !== ''))
+    const nonEmptyRows = jsonData.filter(row => row.some(cell => cell.trim() !== ''))
 
     if (nonEmptyRows.length < 2) {
       showToast('This sheet appears to be empty or has less than 2 rows')
@@ -125,12 +171,7 @@ export function CSVImport() {
 
     // Convert all cells to strings, pad short rows
     const allRows = nonEmptyRows.map(row =>
-      Array.from({ length: maxCols }, (_, i) => {
-        const cell = row?.[i]
-        if (cell === null || cell === undefined) return ''
-        if (cell instanceof Date) return cell.toLocaleDateString('en-GB')
-        return String(cell).trim()
-      })
+      Array.from({ length: maxCols }, (_, i) => row[i]?.trim() ?? '')
     )
 
     setExcelAllRows(allRows)
@@ -245,14 +286,39 @@ export function CSVImport() {
   const handleExportExcel = useCallback(async () => {
     const allTx = await db.transactions.toArray()
     const accounts = await db.accounts.toArray()
-    const data = allTx.map(tx => {
-      const acc = accounts.find(a => a.id === tx.accountId)
-      return { Date: tx.date, Type: tx.type, Category: tx.category, Description: tx.description, Amount: tx.amount, Account: acc?.name || '' }
-    })
-    const ws = XLSX.utils.json_to_sheet(data)
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Transactions')
-    XLSX.writeFile(wb, `PennyFlow_Export_${new Date().toISOString().split('T')[0]}.xlsx`)
+    const ExcelJS = await import('exceljs')
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Transactions')
+    sheet.columns = [
+      { header: 'Date', key: 'date', width: 12 },
+      { header: 'Type', key: 'type', width: 12 },
+      { header: 'Category', key: 'category', width: 18 },
+      { header: 'Description', key: 'description', width: 30 },
+      { header: 'Amount', key: 'amount', width: 14 },
+      { header: 'Account', key: 'account', width: 18 },
+    ]
+    sheet.addRows(allTx.map((tx) => {
+      const account = accounts.find((item) => item.id === tx.accountId)
+      return {
+        date: tx.date,
+        type: tx.type,
+        category: tx.category,
+        description: tx.description,
+        amount: tx.amount,
+        account: account?.name ?? '',
+      }
+    }))
+    sheet.getRow(1).font = { bold: true }
+    const buffer = await workbook.xlsx.writeBuffer()
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `PennyFlow_Export_${new Date().toISOString().split('T')[0]}.xlsx`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }, [])
 
   // Parse rows with mapping
@@ -422,13 +488,13 @@ export function CSVImport() {
             <label className="flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed border-border/60 bg-secondary/20 hover:bg-secondary/30 cursor-pointer transition-colors">
               <Upload className="w-8 h-8 text-muted-foreground/50 mb-3" />
               <p className="text-sm font-semibold text-foreground">Drop CSV or Excel file to import</p>
-              <p className="text-[10px] text-muted-foreground mt-1">Supports .csv, .xlsx, .xls files</p>
-              <input type="file" accept=".csv,.txt,.xlsx,.xls" onChange={handleFileUpload} className="hidden" />
+              <p className="text-[10px] text-muted-foreground mt-1">Supports .csv and .xlsx files up to 10 MB</p>
+              <input type="file" accept=".csv,.txt,.xlsx" onChange={handleFileUpload} className="hidden" />
             </label>
 
             <div className="p-3 rounded-xl bg-secondary/30 border border-border/30 space-y-1">
               <p className="text-[10px] font-bold text-muted-foreground uppercase">Supported Formats</p>
-              <p className="text-[10px] text-muted-foreground">• Excel files (.xlsx, .xls)</p>
+              <p className="text-[10px] text-muted-foreground">• Excel files (.xlsx)</p>
               <p className="text-[10px] text-muted-foreground">• CSV files (.csv) from expense apps or bank statements</p>
               <p className="text-[10px] text-muted-foreground">• Any file with Date, Description, Amount columns</p>
             </div>

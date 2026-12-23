@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { db, getProfile, saveProfile } from '@/db/schema'
 import { SyncCard } from '@/components/ui/sync-card'
+import { FeatureGate } from '@/components/billing/feature-gate'
 import { invalidateCurrencyCache, getCurrencySymbol, cn } from '@/lib/utils'
 import { useTheme } from '@/providers/ThemeProvider'
 import {
@@ -16,6 +17,7 @@ import { ProfileAvatar, useProfileIdentity } from '@/components/ui/fintech'
 import { useAppLock } from '@/providers/AppLockProvider'
 import { AppConfig, getAppConfig, updateAppConfig } from '@/lib/app-config'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/category-icons'
+import { isBackupPreferenceKey, isUserDataTableName } from '@/db/user-data-registry'
 
 /* ─────────────────────────── Static option data ─────────────────────────── */
 
@@ -362,7 +364,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             />
             <NavRow
               label="First Day of the Month"
-              pro
               value={ORDINAL(config.monthlyStartDate)}
               onClick={() => setPicker({
                 title: 'First Day of the Month',
@@ -373,7 +374,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             />
             <NavRow
               label="Week Starts On"
-              pro
               value={WEEK_START_OPTIONS.find(o => o.value === config.weekStartDay)?.label}
               onClick={() => setPicker({
                 title: 'Week Starts On',
@@ -419,7 +419,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             />
             <ToggleRow
               label="Budget Alerts"
-              pro
               description="Notify me when I go off-track with my budget."
               value={config.budgetAlertsEnabled}
               onChange={(v) => setCfg('budgetAlertsEnabled', v)}
@@ -433,17 +432,9 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
           <Card>
             <NavRow label="Backup Data" description="Backup my PennyFlow data" onClick={handleBackup} chevron={false} icon={HardDriveDownload} />
             <NavRow label="Restore Data" description="Restore from an existing backup (.bk file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Download} />
-            <NavRow label="Export Transactions" pro description="Export data to a spreadsheet or a PDF" onClick={handleExportTransactions} chevron={false} icon={Upload} />
+            <NavRow label="Export Transactions" description="Export data to a spreadsheet or a PDF" onClick={handleExportTransactions} chevron={false} icon={Upload} />
             <NavRow label="Import Transactions" description="Import data from a spreadsheet (.csv file)" onClick={() => importRef.current?.click()} chevron={false} icon={Upload} />
-            <NavRow label="Export Attachments" pro description="Export all attachments to a .zip file" onClick={() => navigate('receipts')} chevron={false} icon={Paperclip} />
-            <ToggleRow
-              label="Automatic G-Drive Backup"
-              pro
-              description="Automatically backup data on my G-Drive daily"
-              value={config.autoGDriveBackup}
-              onChange={(v) => setCfg('autoGDriveBackup', v)}
-              last
-            />
+            <NavRow label="Export Attachments" description="Export all attachments to a .zip file" onClick={() => navigate('receipts')} chevron={false} icon={Paperclip} last />
           </Card>
           <input ref={restoreRef} type="file" accept=".bk,.json" className="hidden" onChange={handleRestoreFile} />
           <input ref={importRef} type="file" accept=".csv" className="hidden" onChange={handleImportTransactions} />
@@ -451,7 +442,9 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 
         {/* ─────────────── Cloud Sync ─────────────── */}
         <Section title="Cloud Sync">
-          <SyncCard />
+          <FeatureGate feature="cloud_sync" compact onUpgrade={() => navigate('billing')}>
+            <SyncCard />
+          </FeatureGate>
         </Section>
 
         {/* ─────────────── Security ─────────────── */}
@@ -483,8 +476,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         {/* ─────────────── More ─────────────── */}
         <Section title="More">
           <Card>
-            <SimpleRow label="Upgrade to Pro" onClick={() => navigate('health')} />
-            <SimpleRow label="Restore Purchases" onClick={() => flash('Checking for previous purchases…')} />
+            <SimpleRow label="Plan & billing" onClick={() => navigate('billing')} />
             <SimpleRow label="Privacy Policy" onClick={() => navigate('about')} />
             <SimpleRow label="Terms of Service" onClick={() => navigate('about')} />
             <SimpleRow label="Contact Us" onClick={() => navigate('support')} />
@@ -923,25 +915,21 @@ async function restoreFromBackupObject(data: unknown) {
       ? obj.tables
       : (obj.data && typeof obj.data === 'object' ? obj.data : (obj as Record<string, unknown[]>))
 
-  const dbTables = db as unknown as Record<
-    string,
-    { clear?: () => Promise<void>; bulkAdd?: (rows: unknown[]) => Promise<unknown> }
-  >
   for (const [name, rows] of Object.entries(tablesMap || {})) {
-    if (!Array.isArray(rows)) continue
-    const table = dbTables[name]
-    if (!table || typeof table.clear !== 'function' || typeof table.bulkAdd !== 'function') continue
+    if (!Array.isArray(rows) || !isUserDataTableName(name)) continue
+    const table = db.table(name)
     try {
       await table.clear()
       await table.bulkAdd(rows)
     } catch {
-      // Skip tables that don't exist in this DB version.
+      // Skip invalid rows while preserving the rest of a verified backup.
     }
   }
 
   // Restore preferences from the full-backup shape.
   if (obj.preferences && typeof obj.preferences === 'object') {
     for (const [key, value] of Object.entries(obj.preferences)) {
+      if (!isBackupPreferenceKey(key)) continue
       try { localStorage.setItem(key, String(value)) } catch {}
     }
   }

@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw } from 'lucide-react'
+import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw, Cloud, LockKeyhole } from 'lucide-react'
+import { useSubscription } from '@/providers/SubscriptionProvider'
 import { useAuth } from '@/providers/AuthProvider'
 import { SyncService } from '@/services/SyncService'
 import { DataExportService, recordBackup } from '@/services/DataExportService'
@@ -18,6 +19,7 @@ interface BackupSheetProps {
 
 export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetProps) {
   const { user, isConfigured, signInWithGoogle } = useAuth()
+  const { can } = useSubscription()
   const [step, setStep] = useState<Step>('choose')
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,9 +51,15 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
     }
   }
 
-  // ── Cloud (Google Drive) backup ────────────────────────────────
+  // ── PennyFlow Cloud backup ─────────────────────────────────────
   const handleCloudBackup = async () => {
     setError(null)
+
+    if (!can('cloud_sync')) {
+      handleClose()
+      window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))
+      return
+    }
 
     // Not signed in → launch the Google consent screen. OAuth redirects away;
     // on return the app is signed in and the user can tap again to push.
@@ -75,7 +83,7 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
     const res = await SyncService.pushToCloud(user.id)
     if (res.success) {
       recordBackup('cloud')
-      setMessage('Your data is backed up to Google Drive (cloud).')
+      setMessage('Your data is backed up to PennyFlow Cloud.')
       setStep('done')
       onBackupComplete?.()
     } else {
@@ -139,18 +147,19 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
                     <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
                   </button>
 
-                  {/* Google Drive */}
+                  {/* PennyFlow Cloud */}
                   <button
                     onClick={handleCloudBackup}
                     className="flex w-full items-center gap-4 rounded-2xl border border-border/60 bg-background px-4 py-4 text-left hover:bg-accent active:scale-[0.99] transition-all"
                   >
-                    <GoogleDriveIcon className="h-6 w-6 flex-shrink-0" />
+                    <Cloud className="h-6 w-6 flex-shrink-0 text-primary" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[16px] font-semibold text-foreground">
-                        Google Drive <span className="text-muted-foreground font-normal">(Recommended)</span>
+                      <p className="flex items-center gap-1.5 text-[16px] font-semibold text-foreground">
+                        PennyFlow Cloud
+                        {!can('cloud_sync') && <LockKeyhole className="h-3.5 w-3.5 text-amber-500" aria-label="Plus feature" />}
                       </p>
                       <p className="truncate text-[12px] text-muted-foreground">
-                        {user ? (user.email ?? 'Signed in') : 'Sign in to back up to the cloud'}
+                        {!can('cloud_sync') ? 'Plus · compare cloud access' : user ? (user.email ?? 'Signed in') : 'Sign in to back up to the cloud'}
                       </p>
                     </div>
                     <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
@@ -229,18 +238,5 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
         </>
       )}
     </AnimatePresence>
-  )
-}
-
-function GoogleDriveIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <path d="M16.3 6 3 29l6.6 11.5L23 17.5 16.3 6Z" fill="#0066DA" />
-      <path d="M31.7 6H16.3L23 17.5h15.4L31.7 6Z" fill="#00AC47" />
-      <path d="M44.4 40.5 38.4 29H23l6.6 11.5h14.8Z" fill="#EA4335" transform="translate(-1 0)" />
-      <path d="M9.6 40.5h28.8L45 29H16.3L9.6 40.5Z" fill="#FFBA00" />
-      <path d="M45 29 31.7 6l-6.7 11.5L38.4 29H45Z" fill="#00832D" />
-      <path d="M9.6 40.5 16.3 29H3l6.6 11.5Z" fill="#2684FC" />
-    </svg>
   )
 }

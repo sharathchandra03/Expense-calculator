@@ -1,7 +1,7 @@
 'use client'
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, CustomCategory, generateUUID } from '@/db/schema'
 import { cn } from '@/lib/utils'
@@ -17,7 +17,7 @@ import { sortCategories, setCategoryOrder, type CategoryType } from '@/lib/categ
 import {
   DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES,
   getDefaultCategory, setDefaultCategory, setDefaultCategoryMeta, resolveCategoryMeta,
-  getHiddenDefaults, saveHiddenDefaults,
+  getHiddenDefaults, saveHiddenDefaults, isDefaultHidden, CATEGORY_CHANGE_EVENT,
 } from '@/lib/category-meta'
 import {
   ICON_SECTIONS, CATEGORY_COLORS, getIconComponent,
@@ -35,17 +35,88 @@ export interface CategoryItem {
   cat?: CustomCategory
 }
 
+/** Remove a deleted expense category from every budget that references it. */
+async function removeCategoryFromBudgets(name: string) {
+  const lower = name.toLowerCase()
+  const budgets = await db.budgets.toArray()
+  await Promise.all(budgets.map(async (budget) => {
+    const hasArray = Array.isArray(budget.categories)
+    const categories = hasArray
+      ? budget.categories!.filter((category) => category.toLowerCase() !== lower)
+      : undefined
+    const categoryLimits = Object.fromEntries(
+      Object.entries(budget.categoryLimits || {}).filter(([category]) => category.toLowerCase() !== lower)
+    )
+    const legacyMatch = budget.category?.toLowerCase() === lower
+    const changed = legacyMatch || (hasArray && categories!.length !== budget.categories!.length)
+    if (!changed) return
+    await db.budgets.update(budget.id, {
+      category: legacyMatch ? (categories?.[0] || '') : budget.category,
+      ...(hasArray ? { categories } : { categories: [] }),
+      categoryLimits,
+    })
+  }))
+}
+
+/** Keep budget references intact when an expense category is renamed. */
+async function renameCategoryInBudgets(from: string, to: string) {
+  const lower = from.toLowerCase()
+  const budgets = await db.budgets.toArray()
+  await Promise.all(budgets.map(async (budget) => {
+    const categories = Array.isArray(budget.categories)
+      ? budget.categories.map((category) => category.toLowerCase() === lower ? to : category)
+      : undefined
+    const oldLimitEntry = Object.entries(budget.categoryLimits || {})
+      .find(([category]) => category.toLowerCase() === lower)
+    const categoryLimits = { ...(budget.categoryLimits || {}) }
+    if (oldLimitEntry) {
+      delete categoryLimits[oldLimitEntry[0]]
+      categoryLimits[to] = oldLimitEntry[1]
+    }
+    const legacyMatch = budget.category?.toLowerCase() === lower
+    const arrayMatch = Array.isArray(budget.categories)
+      && budget.categories.some((category) => category.toLowerCase() === lower)
+    if (!legacyMatch && !arrayMatch && !oldLimitEntry) return
+    await db.budgets.update(budget.id, {
+      category: legacyMatch ? to : budget.category,
+      ...(categories ? { categories } : {}),
+      categoryLimits,
+    })
+  }))
+}
+
+async function renameCategoryInTransactions(from: string, to: string, type: CategoryType) {
+  const lower = from.toLowerCase()
+  await db.transactions
+    .filter(transaction => transaction.type === type && transaction.category.toLowerCase() === lower)
+    .modify({ category: to })
+}
+
 // ---------------------------------------------------------------------------
 // Shared hook: builds the ordered, unified category list per type
 // ---------------------------------------------------------------------------
 
 export function useCategoryItems() {
-  const categories = useLiveQuery(() => db.customCategories.toArray()) ?? []
-  const transactions = useLiveQuery(() => db.transactions.toArray()) ?? []
+  const categories = useLiveQuery(() => db.customCategories.toArray())
+  const transactions = useLiveQuery(() => db.transactions.toArray())
   const [hiddenDefaults, setHiddenDefaults] = useState<string[]>(getHiddenDefaults)
   const [version, setVersion] = useState(0)
 
-  const safeCategories = Array.isArray(categories) ? categories : []
+  const categoriesReady = categories !== undefined
+  const safeCategories = useMemo(() => (Array.isArray(categories) ? categories : []), [categories])
+
+  useEffect(() => {
+    const refresh = () => {
+      setHiddenDefaults(getHiddenDefaults())
+      setVersion((v) => v + 1)
+    }
+    window.addEventListener(CATEGORY_CHANGE_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(CATEGORY_CHANGE_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
 
   const usageCount = useMemo(() => {
     const list = Array.isArray(transactions) ? transactions : []
@@ -60,7 +131,7 @@ export function useCategoryItems() {
     const customNames = customs.map((c) => c.name.toLowerCase())
     const items: CategoryItem[] = []
     defaults.forEach((name) => {
-      if (!customNames.includes(name.toLowerCase()) && !hiddenDefaults.includes(name)) {
+      if (!customNames.includes(name.toLowerCase()) && !isDefaultHidden(name, hiddenDefaults)) {
         items.push({ name, type, isCustom: false })
       }
     })
@@ -86,7 +157,7 @@ export function useCategoryItems() {
     saveHiddenDefaults(updated)
   }
 
-  return { expenseItems, incomeItems, hiddenDefaults, hideDefault, restoreDefault, bump }
+  return { expenseItems, incomeItems, hiddenDefaults, hideDefault, restoreDefault, bump, categoriesReady }
 }
 
 // ---------------------------------------------------------------------------
@@ -147,9 +218,11 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
     if (!item) { setConfirmState({ open: false }); return }
     if (item.isCustom && item.cat) {
       await db.customCategories.delete(item.cat.id)
+      if (item.type === 'expense') await removeCategoryFromBudgets(item.name)
       bump()
     } else {
       hideDefault(item.name)
+      if (item.type === 'expense') await removeCategoryFromBudgets(item.name)
     }
     setConfirmState({ open: false })
   }
@@ -455,10 +528,18 @@ function CategoryForm({
               id: generateUUID(), name: trimmed, type, color, icon, createdAt: new Date().toISOString(),
             })
             const hidden = getHiddenDefaults()
-            if (!hidden.includes(editing.name)) {
+            if (!isDefaultHidden(editing.name, hidden)) {
               saveHiddenDefaults([...hidden, editing.name])
             }
           }
+        }
+
+        if (type === editing.type && trimmed.toLowerCase() !== editing.name.toLowerCase()) {
+          await renameCategoryInTransactions(editing.name, trimmed, type)
+        }
+        if (editing.type === 'expense') {
+          if (type === 'expense') await renameCategoryInBudgets(editing.name, trimmed)
+          else await removeCategoryFromBudgets(editing.name)
         }
       } else {
         await db.customCategories.add({

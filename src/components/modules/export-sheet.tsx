@@ -8,6 +8,8 @@ import { cn, formatCurrency } from '@/lib/utils'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { useToast } from '@/components/ui/toast-notification'
+import { useSubscription } from '@/providers/SubscriptionProvider'
+import { PlanLock } from '@/components/billing/feature-gate'
 
 /* ------------------------------------------------------------------ *
  * Export sheet: choose a date range, what to include and a file format,
@@ -35,6 +37,8 @@ interface ExportSheetProps {
 
 export function ExportSheet({ open, onClose, transactions, accounts, currentRange }: ExportSheetProps) {
   const { showToast } = useToast()
+  const { can } = useSubscription()
+  const canAdvancedExport = can('advanced_export')
   const today = toYMD(new Date())
   const firstTxDate = useMemo(
     () => transactions.reduce((min, t) => (t.date < min ? t.date : min), today),
@@ -47,7 +51,7 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
   const [includeTransfers, setIncludeTransfers] = useState(true)
   const [accountIds, setAccountIds] = useState<string[]>([]) // empty = all accounts
-  const [format, setFormat] = useState<Format>('xlsx')
+  const [format, setFormat] = useState<Format>('csv')
   const [withSummary, setWithSummary] = useState(true)
   const [picker, setPicker] = useState<null | 'start' | 'end'>(null)
   const [busy, setBusy] = useState(false)
@@ -94,6 +98,10 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
 
   const download = async () => {
     if (!rows.length || busy) return
+    if (format === 'xlsx' && !canAdvancedExport) {
+      showToast('Excel and summary exports are included with Plus. CSV stays free.', 'info')
+      return
+    }
     setBusy(true)
     try {
       const accName = (id: string) => accounts.find(a => a.id === id)?.name || ''
@@ -129,11 +137,15 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
         a.remove()
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       } else {
-        const XLSX = await import('xlsx')
-        const wb = XLSX.utils.book_new()
-        const ws = XLSX.utils.json_to_sheet(records)
-        ws['!cols'] = [{ wch: 11 }, { wch: 7 }, { wch: 9 }, { wch: 18 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 13 }, { wch: 18 }, { wch: 24 }]
-        XLSX.utils.book_append_sheet(wb, ws, 'Transactions')
+        const { Workbook } = await import('exceljs')
+        const wb = new Workbook()
+        wb.creator = 'PennyFlow'
+        const ws = wb.addWorksheet('Transactions')
+        const widths = [11, 7, 9, 18, 28, 12, 16, 13, 18, 24]
+        ws.columns = Object.keys(records[0]).map((key, i) => ({ header: key, key, width: widths[i] ?? 14 }))
+        ws.addRows(records)
+        ws.getRow(1).font = { bold: true }
+        ws.getColumn('Amount').numFmt = '#,##0.00'
         if (withSummary) {
           const byCat: Record<string, { spent: number; income: number }> = {}
           rows.forEach(t => {
@@ -141,7 +153,9 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
             if (t.type === 'expense') byCat[t.category].spent += t.amount
             else byCat[t.category].income += t.amount
           })
-          const summary = [
+          const ss = wb.addWorksheet('Summary')
+          ss.columns = [{ width: 20 }, { width: 14 }, { width: 14 }, { width: 12 }]
+          ss.addRows([
             ['PennyFlow export'],
             ['From', start, 'To', end],
             [],
@@ -152,14 +166,22 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
             [],
             ['Category', 'Spent', 'Income'],
             ...Object.entries(byCat)
-              .sort((a, b) => b[1].spent + b[1].income - (a[1].spent + a[1].income))
+              .sort((x, y) => y[1].spent + y[1].income - (x[1].spent + x[1].income))
               .map(([c, v]) => [c, v.spent, v.income]),
-          ]
-          const ss = XLSX.utils.aoa_to_sheet(summary)
-          ss['!cols'] = [{ wch: 20 }, { wch: 14 }, { wch: 14 }, { wch: 12 }]
-          XLSX.utils.book_append_sheet(wb, ss, 'Summary')
+          ])
+          ss.getRow(1).font = { bold: true, size: 13 }
+          ss.getRow(9).font = { bold: true }
         }
-        XLSX.writeFile(wb, `${base}.xlsx`)
+        const buffer = await wb.xlsx.writeBuffer()
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${base}.xlsx`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
       showToast(`Downloaded ${rows.length} transactions`, 'success')
       onClose()
@@ -308,7 +330,15 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
                           <button
                             key={f.key}
                             type="button"
-                            onClick={() => setFormat(f.key)}
+                            onClick={() => {
+                              if (f.key === 'xlsx' && !canAdvancedExport) {
+                                showToast('Excel and summary exports are included with Plus. CSV stays free.', 'info')
+                                onClose()
+                                window.setTimeout(() => window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing')), 180)
+                                return
+                              }
+                              setFormat(f.key)
+                            }}
                             aria-pressed={on}
                             className={cn(
                               'relative rounded-2xl border p-3 text-left transition-all',
@@ -318,7 +348,10 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
                             <span className="flex h-9 w-9 items-center justify-center rounded-xl" style={{ backgroundColor: `${f.color}1a` }}>
                               <f.icon className="h-[18px] w-[18px]" style={{ color: f.color }} />
                             </span>
-                            <span className="mt-2 block text-[14px] font-semibold text-foreground">{f.title}</span>
+                            <span className="mt-2 flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+                              {f.title}
+                              {f.key === 'xlsx' && <PlanLock feature="advanced_export" />}
+                            </span>
                             <span className="block text-[11px] leading-snug text-muted-foreground">{f.desc}</span>
                             {on && (
                               <span className="absolute right-2.5 top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary">

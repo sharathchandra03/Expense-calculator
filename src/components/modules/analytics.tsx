@@ -390,7 +390,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <ProfileAvatar name={displayName} avatar={avatar} size={40} />
-          <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Analytics</h1>
+          <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Overview</h1>
         </div>
         <div className="flex items-center gap-2">
           <button

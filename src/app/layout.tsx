@@ -6,6 +6,7 @@ import { AutoSyncProvider } from "@/providers/AutoSyncProvider";
 import { UndoProvider } from "@/components/ui/undo-toast";
 import { ToastProvider } from "@/components/ui/toast-notification";
 import { AppLockProvider } from "@/providers/AppLockProvider";
+import { SubscriptionProvider } from "@/providers/SubscriptionProvider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -55,15 +56,17 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <ThemeProvider defaultTheme="light" storageKey="finance-os-theme">
           <AuthProvider>
-            <AutoSyncProvider>
-              <AppLockProvider>
-                <UndoProvider>
-                  <ToastProvider>
-                    {children}
-                  </ToastProvider>
-                </UndoProvider>
-              </AppLockProvider>
-            </AutoSyncProvider>
+            <SubscriptionProvider>
+              <AutoSyncProvider>
+                <AppLockProvider>
+                  <UndoProvider>
+                    <ToastProvider>
+                      {children}
+                    </ToastProvider>
+                  </UndoProvider>
+                </AppLockProvider>
+              </AutoSyncProvider>
+            </SubscriptionProvider>
           </AuthProvider>
         </ThemeProvider>
       </body>

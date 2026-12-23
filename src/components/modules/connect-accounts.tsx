@@ -17,6 +17,8 @@ import { Card } from '@/components/ui/card'
 import { PageHeader } from '@/components/ui/page-header'
 import { useToast } from '@/components/ui/toast-notification'
 import { FinReviewQueue } from '@/components/modules/fin-review-queue'
+import { useSubscription } from '@/providers/SubscriptionProvider'
+import { PlanLock } from '@/components/billing/feature-gate'
 
 const TONE_CLASS = {
   neutral: 'bg-secondary text-muted-foreground',
@@ -68,6 +70,8 @@ const ghostBtn = 'flex h-11 w-full items-center justify-center gap-2 rounded-2xl
 
 export function ConnectAccounts() {
   const { user, isConfigured } = useAuth()
+  const { can } = useSubscription()
+  const canBankSync = can('bank_sync')
   const { showToast } = useToast()
   const syncingKey = useSyncing()
   const syncingIds = useMemo(() => new Set(syncingKey ? syncingKey.split(',') : []), [syncingKey])
@@ -109,6 +113,10 @@ export function ConnectAccounts() {
   }, [needsSignIn])
 
   const openConnect = useCallback(async () => {
+    if (!canBankSync) {
+      window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))
+      return
+    }
     setConnectOpen(true)
     setProviderError(null)
     try {
@@ -119,7 +127,7 @@ export function ConnectAccounts() {
     } catch (e) {
       setProviderError(e instanceof ApiError ? e.message : 'Could not load providers.')
     }
-  }, [])
+  }, [canBankSync])
 
   const selected = providers?.find((p) => p.id === providerId)
   const needsMobile = !!selected && !selected.simulated
@@ -171,6 +179,10 @@ export function ConnectAccounts() {
   }
 
   const syncNow = async (id: string) => {
+    if (!canBankSync) {
+      window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))
+      return
+    }
     try {
       const r = await FinancialConnectionService.sync(id)
       showToast(r.inserted > 0 ? `${r.inserted} new transaction${r.inserted > 1 ? 's' : ''} imported.` : 'Already up to date.', 'success')
@@ -207,10 +219,10 @@ export function ConnectAccounts() {
   const anySandbox = (connections ?? []).some((c) => c.simulated && c.status !== 'revoked')
 
   const tiles = [
-    { label: 'Connect Bank Account', sub: 'Savings & current accounts', icon: Banknote, onClick: openConnect, enabled: true },
-    { label: 'Connect Mutual Funds', sub: 'Coming soon', icon: PieChart, enabled: false },
-    { label: 'Connect Demat Account', sub: 'Coming soon', icon: LineChart, enabled: false },
-    { label: 'View Connected Accounts', sub: `${connections?.length ?? 0} connection${(connections?.length ?? 0) === 1 ? '' : 's'}`, icon: Landmark, onClick: () => document.getElementById('fin-connected')?.scrollIntoView({ behavior: 'smooth' }), enabled: true },
+    { label: 'Connect Bank Account', sub: canBankSync ? 'Savings & current accounts' : 'Plus · automatic import', icon: Banknote, onClick: openConnect, enabled: true, locked: !canBankSync },
+    { label: 'Connect Mutual Funds', sub: 'Coming soon', icon: PieChart, enabled: false, locked: false },
+    { label: 'Connect Demat Account', sub: 'Coming soon', icon: LineChart, enabled: false, locked: false },
+    { label: 'View Connected Accounts', sub: `${connections?.length ?? 0} connection${(connections?.length ?? 0) === 1 ? '' : 's'}`, icon: Landmark, onClick: () => document.getElementById('fin-connected')?.scrollIntoView({ behavior: 'smooth' }), enabled: true, locked: false },
   ]
 
   return (
@@ -230,6 +242,20 @@ export function ConnectAccounts() {
         </div>
       )}
 
+      {!canBankSync && (
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))}
+          className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-primary/15 bg-primary/5 p-3 text-left"
+        >
+          <Lock className="h-5 w-5 text-primary" />
+          <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-muted-foreground">
+            Bank import requires Plus. Manual accounts and existing imported history remain available.
+          </span>
+          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+        </button>
+      )}
+
       <div className="grid grid-cols-2 gap-3">
         {tiles.map((t) => (
           <button
@@ -239,7 +265,10 @@ export function ConnectAccounts() {
             onClick={t.onClick}
             className="flex min-h-[112px] flex-col items-start justify-between rounded-3xl border border-border/70 bg-card p-4 text-left shadow-card transition active:scale-[0.99] disabled:opacity-50"
           >
-            <t.icon className="h-6 w-6 text-primary" aria-hidden />
+            <span className="flex w-full items-center justify-between">
+              <t.icon className="h-6 w-6 text-primary" aria-hidden />
+              {t.locked && <PlanLock feature="bank_sync" />}
+            </span>
             <span>
               <span className="block text-[14px] font-bold leading-tight text-foreground">{t.label}</span>
               <span className="mt-0.5 block text-[11px] text-muted-foreground">{t.sub}</span>

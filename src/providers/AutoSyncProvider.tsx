@@ -2,9 +2,11 @@
 
 import React, { useEffect, useRef } from 'react'
 import { useAuth } from '@/providers/AuthProvider'
+import { useSubscription } from '@/providers/SubscriptionProvider'
 import { SyncService, SYNCED_PREFERENCE_LS_KEYS } from '@/services/SyncService'
 import { isSupabaseConfigured } from '@/lib/supabase'
 import { db } from '@/db/schema'
+import { CLOUD_SYNC_TABLES, USER_CONTENT_TABLES } from '@/db/user-data-registry'
 
 const DEBOUNCE_MS = 30_000  // 30 seconds after last REAL data change before pushing
 
@@ -64,6 +66,8 @@ function patchLocalStorageForPrefSync() {
  */
 export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
+  const { can, loading: subscriptionLoading } = useSubscription()
+  const cloudSyncEnabled = can('cloud_sync')
   const pushTimer = useRef<NodeJS.Timeout | null>(null)
   const hasInitialized = useRef(false)
   const isSyncing = useRef(false)
@@ -80,7 +84,7 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
   // Case 2: Local is empty (fresh login after logout) → restore from cloud
   // Case 3: Already linked, local has data → push as backup
   useEffect(() => {
-    if (!isSupabaseConfigured) return
+    if (!isSupabaseConfigured || !cloudSyncEnabled || subscriptionLoading) return
     if (!user || loading) return
     if (hasInitialized.current) return
 
@@ -90,11 +94,8 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
       hasInitialized.current = true
 
       try {
-        const localAccountCount = await db.accounts.count()
-        const localTransactionCount = await db.transactions.count()
-        const localGoalsCount = await db.goals.count()
-        const localBillsCount = await db.bills.count()
-        const localHasData = localAccountCount > 0 || localTransactionCount > 0 || localGoalsCount > 0 || localBillsCount > 0
+        const localCounts = await Promise.all(USER_CONTENT_TABLES.map((tableName) => db.table(tableName).count()))
+        const localHasData = localCounts.some((count) => count > 0)
 
         const isLinked = SyncService.isAccountLinked(user.id)
 
@@ -126,11 +127,11 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     initSync()
-  }, [user, loading])
+  }, [user, loading, cloudSyncEnabled, subscriptionLoading])
 
   // Auto-push after any local DB change (debounced)
   useEffect(() => {
-    if (!isSupabaseConfigured || !user) return
+    if (!isSupabaseConfigured || !user || !cloudSyncEnabled) return
 
     const debouncedPush = () => {
       if (pushTimer.current) clearTimeout(pushTimer.current)
@@ -155,24 +156,9 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
     // SYNC_TABLES (they're backed up) but they DON'T trigger the debounced push
     // because they change on every screen open and every transaction. User data
     // tables (transactions, accounts, goals, budgets …) trigger the push only.
-    const tables = [
-      { table: db.transactions, name: 'transactions' },
-      { table: db.accounts, name: 'accounts' },
-      { table: db.assets, name: 'assets' },
-      { table: db.lending, name: 'lending' },
-      { table: db.bills, name: 'bills' },
-      { table: db.goals, name: 'goals' },
-      { table: db.budgets, name: 'budgets' },
-      { table: db.investments, name: 'investments' },
-      { table: db.customCategories, name: 'customCategories' },
-      { table: db.tags, name: 'tags' },
-      { table: db.subscriptions, name: 'subscriptions' },
-      { table: db.debts, name: 'debts' },
-      { table: db.splits, name: 'splits' },
-      { table: db.sharedWallets, name: 'sharedWallets' },
-      { table: db.templates, name: 'templates' },
-      { table: db.userProfile, name: 'userProfile' },
-    ]
+    const tables = CLOUD_SYNC_TABLES
+      .filter((name) => !HIGH_CHURN_TABLES.has(name))
+      .map((name) => ({ table: db.table(name), name }))
 
     const hooks: (() => void)[] = []
 
@@ -207,12 +193,12 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('pennyflow:prefs-changed', onStorage)
       if (pushTimer.current) clearTimeout(pushTimer.current)
     }
-  }, [user])
+  }, [user, cloudSyncEnabled])
 
   // On app focus: push local changes to cloud (NEVER pull/overwrite)
   // This ensures cloud always has the latest without risking local data
   useEffect(() => {
-    if (!isSupabaseConfigured || !user) return
+    if (!isSupabaseConfigured || !user || !cloudSyncEnabled) return
 
     const handleVisibility = async () => {
       if (document.visibilityState === 'visible' && !isSyncing.current && user) {
@@ -234,7 +220,7 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
 
     document.addEventListener('visibilitychange', handleVisibility)
     return () => document.removeEventListener('visibilitychange', handleVisibility)
-  }, [user])
+  }, [user, cloudSyncEnabled])
 
   return <>{children}</>
 }

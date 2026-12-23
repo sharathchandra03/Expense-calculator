@@ -6,7 +6,7 @@ import {
   Clock, Wallet, Tag, RefreshCw, Crown, ChevronRight,
   BarChart3, LayoutDashboard, PieChart, Settings as SettingsIcon,
   HelpCircle, Bell, ShieldCheck,
-  Users, CreditCard, Link2, Camera, TrendingUp, Landmark, Upload, HeartHandshake, Target, TrendingDown,
+  Users, CreditCard, Link2, Camera, TrendingUp, Landmark, Upload, HeartHandshake, TrendingDown,
   Megaphone, Star, MessageSquare, Info, LogOut, CalendarDays, SlidersHorizontal, Rows3,
   CalendarClock,
 } from 'lucide-react'
@@ -21,6 +21,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { SyncCard } from '@/components/ui/sync-card'
 import { X, Trash2, Camera as CameraIcon, Check } from 'lucide-react'
+import { PlanLock } from '@/components/billing/feature-gate'
+import type { FeatureKey } from '@/lib/billing/types'
 
 // Shareable app details used by "Invite a friend" and "Rate app".
 const APP_NAME = 'PennyFlow'
@@ -40,6 +42,8 @@ interface GridItem {
   label: string
   hint: string
   icon: React.ElementType
+  feature?: FeatureKey
+  iconTone?: 'default' | 'pro'
 }
 
 // Money — everyday tools.
@@ -49,14 +53,14 @@ const MONEY_GRID: GridItem[] = [
   { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet },
   { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag },
   { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw },
-  { id: 'goals', label: 'Goals', hint: 'Save for more', icon: Target },
+  { id: 'billing', label: 'Upgrade to Pro', hint: 'Get full access', icon: Crown, iconTone: 'pro' },
 ]
 
 // Views & insights — different ways to look at the same data.
 const VIEW_GRID: GridItem[] = [
   { id: 'dashboard', label: 'Home', hint: '', icon: LayoutDashboard },
   { id: 'analytics', label: 'Analysis', hint: '', icon: BarChart3 },
-  { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart },
+  { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart, feature: 'advanced_analytics' },
   { id: 'dayview', label: 'Day', hint: '', icon: Rows3 },
   { id: 'calendarview', label: 'Calendar', hint: '', icon: CalendarDays },
   { id: 'customview', label: 'Custom', hint: '', icon: SlidersHorizontal },
@@ -65,7 +69,7 @@ const VIEW_GRID: GridItem[] = [
 // Manage — accounts, wealth and sharing.
 const MANAGE_GRID: GridItem[] = [
   { id: 'accounts', label: 'Accounts', hint: 'Banks & cash', icon: CreditCard },
-  { id: 'connect', label: 'Connect Banks', hint: 'Auto-import', icon: Link2 },
+  { id: 'connect', label: 'Connect Banks', hint: 'Auto-import', icon: Link2, feature: 'bank_sync' },
   { id: 'investments', label: 'Investments', hint: 'Portfolio', icon: TrendingUp },
   { id: 'lending', label: 'Lending', hint: 'Lent & borrowed', icon: HeartHandshake },
   { id: 'assets', label: 'Assets', hint: 'What you own', icon: Landmark },
@@ -159,7 +163,11 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
 
   const handleSignOut = async () => {
     setShowSignOutConfirm(false)
-    await signOut()
+    try {
+      await signOut()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not sign out safely.', 'error')
+    }
   }
 
   const unreadCount = useLiveQuery(
@@ -199,7 +207,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
     const when = new Date(info.at).toLocaleString('en-US', {
       day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
     })
-    const where = info.destination === 'cloud' ? 'G-Drive backup' : 'Local backup'
+    const where = info.destination === 'cloud' ? 'Cloud backup' : 'Local backup'
     return `Last backup: ${where} on ${when}`
   }
 
@@ -293,6 +301,23 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           <ChevronRight className="h-5 w-5 flex-shrink-0 text-white/50" />
         </motion.button>
 
+        <motion.button
+          variants={rise}
+          onClick={() => onNavigateToTab('billing')}
+          className="flex min-h-[84px] w-full items-center gap-3 rounded-[20px] border border-primary/15 bg-card px-4 py-3.5 text-left shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
+        >
+          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Crown className="h-5 w-5" strokeWidth={1.9} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold text-foreground">Unlock Everything with Pro</span>
+            <span className="mt-1 block max-w-[250px] text-[11.5px] leading-[1.45] text-muted-foreground">
+              Get bank sync, advanced insights and richer exports.
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+        </motion.button>
+
         <MoreSection title="Money">
           <CellGrid cols={2}>
             {MONEY_GRID.map((item) => (
@@ -322,7 +347,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
             <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
             <ListRow icon={Star} label="Rate app" onClick={handleRateApp} />
             <ListRow icon={MessageSquare} label="Query / feedback" onClick={() => onNavigateToTab('support')} />
-            <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('support')} />
+            <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('faq')} />
             <ListRow icon={Info} label="About app" onClick={() => onNavigateToTab('about')} last={!isOperator} />
             {isOperator && (
               <ListRow icon={ShieldCheck} label="Support Inbox" onClick={() => onNavigateToTab('supportadmin')} last />
@@ -336,7 +361,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
             className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[18px] border border-border bg-card text-[14px] font-semibold text-red-500 shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
           >
             <LogOut className="h-[17px] w-[17px]" strokeWidth={2} />
-            Sign out
+            {isSignedIn ? 'Sign out' : 'Clear guest data'}
           </button>
           <p className="text-center text-[11px] text-muted-foreground">{APP_NAME} · private &amp; offline-first</p>
         </motion.div>
@@ -345,9 +370,9 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
       {/* Sign out confirmation */}
       <ConfirmDialog
         isOpen={showSignOutConfirm}
-        title="Sign out?"
-        message="Your data will be backed up to the cloud, then cleared from this device. You can sign back in anytime to restore it."
-        confirmLabel="Sign out"
+        title={isSignedIn ? 'Sign out?' : 'Clear guest data?'}
+        message="PennyFlow will create a recoverable cloud or local safety backup before clearing this device. Sign-out stops if backup fails."
+        confirmLabel={isSignedIn ? 'Sign out' : 'Back up & clear'}
         cancelLabel="Cancel"
         variant="warning"
         onConfirm={handleSignOut}
@@ -582,12 +607,23 @@ function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }
   )
 }
 
-function IconTile({ icon: Icon, size = 'md' }: { icon: React.ElementType; size?: 'md' | 'lg' }) {
+function IconTile({
+  icon: Icon,
+  size = 'md',
+  tone = 'default',
+}: {
+  icon: React.ElementType
+  size?: 'md' | 'lg'
+  tone?: 'default' | 'pro'
+}) {
   return (
     <span
       className={cn(
-        'flex flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary',
-        size === 'lg' ? 'h-11 w-11' : 'h-10 w-10'
+        'flex flex-shrink-0 items-center justify-center rounded-xl',
+        size === 'lg' ? 'h-11 w-11' : 'h-10 w-10',
+        tone === 'pro'
+          ? 'bg-amber-400/15 text-amber-500 ring-1 ring-inset ring-amber-400/25 dark:text-amber-300'
+          : 'bg-primary/10 text-primary'
       )}
     >
       <Icon className="h-[19px] w-[19px]" strokeWidth={1.8} />
@@ -601,9 +637,12 @@ function FeatureCell({ item, onClick }: { item: GridItem; onClick: () => void })
       onClick={onClick}
       className="flex min-h-[72px] items-center gap-3 bg-card px-3.5 py-3 text-left transition-colors hover:bg-accent active:bg-accent/70"
     >
-      <IconTile icon={item.icon} />
+      <IconTile icon={item.icon} tone={item.iconTone} />
       <span className="min-w-0 flex-1">
-        <span className="block break-words text-[13.5px] font-semibold leading-[1.2] text-foreground">{item.label}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="block break-words text-[13.5px] font-semibold leading-[1.2] text-foreground">{item.label}</span>
+          {item.feature && <PlanLock feature={item.feature} />}
+        </span>
         <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
       </span>
     </button>
@@ -617,7 +656,10 @@ function ViewCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
       className="flex flex-col items-center justify-center gap-2.5 bg-card py-5 transition-colors hover:bg-accent active:bg-accent/70"
     >
       <IconTile icon={item.icon} />
-      <span className="text-[12.5px] font-semibold text-foreground">{item.label}</span>
+      <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+        {item.label}
+        {item.feature && <PlanLock feature={item.feature} />}
+      </span>
     </button>
   )
 }

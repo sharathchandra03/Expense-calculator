@@ -25,7 +25,7 @@ interface FaqCategory {
 /**
  * FAQ content — written specifically for PennyFlow (local-first expense tracker).
  * Answers reflect how the app actually works: all data lives on-device in
- * IndexedDB, optional Google Drive cloud sync, PIN/biometric app lock, budgets,
+ * IndexedDB, optional PennyFlow Cloud sync, PIN/biometric app lock, budgets,
  * bills, goals, investments, lending, split expenses, CSV import/export, etc.
  */
 const FAQ_DATA: FaqCategory[] = [
@@ -63,7 +63,7 @@ const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'Is my data safe if I clear my browser or reinstall?',
-        a: 'Because data is stored on-device, clearing your browser storage or uninstalling can erase it. Always keep a backup. Go to Settings → Backup, Restore & Export → Backup Data to save a file, or enable Google Drive cloud sync for an automatic copy.',
+        a: 'Because data is stored on-device by default, clearing browser storage or uninstalling can erase it. Always keep a local backup. Plus members can also use PennyFlow Cloud for an account-linked copy.',
       },
       {
         q: 'Can other people see my spending?',
@@ -86,11 +86,11 @@ const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'What is Cloud Sync and how do I enable it?',
-        a: 'Cloud Sync backs up your data to your Google Drive so you can restore it on another device. Open Settings → Cloud Sync and sign in with Google. Once linked, you can back up and restore from the cloud. If cloud sync is not configured on your build, your data still stays safe locally.',
+        a: 'PennyFlow Cloud stores an account-linked copy in the configured Supabase project so you can restore on another device. It is optional and requires sign-in. Imported bank details and app records included in sync are sent to that cloud project; local backup remains available without Plus.',
       },
       {
         q: 'Does cloud sync work automatically?',
-        a: 'When you are signed in, PennyFlow keeps a cloud copy and shows the last sync time. You can also enable Automatic G-Drive Backup in Settings to push a daily copy. You can trigger a manual backup or restore any time from the Cloud Sync card.',
+        a: 'For Plus members, PennyFlow syncs after meaningful local changes and when the app returns to the foreground. You can also trigger a manual backup or restore from the Cloud Sync card. Sync pauses when the cloud service is unreachable, and local data remains available.',
       },
     ],
   },

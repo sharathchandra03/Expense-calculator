@@ -35,64 +35,34 @@ const AuthContext = createContext<AuthContextType>({
  */
 async function clearLocalUserData() {
   try {
-    // Clear all IndexedDB tables
-    await db.transactions.clear()
-    await db.accounts.clear()
-    await db.assets.clear()
-    await db.lending.clear()
-    await db.bills.clear()
-    await db.goals.clear()
-    await db.budgets.clear()
-    await db.investments.clear()
-    await db.customCategories.clear()
-    await db.tags.clear()
-    await db.notifications.clear()
-    await db.financialBriefs.clear()
-    await db.systemLogs.clear()
-    await db.userProfile.clear()
-    await db.debts.clear()
-    await db.subscriptions.clear()
-    await db.templates.clear()
-    await db.splits.clear()
-    await db.sharedWallets.clear()
-    // Automated bank connections: imported financial data must not outlive the session.
-    await db.financialConnections.clear()
-    await db.linkedAccounts.clear()
-    await db.syncHistory.clear()
-    await db.importedTransactions.clear()
-    await db.transactionOverrides.clear()
-    await db.classificationPrefs.clear()
-  } catch {
-    // If some tables don't exist, that's fine
+    // Keep one canonical cleanup boundary so newly added tables cannot leak into
+    // the next account on the same browser.
+    await db.transaction('rw', db.tables, async () => {
+      for (const table of db.tables) await table.clear()
+    })
+  } catch (error) {
+    throw new Error(`Could not clear local user data: ${error instanceof Error ? error.message : 'unknown error'}`)
   }
 
-  // Clear user-specific localStorage (preserve only non-user keys)
-  const keysToRemove = [
-    'finance-os-profile',
-    'finance-os-currency',
-    'finance-os-theme',
-    'finance-os-notifications',
-    'finance-os-onboarding-done',
-    'pennyflow-hidden-categories',
-    'pennyflow-category-order',
-    'pennyflow-custom-account-types',
-    'pennyflow-hidden-account-types',
-    'pennyflow-dash-order',
-    'pennyflow-dash-hidden',
-    'pennyflow-dash-compact',
-    'pennyflow-overview-order',
-    'pennyflow-last-sync',
-    'pennyflow-account-linked',
-    'pennyflow-last-account-id',
-    'pennyflow-recurring-last-run',
-    'pennyflow-lock-pin-hash',
-    'pennyflow-lock-enabled',
-    'pennyflow-lock-biometric',
-    'pennyflow-last-activity',
-    'pennyflow-analytics-order',
-    'pennyflow-fin-pending',
-  ]
-  keysToRemove.forEach(key => localStorage.removeItem(key))
+  // Remove every PennyFlow user preference, including future keys. Supabase's
+  // auth session is cleared by auth.signOut before this runs.
+  const keysToRemove: string[] = []
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index)
+    if (key && (key.startsWith('finance-os-') || key.startsWith('pennyflow-'))) keysToRemove.push(key)
+  }
+  keysToRemove.forEach((key) => localStorage.removeItem(key))
+
+  // Authenticated API responses must never survive an account switch.
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_USER_CACHES' })
+    if ('caches' in window) {
+      const names = await caches.keys()
+      await Promise.all(names.map((name) => caches.delete(name)))
+    }
+  } catch {
+    // Cache cleanup is defense-in-depth; API responses are also excluded by sw.js.
+  }
 }
 
 /**
@@ -208,24 +178,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const signOut = async () => {
-    // Push latest data to cloud before clearing (so nothing is lost)
-    const { SyncService } = await import('@/services/SyncService')
+    // Never clear a finance database until at least one recoverable backup has
+    // completed. Plus users try cloud first; Free users automatically receive a
+    // local backup file because cloud writes may be unavailable by design.
+    let backedUp = false
     if (user) {
-      await SyncService.pushToCloud(user.id).catch(() => {})
+      const { SyncService } = await import('@/services/SyncService')
+      const cloud = await SyncService.pushToCloud(user.id).catch(() => ({ success: false }))
+      backedUp = cloud.success
     }
+    if (!backedUp) {
+      const { DataExportService } = await import('@/services/DataExportService')
+      const local = await DataExportService.downloadFullBackup().catch(() => ({ success: false }))
+      backedUp = local.success
+    }
+    if (!backedUp) throw new Error('Sign-out stopped because PennyFlow could not create a safety backup.')
 
-    // Sign out from Supabase
     if (isSupabaseConfigured) {
-      await supabase.auth.signOut().catch(() => {})
+      const { error } = await supabase.auth.signOut()
+      if (error) throw new Error(`Could not sign out: ${error.message}`)
     }
 
-    // Clear all local data so next login shows fresh/correct account
     await clearLocalUserData()
-
     setUser(null)
     setSession(null)
-
-    // Reload app to show clean state
     window.location.reload()
   }
 

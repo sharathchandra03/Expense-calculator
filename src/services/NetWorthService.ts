@@ -1,3 +1,4 @@
+import { totalCardDues } from '@/services/AccountBalanceService'
 /**
  * NetWorthService
  *
@@ -24,6 +25,8 @@ export interface NetWorthBreakdown {
   investments: number
   lent: number
   borrowed: number
+  /** Outstanding on credit cards (a liability). */
+  cardDues: number
   totalAssets: number
   netWorth: number
 }
@@ -54,7 +57,10 @@ export class NetWorthService {
   ): NetWorthBreakdown {
     const accountNames = new Set(accounts.map(a => a.name.trim().toLowerCase()))
 
-    const accountsTotal = accounts.reduce((sum, a) => sum + (Number(a.balance) || 0), 0)
+    // Credit cards are not money you own: their unused limit is excluded and
+    // what you owe on them is a liability (see AccountBalanceService).
+    const accountsTotal = accounts.filter(a => a.type !== 'card').reduce((sum, a) => sum + (Number(a.balance) || 0), 0)
+    const cardDues = totalCardDues(accounts)
     const otherAssets = assets
       .filter(a => !accountNames.has(a.name.trim().toLowerCase()))
       .reduce((sum, a) => sum + (Number(a.balance) || 0), 0)
@@ -73,8 +79,9 @@ export class NetWorthService {
       investments: investmentsValue,
       lent,
       borrowed,
+      cardDues,
       totalAssets,
-      netWorth: totalAssets - borrowed,
+      netWorth: totalAssets - borrowed - cardDues,
     }
   }
 

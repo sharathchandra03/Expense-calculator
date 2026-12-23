@@ -494,7 +494,20 @@ export class InsightEngine {
       const upcomingPlanned = (input.plannedPayments ?? []).filter(p => p.status === 'planned' && p.type === 'expense' && p.date >= today && p.date <= in14)
       const due = sum(upcomingBills.map(b => b.amount)) + sum(upcomingPlanned.map(p => p.amount))
       const runway = Math.max(0, (liquid - due) / dailyBurn)
-      if (liquid - due < 0) {
+      if (liquid < 0) {
+        out.push({
+          id: 'cash-overdrawn',
+          kind: 'alert',
+          type: 'spike',
+          severity: 'warning',
+          title: `Cash & bank are ${money(-liquid)} in the minus`,
+          message: `Recorded spending is higher than the money in your cash, bank and wallet accounts. Either a balance is out of date or some income wasn't logged.`,
+          recommendation: `Open Accounts and correct each balance to match your bank app. Future transactions will add up from there.`,
+          metric: `-${money(-liquid)}`,
+          priority: 96,
+          action: { label: 'Accounts', tab: 'accounts' },
+        })
+      } else if (due > 0 && liquid - due < 0) {
         out.push({
           id: 'cash-short',
           kind: 'alert',
@@ -532,6 +545,37 @@ export class InsightEngine {
           metric: `${Math.floor(runway / 30)} mo`,
           priority: 45,
           action: { label: 'Investments', tab: 'investments' },
+        })
+      }
+    }
+
+    /* ---------- 11b. Credit cards ---------- */
+    const cards = (input.accounts ?? []).filter(a => a.type === 'card' && (a.creditLimit ?? 0) > 0)
+    if (cards.length) {
+      const dues = sum(cards.map(c => Math.max(0, (c.creditLimit ?? 0) - (c.balance || 0))))
+      const limit = sum(cards.map(c => c.creditLimit ?? 0))
+      const util = limit > 0 ? dues / limit : 0
+      if (dues > 0 && liquid < dues) {
+        out.push({
+          id: 'card-dues-uncovered',
+          kind: 'alert', type: 'spike', severity: 'warning',
+          title: `Card dues of ${money(dues)} exceed your cash`,
+          message: `You have ${money(liquid)} in cash and bank but owe ${money(dues)} on cards. Unpaid card balances usually attract 36–42% yearly interest.`,
+          recommendation: `Pay at least ${money(Math.min(dues, Math.max(0, liquid * 0.8)))} now and pause card spending until the gap closes.`,
+          metric: `-${money(dues - liquid)}`,
+          priority: 93,
+          action: { label: 'Pay bill', tab: 'accounts' },
+        })
+      } else if (util >= 0.3) {
+        out.push({
+          id: 'card-utilisation',
+          kind: 'pattern', type: 'suggestion', severity: 'info',
+          title: `You're using ${Math.round(util * 100)}% of your card limit`,
+          message: `${money(dues)} owed across ${cards.length} card${cards.length > 1 ? 's' : ''} with a combined limit of ${money(limit)}. Staying under 30% helps your credit score.`,
+          recommendation: `Paying ${money(dues - limit * 0.3)} brings you under 30%.`,
+          metric: `${Math.round(util * 100)}%`,
+          priority: 63,
+          action: { label: 'Pay bill', tab: 'accounts' },
         })
       }
     }

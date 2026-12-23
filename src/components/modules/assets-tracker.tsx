@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, Asset, Lending, generateUUID, syncAssetToAccount } from '@/db/schema'
+import { db, Asset, Lending, generateUUID } from '@/db/schema'
+import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -125,7 +126,6 @@ export function AssetsTracker() {
           valuationHistory: updatedHistory,
         })
 
-        await syncAssetToAccount(asset.name, val)
 
         await db.systemLogs.add({
           id: generateUUID(),
@@ -134,6 +134,10 @@ export function AssetsTracker() {
           description: `Updated valuation for "${asset.name}" to ${formatCurrency(val)}`,
         })
       })
+      // If this asset mirrors an account, update the account through the balance
+      // service so its opening balance moves and transactions keep adding up.
+      const mirrored = await db.accounts.where('name').equalsIgnoreCase(asset.name).first()
+      if (mirrored) await AccountBalanceService.setBalance(mirrored.id, val)
 
       setEditingAssetId(null)
       setNewValuation('')

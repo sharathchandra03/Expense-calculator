@@ -13,14 +13,16 @@ import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import type { PlannedPayment } from '@/db/schema'
-import { PlannedPaymentService } from '@/services/PlannedPaymentService'
-import { PlannedPaymentForm, type PlannedPaymentDraft } from '@/components/modules/planned-payment-form'
+import { PlannedPaymentService, type PlannedPaymentDraft } from '@/services/PlannedPaymentService'
+import { PlannedPaymentForm } from '@/components/modules/planned-payment-form'
+import { useCategoryItems } from '@/components/modules/custom-categories'
 import { CategoryIcon } from '@/components/ui/category-icon'
+import { Amount } from '@/components/ui/amount'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Plus, CalendarClock, Check, Pencil, Trash2, Repeat, ArrowDownRight,
-  ArrowUpRight, CalendarCheck, Zap,
+  ArrowUpRight, CalendarCheck, Zap, AlertTriangle,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
@@ -54,20 +56,31 @@ const formatPlanDate = (d: string) => {
 
 export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
   const { showToast } = useToast()
+  const { expenseItems, incomeItems } = useCategoryItems()
   const [view, setView] = useState<'list' | 'form'>('list')
   const [editing, setEditing] = useState<PlannedPayment | null>(null)
   const [filter, setFilter] = useState<FilterKind>('upcoming')
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; id?: string; label?: string }>({ open: false })
+  const [completeConfirm, setCompleteConfirm] = useState<PlannedPayment | null>(null)
+  const [completingId, setCompletingId] = useState<string | null>(null)
 
-  const allPlans = useLiveQuery(() => db.plannedPayments.toArray()) ?? []
-  const safePlans = Array.isArray(allPlans) ? allPlans : []
-
-  const active = safePlans.filter(p => p.status === 'planned')
+  const allPlans = useLiveQuery(() => db.plannedPayments.toArray())
+  const accounts = useLiveQuery(() => db.accounts.toArray())
+  const safePlans = React.useMemo(() => allPlans ?? [], [allPlans])
+  const active = React.useMemo(() => safePlans.filter(plan => plan.status === 'planned'), [safePlans])
+  const accountById = React.useMemo(
+    () => new Map((accounts ?? []).map(account => [account.id, account])),
+    [accounts],
+  )
+  const categoryByKey = React.useMemo(() => new Map([
+    ...expenseItems.map(item => [`expense:${item.name.toLowerCase()}`, item] as const),
+    ...incomeItems.map(item => [`income:${item.name.toLowerCase()}`, item] as const),
+  ]), [expenseItems, incomeItems])
 
   // Projected cash flow over the active (planned) items.
   const projected = React.useMemo(() => {
-    const income = active.filter(p => p.type === 'income').reduce((s, p) => s + p.amount, 0)
-    const expense = active.filter(p => p.type === 'expense').reduce((s, p) => s + p.amount, 0)
+    const income = active.filter(p => p.type === 'income').reduce((sum, plan) => sum + (Number.isFinite(plan.amount) ? plan.amount : 0), 0)
+    const expense = active.filter(p => p.type === 'expense').reduce((sum, plan) => sum + (Number.isFinite(plan.amount) ? plan.amount : 0), 0)
     return { income, expense, net: income - expense }
   }, [active])
 
@@ -100,17 +113,32 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
       setEditing(null)
     } catch (err) {
       console.error('Error saving planned payment:', err)
-      showToast('Could not save planned payment')
+      showToast(err instanceof Error ? err.message : 'Could not save planned payment')
+      throw err
     }
   }
 
   const handleMarkDone = async (p: PlannedPayment) => {
+    if (completingId) return
+    setCompletingId(p.id)
     try {
-      await PlannedPaymentService.markDone(p.id)
-      showToast(p.frequency === 'recurring' ? 'Logged · rolled to next date' : 'Planned payment completed')
+      const logged = await PlannedPaymentService.markDone(p.id, p.date)
+      if (!logged) {
+        showToast('This planned payment already changed. The list has been refreshed.')
+        return
+      }
+      const accountName = accountById.get(p.accountId)?.name ?? 'the linked account'
+      showToast(
+        p.frequency === 'recurring'
+          ? `Added to Transactions, updated ${accountName}, and scheduled the next payment`
+          : `Added to Transactions and updated ${accountName}`,
+      )
+      try { navigator.vibrate?.(12) } catch {}
     } catch (err) {
       console.error('Error completing planned payment:', err)
-      showToast('Could not complete planned payment')
+      showToast(err instanceof Error ? err.message : 'Could not complete planned payment')
+    } finally {
+      setCompletingId(null)
     }
   }
 
@@ -121,6 +149,7 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
       showToast('Planned payment deleted')
     } catch (err) {
       console.error('Error deleting planned payment:', err)
+      showToast('Could not delete planned payment')
     }
     setDeleteConfirm({ open: false })
   }
@@ -158,17 +187,18 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
         <div className="pointer-events-none absolute -top-10 -left-10 w-40 h-40 rounded-full bg-positive/10 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-10 -right-10 w-40 h-40 rounded-full bg-negative/10 blur-3xl" />
         <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Projected net cash flow</p>
-        <p className={cn('text-[28px] font-bold tracking-tight mt-1 tabular-nums', projected.net >= 0 ? 'text-positive' : 'text-negative')}>
-          {projected.net < 0 ? '-' : '+'}{formatCurrency(Math.abs(projected.net))}
+        <p className={cn('mt-1 flex items-baseline whitespace-nowrap tracking-tight', projected.net >= 0 ? 'text-positive' : 'text-negative')}>
+          {projected.net >= 0 && <span className="text-[28px] font-bold">+</span>}
+          <Amount value={projected.net} signed size="hero" />
         </p>
         <div className="relative mt-4 grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-secondary/60 px-4 py-3">
             <p className="text-[11px] font-bold uppercase tracking-wider text-positive">Receivable</p>
-            <p className="text-[16px] font-extrabold text-foreground mt-0.5 tabular-nums truncate">{formatCurrency(projected.income)}</p>
+            <Amount value={projected.income} size="lg" className="mt-0.5 block text-foreground" />
           </div>
           <div className="rounded-2xl bg-secondary/60 px-4 py-3">
             <p className="text-[11px] font-bold uppercase tracking-wider text-negative">Payable</p>
-            <p className="text-[16px] font-extrabold text-foreground mt-0.5 tabular-nums truncate">{formatCurrency(projected.expense)}</p>
+            <Amount value={projected.expense} size="lg" className="mt-0.5 block text-foreground" />
           </div>
         </div>
       </div>
@@ -199,7 +229,15 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
               >
                 <div className="flex items-start gap-3">
                   <div className="relative flex-shrink-0">
-                    <CategoryIcon name={p.category} type={p.type} size={44} iconSize={20} />
+                    <CategoryIcon
+                      name={p.category}
+                      type={p.type}
+                      isCustom={categoryByKey.get(`${p.type}:${p.category.toLowerCase()}`)?.isCustom}
+                      icon={categoryByKey.get(`${p.type}:${p.category.toLowerCase()}`)?.icon}
+                      color={categoryByKey.get(`${p.type}:${p.category.toLowerCase()}`)?.color}
+                      size={44}
+                      iconSize={20}
+                    />
                     <span className={cn(
                       'absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center ring-2 ring-card',
                       p.type === 'income' ? 'bg-positive text-white' : 'bg-negative text-white'
@@ -211,9 +249,10 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[15px] font-semibold text-foreground truncate">{p.description || p.category}</p>
-                      <p className={cn('text-[15px] font-extrabold flex-shrink-0 tabular-nums', p.type === 'income' ? 'text-positive' : 'text-foreground')}>
-                        {p.type === 'income' ? '+' : '-'}{formatCurrency(p.amount)}
-                      </p>
+                      <span className={cn('flex flex-shrink-0 items-baseline whitespace-nowrap', p.type === 'income' ? 'text-positive' : 'text-foreground')}>
+                        <span className="text-[15px] font-extrabold">{p.type === 'income' ? '+' : '-'}</span>
+                        <Amount value={Number.isFinite(p.amount) ? p.amount : 0} size="md" />
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
@@ -223,6 +262,10 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
                       </span>
                       <span className="text-muted-foreground/40">·</span>
                       <span className="text-[12px] text-muted-foreground">{formatPlanDate(p.date)}</span>
+                      <span className="text-muted-foreground/40">·</span>
+                      <span className={cn('text-[12px]', accountById.has(p.accountId) ? 'text-muted-foreground' : 'font-semibold text-destructive')}>
+                        {accountById.get(p.accountId)?.name ?? 'Account missing'}
+                      </span>
                       {p.status === 'planned' && (p.autoExecute ?? true) && (
                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wide">
                           <Zap className="w-2.5 h-2.5" strokeWidth={2.5} />Auto
@@ -231,6 +274,13 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
                       {p.status === 'completed' && <span className="text-[11px] font-semibold text-positive">· Completed</span>}
                       {p.status === 'cancelled' && <span className="text-[11px] font-semibold text-muted-foreground">· Cancelled</span>}
                     </div>
+
+                    {p.status === 'planned' && p.lastExecutionError && (
+                      <div className="mt-2 flex items-start gap-1.5 rounded-xl bg-destructive/10 px-2.5 py-2 text-[11px] leading-snug text-destructive">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                        <span>Auto-log needs attention: {p.lastExecutionError}</span>
+                      </div>
+                    )}
 
                     {/* Labels */}
                     {p.tags && p.tags.length > 0 && (
@@ -244,23 +294,34 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
                     {/* Actions */}
                     {p.status === 'planned' && (
                       <div className="flex items-center gap-2 mt-3">
-                        <button
-                          onClick={() => handleMarkDone(p)}
-                          className="flex items-center gap-1.5 h-8 px-3 rounded-full bg-positive/15 text-positive text-[12px] font-semibold active:scale-95 transition-transform"
-                        >
-                          <Check className="w-3.5 h-3.5" strokeWidth={3} />
-                          {p.frequency === 'recurring' ? 'Log & roll' : 'Mark done'}
-                        </button>
+                        {accountById.has(p.accountId) && !p.lastExecutionError ? (
+                          <button
+                            onClick={() => setCompleteConfirm(p)}
+                            disabled={completingId === p.id}
+                            className="flex h-10 items-center gap-1.5 rounded-full bg-positive/15 px-3 text-[12px] font-semibold text-positive transition-transform active:scale-95 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                            {completingId === p.id ? 'Logging…' : p.frequency === 'recurring' ? 'Log & roll' : 'Mark done'}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => openEdit(p)}
+                            className="flex h-10 items-center gap-1.5 rounded-full bg-destructive/10 px-3 text-[12px] font-semibold text-destructive transition-transform active:scale-95"
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            {accountById.has(p.accountId) ? 'Fix payment' : 'Fix account'}
+                          </button>
+                        )}
                         <button
                           onClick={() => openEdit(p)}
-                          className="flex items-center justify-center h-8 w-8 rounded-full bg-secondary text-foreground active:scale-95 transition-transform"
+                          className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-foreground transition-transform active:scale-95"
                           aria-label="Edit"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => setDeleteConfirm({ open: true, id: p.id, label: p.description || p.category })}
-                          className="flex items-center justify-center h-8 w-8 rounded-full bg-secondary text-destructive active:scale-95 transition-transform"
+                          className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-destructive transition-transform active:scale-95"
                           aria-label="Delete"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -271,7 +332,7 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
                       <div className="flex items-center gap-2 mt-3">
                         <button
                           onClick={() => setDeleteConfirm({ open: true, id: p.id, label: p.description || p.category })}
-                          className="flex items-center gap-1.5 h-8 px-3 rounded-full bg-secondary text-destructive text-[12px] font-semibold active:scale-95 transition-transform"
+                          className="flex items-center gap-1.5 h-10 px-3 rounded-full bg-secondary text-destructive text-[12px] font-semibold active:scale-95 transition-transform"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Remove
@@ -289,9 +350,21 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
           <div className="w-14 h-14 rounded-2xl bg-secondary flex items-center justify-center mb-3">
             <CalendarClock className="w-7 h-7 text-muted-foreground" />
           </div>
-          <p className="text-[15px] font-semibold text-foreground">No planned payments yet</p>
+          <p className="text-[15px] font-semibold text-foreground">
+            {safePlans.length === 0
+              ? 'No planned payments yet'
+              : filter === 'income'
+                ? 'No planned income'
+                : filter === 'expense'
+                  ? 'No planned expenses'
+                  : filter === 'upcoming'
+                    ? 'No upcoming payments'
+                    : 'No payments in this view'}
+          </p>
           <p className="text-[13px] text-muted-foreground mt-1 max-w-[260px]">
-            Plan a future receivable or expenditure to see your projected cash flow here.
+            {safePlans.length === 0
+              ? 'Plan a future receivable or expenditure to see your projected cash flow here.'
+              : 'Try another filter or add a new planned payment.'}
           </p>
           <button
             onClick={openCreate}
@@ -302,6 +375,22 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
           </button>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(completeConfirm)}
+        title={completeConfirm?.frequency === 'recurring' ? 'Log this occurrence?' : 'Complete planned payment?'}
+        message={completeConfirm
+          ? `This adds ${completeConfirm.type === 'expense' ? '-' : '+'}${formatCurrency(completeConfirm.amount)} to Transactions today and updates ${accountById.get(completeConfirm.accountId)?.name ?? 'the linked account'}.${completeConfirm.frequency === 'recurring' ? ' The next occurrence will stay on its original schedule.' : ''}`
+          : ''}
+        confirmLabel={completeConfirm?.frequency === 'recurring' ? 'Log & roll' : 'Log payment'}
+        variant="warning"
+        onConfirm={() => {
+          const plan = completeConfirm
+          setCompleteConfirm(null)
+          if (plan) void handleMarkDone(plan)
+        }}
+        onCancel={() => setCompleteConfirm(null)}
+      />
 
       <ConfirmDialog
         isOpen={deleteConfirm.open}

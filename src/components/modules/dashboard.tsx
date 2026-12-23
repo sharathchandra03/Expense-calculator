@@ -17,6 +17,8 @@ import { useUndo } from '@/components/ui/undo-toast'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
 import { NetWorthService } from '@/services/NetWorthService'
 import { InsightEngine } from '@/services/InsightEngine'
+import { isCard, totalCardDues } from '@/services/AccountBalanceService'
+import { PeriodDropdown, HERO_PERIODS, type HeroPeriod } from '@/components/ui/period-dropdown'
 import { getCategoryConfig } from '@/lib/category-icons'
 import { GoalService } from '@/services/GoalService'
 import { DebtService } from '@/services/DebtService'
@@ -423,6 +425,46 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   const monthNet = monthIncomeTotal - monthActualSpent
   const monthTrendPct = monthIncomeTotal > 0 ? Math.round((monthNet / monthIncomeTotal) * 100) : 0
 
+  // Hero card period (This month / This year / All time), remembered between visits.
+  const [heroPeriod, setHeroPeriodState] = React.useState<HeroPeriod>(() => {
+    if (typeof window === 'undefined') return 'month'
+    const v = localStorage.getItem('pennyflow-hero-period')
+    return v === 'year' || v === 'all' ? v : 'month'
+  })
+  const setHeroPeriod = (v: HeroPeriod) => {
+    setHeroPeriodState(v)
+    try { localStorage.setItem('pennyflow-hero-period', v) } catch {}
+  }
+
+  // "Balance after expenses" is CASH based:
+  //  - purchases/refunds made on a credit card are skipped (they live in Card dues),
+  //  - paying a card bill (a transfer INTO a card) counts as the expense instead,
+  //  - other transfers between your own accounts are ignored.
+  // Budgets, Analytics and Insights still count card purchases when they happen.
+  const heroStats = React.useMemo(() => {
+    const cardIds = new Set(safeAccounts.filter(isCard).map(a => a.id))
+    const now = new Date()
+    const y = String(now.getFullYear())
+    const ym = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const inPeriod = (d: string) => heroPeriod === 'all' || d.startsWith(heroPeriod === 'year' ? `${y}-` : ym)
+    let income = 0, spent = 0, cardBills = 0, skippedCardSpend = 0
+    for (const tx of safeAllTransactions) {
+      if (!tx.date || !inPeriod(tx.date)) continue
+      const onCard = cardIds.has(tx.accountId)
+      if (tx.category === 'Transfer') {
+        if (tx.type === 'income' && onCard) cardBills += tx.amount
+        continue
+      }
+      if (onCard) { if (tx.type === 'expense') skippedCardSpend += tx.amount; continue }
+      if (tx.type === 'income') income += tx.amount
+      else spent += tx.amount
+    }
+    const totalOut = spent + cardBills
+    const net = income - totalOut
+    return { income, spent: totalOut, cardBills, skippedCardSpend, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
+  }, [safeAllTransactions, safeAccounts, heroPeriod])
+  const heroLabel = heroPeriod === 'all' ? 'overall' : HERO_PERIODS.find(p => p.value === heroPeriod)!.label.toLowerCase()
+
   return (
     <div className="flex flex-col pb-6 bg-background">
       {/* === REFERENCE HOME: greeting → balance → AI insights → quick actions → recent === */}
@@ -448,51 +490,71 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
         </header>
 
         {/* Purple hero card — same horizontal margins as report card */}
-        <div className="hero-gradient px-6 pt-7 pb-6 rounded-[1.75rem] text-white">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-medium text-white/70">Balance after expenses</span>
-              <Sparkles className="w-3.5 h-3.5 text-white/50" />
+        <div className="hero-gradient relative z-20 p-6 rounded-[1.75rem] text-white">
+          <div className="flex h-8 items-center justify-between gap-2 mb-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-white/75" strokeWidth={2} />
+              <span className="truncate text-[13px] font-medium text-white/75">Balance after Spend</span>
             </div>
+            <div className="flex flex-shrink-0 items-center gap-2">
+            <div className="-translate-x-[7px]"><PeriodDropdown value={heroPeriod} onChange={setHeroPeriod} /></div>
             <button
               onClick={() => onNavigateToTab('settings')}
-              className="h-9 w-9 rounded-full bg-white/12 flex items-center justify-center"
+              className="flex h-8 w-8 items-center justify-center rounded-full ring-1 ring-white/30 backdrop-blur-md"
+              style={{ background: 'linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0.12) 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.4), 0 4px 12px -4px rgba(20,10,60,0.45)' }}
               aria-label="Settings"
             >
-              <Settings className="w-4 h-4 text-white/80" />
+              <Settings className="h-3.5 w-3.5 text-white" />
             </button>
+            </div>
           </div>
 
           {/* Balance after expenses (income this month − expenses this month) */}
           {(() => {
-            const full = formatCurrency(monthNet)
+            const full = formatCurrency(heroStats.net)
             const dot = full.lastIndexOf('.')
             const main = dot > -1 ? full.slice(0, dot) : full
             const dec = dot > -1 ? full.slice(dot) : ''
             return (
-              <h1 className="whitespace-nowrap text-left text-[42px] leading-none font-bold tracking-tight tabular-nums">
-                {main}<span className="text-[26px] text-white/60 font-semibold">{dec}</span>
-              </h1>
+              <motion.h1
+                key={heroPeriod}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.25 }}
+                className={cn(
+                  // -ml offsets the rupee glyph's built-in left bearing so it lines up with the text above
+                  '-ml-[0.05em] whitespace-nowrap text-left leading-none font-bold tracking-tight tabular-nums',
+                  full.length <= 12 ? 'text-[42px]' : full.length <= 15 ? 'text-[36px]' : full.length <= 18 ? 'text-[30px]' : 'text-[26px]'
+                )}
+              >
+                {main}<span className="text-[0.62em] text-white/60 font-semibold">{dec}</span>
+              </motion.h1>
             )
           })()}
 
           {/* Trend line */}
-          <p className={cn("text-left text-[12px] font-medium mt-2.5", monthNet >= 0 ? "text-emerald-300" : "text-rose-300")}>
-            {monthNet >= 0 ? '+' : ''}{monthTrendPct}% · {monthNet >= 0 ? 'You crushed it this month. Keep going!' : 'Spending outpaced income this month.'}
+          <p className={cn("text-left text-[12px] font-medium mt-3", heroStats.net >= 0 ? "text-emerald-300" : "text-rose-300")}>
+            {heroStats.net >= 0 ? '+' : ''}{heroStats.pct}% · {heroStats.net >= 0 ? `You crushed it ${heroLabel}. Keep going!` : `Spending outpaced income ${heroLabel}.`}
           </p>
+          {heroStats.hasCards && (heroStats.cardBills > 0 || heroStats.skippedCardSpend > 0) && (
+            <p className="mt-1 text-[11px] leading-snug text-white/65">
+              {heroStats.cardBills > 0 ? `Includes ${formatCurrency(heroStats.cardBills)} paid on card bills. ` : ''}
+              Card purchases count here once you pay the bill.
+            </p>
+          )}
 
           {/* Income this month */}
-          <div className="mt-4 flex items-center justify-between rounded-2xl bg-white/12 px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-300/20">
+          <div className="mt-5 flex h-14 items-center justify-between gap-3 rounded-[14px] bg-white/12 px-3 ring-1 ring-white/10">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-emerald-300/20">
                 <CurrencyIcon className="h-4 w-4 text-emerald-300" strokeWidth={2.4} />
               </span>
-              <span className="text-[13px] font-medium text-white/70">Income this month</span>
+              <span className="truncate text-[13px] font-medium text-white/75">Income {heroPeriod === 'all' ? 'all time' : heroLabel}</span>
             </div>
-            <span className="text-[16px] font-bold tabular-nums text-white">{formatCurrency(monthIncomeTotal)}</span>
+            <span className="flex-shrink-0 whitespace-nowrap text-[16px] font-bold tabular-nums text-white">{formatCurrency(heroStats.income)}</span>
           </div>
           {/* Add / Transfer — open Quick Add on the matching tab */}
-          <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => (onQuickAdd ? onQuickAdd('transfer') : onNavigateToTab('accounts'))}
@@ -513,6 +575,43 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
         </div>
 
+        {/* Credit cards: spending counts now, the bank pays later */}
+        {(() => {
+          const cards = safeAccounts.filter(isCard)
+          if (!cards.length) return null
+          const cardIds = new Set(cards.map(c => c.id))
+          const now = new Date()
+          const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+          const onCards = safeAllTransactions
+            .filter(t => t.type === 'expense' && t.category !== 'Transfer' && cardIds.has(t.accountId) && t.date.startsWith(prefix))
+            .reduce((sum, t) => sum + t.amount, 0)
+          const dues = totalCardDues(safeAccounts)
+          const share = monthActualSpent > 0 ? Math.round((onCards / monthActualSpent) * 100) : 0
+          return (
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('accounts')}
+              className="-mt-2 flex w-full items-center gap-3 rounded-[20px] border border-amber-500/25 bg-amber-500/[0.07] px-4 py-3 text-left"
+            >
+              <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[14px] bg-amber-500/15">
+                <CreditCard className="h-[18px] w-[18px] text-amber-600" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-foreground">Card dues</span>
+                  <span className={cn('whitespace-nowrap text-[14px] font-bold tabular-nums', dues > 0 ? 'text-negative' : 'text-foreground')}>{formatCurrency(dues)}</span>
+                </span>
+                <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                  {onCards > 0
+                    ? `${formatCurrency(onCards)} spent on cards this month (${share}% of spending). It's added to your balance above when you pay the bill.`
+                    : 'Card purchases build up here. When you pay the bill, that payment counts as an expense above.'}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+            </button>
+          )
+        })()}
+
         {/* AI Insights */}
         <section aria-label="AI insights">
           <SectionHeader
@@ -531,7 +630,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
               </div>
             </div>
           ) : (
-            <InsightDeck insights={smartInsights} onOpen={() => onNavigateToTab('insights')} />
+            <InsightDeck insights={smartInsights} />
           )}
         </section>
 

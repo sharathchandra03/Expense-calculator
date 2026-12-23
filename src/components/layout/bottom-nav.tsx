@@ -7,7 +7,7 @@ import { motion } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 
-export type TabType = 'dashboard' | 'ledger' | 'accounts' | 'analytics' | 'budgets' | 'bills' | 'subscriptions' | 'goals' | 'debtplanner' | 'categories' | 'receipts' | 'splits' | 'sharedwallets' | 'investments' | 'lending' | 'assets' | 'reports' | 'notifications' | 'csvimport' | 'settings' | 'about' | 'support' | 'faq' | 'health' | 'supportadmin' | 'more' | 'dayview' | 'calendarview' | 'customview' | 'plannedpayments' | 'statistics' | 'connect' | 'wallet' | 'insights';
+export type TabType = 'dashboard' | 'ledger' | 'accounts' | 'analytics' | 'budgets' | 'bills' | 'subscriptions' | 'goals' | 'debtplanner' | 'categories' | 'receipts' | 'splits' | 'sharedwallets' | 'investments' | 'lending' | 'assets' | 'reports' | 'notifications' | 'csvimport' | 'settings' | 'about' | 'support' | 'faq' | 'health' | 'supportadmin' | 'more' | 'dayview' | 'calendarview' | 'customview' | 'plannedpayments' | 'statistics' | 'connect' | 'wallet' | 'insights' | 'billing' | 'billingadmin';
 
 interface BottomNavProps {
   activeTab: TabType;
@@ -23,13 +23,13 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
     0
   ) ?? 0
 
-  // Left/right tabs around the center FAB — Home, Analysis, [+], Accounts, More.
+  // Left/right tabs around the center FAB — Home, Overview, [+], Accounts, More.
   const leftTabs: { id: TabType; label: string; icon: React.ElementType }[] = [
     { id: 'dashboard', label: 'Home', icon: Home },
-    { id: 'analytics', label: 'Analysis', icon: BarChart3 },
+    { id: 'analytics', label: 'Overview', icon: BarChart3 },
   ]
   const rightTabs: { id: TabType; label: string; icon: React.ElementType }[] = [
-    { id: 'wallet', label: 'Wallet', icon: Wallet },
+    { id: 'wallet', label: 'Accounts', icon: Wallet },
   ]
 
   const renderTab = (tab: { id: TabType; label: string; icon: React.ElementType }) => {
@@ -39,7 +39,10 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
       <button
         key={tab.id}
         onClick={() => setActiveTab(tab.id)}
-        className="relative flex flex-col items-center justify-center gap-0.5 w-16 h-full"
+        className={cn(
+          "relative grid h-full w-full grid-rows-[24px_14px] content-center justify-items-center gap-0.5",
+          tab.id === 'wallet' && "translate-x-[5px]"
+        )}
         aria-current={isActive ? 'page' : undefined}
       >
         {/* Active indicator dot */}
@@ -50,13 +53,17 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
             className="absolute top-2 h-1 w-1 rounded-full bg-[#6d5efc]"
           />
         )}
-        <motion.div animate={{ y: isActive ? -1 : 0 }} transition={{ type: 'spring', stiffness: 400, damping: 22 }}>
+        <motion.div
+          animate={{ scale: isActive ? 1.04 : 1 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 22 }}
+          className="flex h-6 w-6 items-center justify-center leading-none"
+        >
           <Icon
-            className={cn("h-[22px] w-[22px] transition-colors", isActive ? "text-foreground" : "text-muted-foreground")}
+            className={cn("block h-[22px] w-[22px] transition-colors", isActive ? "text-foreground" : "text-muted-foreground")}
             strokeWidth={isActive ? 2.3 : 1.7}
           />
         </motion.div>
-        <span className={cn("text-[10px] transition-colors", isActive ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
+        <span className={cn("h-3.5 text-[10px] leading-[14px] transition-colors", isActive ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
           {tab.label}
         </span>
       </button>
@@ -67,7 +74,7 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
     <>
       {/* Bottom Navigation Bar — 4 tabs + center FAB */}
       <nav className="absolute bottom-0 left-0 right-0 z-30 bg-card border-t border-border/60 safe-bottom" aria-label="Main navigation">
-        <div className="flex items-center justify-between h-[72px] px-4">
+        <div className="grid h-[72px] grid-cols-5 items-center px-2.5">
           {leftTabs.map(renderTab)}
 
           {/* Center FAB */}
@@ -76,7 +83,7 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
             whileHover={{ scale: 1.06 }}
             whileTap={{ scale: 0.92, rotate: 90 }}
             transition={{ type: 'spring', stiffness: 400, damping: 17 }}
-            className="flex h-[52px] w-[52px] -mt-5 items-center justify-center rounded-full bg-gradient-to-br from-[#7c6ffd] to-[#5b3df5] text-white shadow-fab ring-4 ring-card"
+            className="mx-auto flex h-[52px] w-[52px] -mt-5 items-center justify-center rounded-full bg-gradient-to-br from-[#7c6ffd] to-[#5b3df5] text-white shadow-fab ring-4 ring-card"
             aria-label="Add transaction"
           >
             <Plus className="h-6 w-6" strokeWidth={2.5} />
@@ -87,7 +94,7 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
           {/* More — opens the full "More" hub page */}
           <button
             onClick={() => setActiveTab('more')}
-            className="relative flex flex-col items-center justify-center gap-0.5 w-16 h-full"
+            className="relative grid h-full w-full grid-rows-[24px_14px] content-center justify-items-center gap-0.5"
             aria-current={activeTab === 'more' ? 'page' : undefined}
             aria-label={unreadCount > 0 ? `Open more menu, ${unreadCount} unread notifications` : 'Open more menu'}
           >
@@ -98,10 +105,14 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
                 className="absolute top-2 h-1 w-1 rounded-full bg-[#6d5efc]"
               />
             )}
-            <div className="relative">
-              <motion.div animate={{ y: activeTab === 'more' ? -1 : 0 }} transition={{ type: 'spring', stiffness: 400, damping: 22 }}>
+            <div className="relative flex h-6 w-6 items-center justify-center leading-none">
+              <motion.div
+                animate={{ scale: activeTab === 'more' ? 1.04 : 1 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 22 }}
+                className="flex h-6 w-6 items-center justify-center"
+              >
                 <MoreHorizontal
-                  className={cn('h-[22px] w-[22px] transition-colors', activeTab === 'more' ? 'text-foreground' : 'text-muted-foreground')}
+                  className={cn('block h-[22px] w-[22px] transition-colors', activeTab === 'more' ? 'text-foreground' : 'text-muted-foreground')}
                   strokeWidth={activeTab === 'more' ? 2.3 : 1.7}
                 />
               </motion.div>
@@ -111,7 +122,7 @@ export function BottomNav({ activeTab, setActiveTab, onQuickAddClick }: BottomNa
                 </span>
               )}
             </div>
-            <span className={cn('text-[10px] transition-colors', activeTab === 'more' ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>More</span>
+            <span className={cn('h-3.5 text-[10px] leading-[14px] transition-colors', activeTab === 'more' ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>More</span>
           </button>
         </div>
       </nav>

@@ -15,21 +15,24 @@
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import React, { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, generateUUID } from '@/db/schema'
 import type { PlannedPayment, PlannedPaymentFrequency } from '@/db/schema'
+import type { PlannedPaymentDraft } from '@/services/PlannedPaymentService'
+import { isValidDateKey, isValidTimeKey, localDateKey, localTimeKey } from '@/lib/planned-payment-schedule'
 import { cn, getCurrencySymbol } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft,
-  Hash, Save, Plus, Repeat, CalendarCheck, Zap,
+  Hash, Save, Plus, Repeat, CalendarCheck, Zap, LoaderCircle,
 } from 'lucide-react'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
 import { CategoryIcon } from '@/components/ui/category-icon'
+import { useCategoryItems } from '@/components/modules/custom-categories'
 import {
   BigAmountInput, CalculatorSheet, CategorySheet, PaymentModeSheet,
   FieldRow, SheetTrigger, TagChip, PRIMARY_ACCENTS, SUGGESTED_TAGS,
@@ -39,28 +42,18 @@ type PlannedType = 'expense' | 'income'
 type RecurrenceRule = 'weekly' | 'monthly' | 'yearly'
 
 const plannedSchema = z.object({
-  amount: z.coerce.number().positive('Amount must be positive'),
+  amount: z.union([z.number(), z.string()])
+    .transform(value => Number(value))
+    .pipe(z.number().finite('Enter a valid amount').positive('Amount must be positive')),
   category: z.string().min(1, 'Category required'),
   accountId: z.string().min(1, 'Account required'),
   description: z.string().optional().default(''),
-  date: z.string().min(1, 'Date required'),
-  time: z.string().optional().default(''),
+  date: z.string().refine(isValidDateKey, 'Choose a valid date'),
+  time: z.string().optional().default('').refine(value => !value || isValidTimeKey(value), 'Choose a valid time'),
 })
 
-export interface PlannedPaymentDraft {
-  id?: string
-  type: PlannedType
-  amount: number
-  category: string
-  accountId: string
-  date: string
-  time?: string
-  description: string
-  frequency: PlannedPaymentFrequency
-  recurrenceRule?: RecurrenceRule
-  tags?: string[]
-  autoExecute: boolean
-}
+type PlannedFormInput = z.input<typeof plannedSchema>
+type PlannedFormOutput = z.output<typeof plannedSchema>
 
 interface PlannedPaymentFormProps {
   /** Back / close affordance (top-left arrow). */
@@ -80,27 +73,25 @@ const RECURRENCE_OPTIONS: { key: RecurrenceRule; label: string }[] = [
 
 export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }: PlannedPaymentFormProps) {
   const accounts = useLiveQuery(() => db.accounts.toArray()) || []
-
-  const getCurrentTime = () => {
-    const now = new Date()
-    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  }
+  const { expenseItems, incomeItems } = useCategoryItems()
 
   const [primary, setPrimary] = useState<PlannedType>(initial?.type ?? 'expense')
   const [frequency, setFrequency] = useState<PlannedPaymentFrequency>(initial?.frequency ?? 'one-time')
   const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule>(initial?.recurrenceRule ?? 'monthly')
   const [tags, setTags] = useState<string[]>(initial?.tags ?? [])
   const [autoExecute, setAutoExecute] = useState<boolean>(initial?.autoExecute ?? true)
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
 
-  const form = useForm<z.infer<typeof plannedSchema>>({
-    resolver: zodResolver(plannedSchema),
+  const form = useForm<PlannedFormInput, unknown, PlannedFormOutput>({
+    resolver: zodResolver(plannedSchema) as Resolver<PlannedFormInput, unknown, PlannedFormOutput>,
     defaultValues: {
-      amount: (initial?.amount ?? '') as any,
+      amount: initial?.amount ?? '',
       category: initial?.category ?? '',
       accountId: initial?.accountId ?? '',
       description: initial?.description ?? '',
-      date: initial?.date ?? new Date().toISOString().split('T')[0],
-      time: initial?.time ?? getCurrentTime(),
+      date: initial?.date ?? localDateKey(tomorrow),
+      time: initial?.time ?? localTimeKey(),
     },
   })
 
@@ -110,9 +101,10 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
   const [calcOpen, setCalcOpen] = useState(false)
   const [categorySheetOpen, setCategorySheetOpen] = useState(false)
   const [paymentSheetOpen, setPaymentSheetOpen] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   // Tags
-  const dbTags = useLiveQuery(() => db.tags.toArray()) || []
+  const dbTags = useLiveQuery(() => db.tags.toArray())
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState('')
   const [tagToDelete, setTagToDelete] = useState<string | null>(null)
@@ -125,7 +117,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
       if (!names.has(key)) { names.add(key); out.push(name) }
     }
     SUGGESTED_TAGS.forEach(push)
-    dbTags.forEach(t => push(t.name))
+    if (dbTags) dbTags.forEach(t => push(t.name))
     tags.forEach(push)
     return out
   }, [dbTags, tags])
@@ -146,7 +138,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
     const label = existing ?? name
     if (!existing) {
       try {
-        await db.tags.add({ id: generateUUID(), name, color: accent.color, createdAt: new Date().toISOString() } as any)
+        await db.tags.add({ id: generateUUID(), name, color: accent.color, createdAt: new Date().toISOString() })
       } catch (err) {
         console.error('Error adding tag:', err)
       }
@@ -158,7 +150,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
 
   const deleteTag = async (t: string) => {
     try {
-      const match = dbTags.find(x => x.name.toLowerCase() === t.toLowerCase())
+      const match = dbTags?.find(x => x.name.toLowerCase() === t.toLowerCase())
       if (match) await db.tags.delete(match.id)
     } catch (err) {
       console.error('Error deleting tag:', err)
@@ -178,25 +170,53 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
     return `${hr12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`
   }
 
-  const date = form.watch('date') || ''
-  const time = form.watch('time') || ''
+  const date = useWatch({ control: form.control, name: 'date' }) || ''
+  const time = useWatch({ control: form.control, name: 'time' }) || ''
+  const amount = useWatch({ control: form.control, name: 'amount' })
+  const category = useWatch({ control: form.control, name: 'category' }) || ''
+  const accountId = useWatch({ control: form.control, name: 'accountId' }) || ''
+  const selectedCategory = (primary === 'income' ? incomeItems : expenseItems).find(
+    item => item.name.toLowerCase() === category.toLowerCase(),
+  )
   const amountError = form.formState.errors.amount?.message as string | undefined
+  const isSaving = form.formState.isSubmitting
 
-  const submit = form.handleSubmit((data) => {
-    onSave({
-      id: initial?.id,
-      type: primary,
-      amount: Number(data.amount),
-      category: data.category,
-      accountId: data.accountId,
-      date: data.date,
-      time: data.time || undefined,
-      description: data.description || '',
-      frequency,
-      recurrenceRule: frequency === 'recurring' ? recurrenceRule : undefined,
-      tags: tags.length ? tags : undefined,
-      autoExecute,
-    })
+  const handlePrimaryChange = (next: PlannedType) => {
+    if (next === primary) return
+    const currentCategory = form.getValues('category')
+    const nextCategories = next === 'income' ? incomeItems : expenseItems
+    if (currentCategory && !nextCategories.some(item => item.name.toLowerCase() === currentCategory.toLowerCase())) {
+      form.setValue('category', '', { shouldValidate: false, shouldDirty: true })
+    }
+    setSaveError(null)
+    setPrimary(next)
+  }
+
+  const submit = form.handleSubmit(async (data) => {
+    setSaveError(null)
+    if (!accounts.some(account => account.id === data.accountId)) {
+      form.setError('accountId', { message: 'Choose an available account' })
+      return
+    }
+
+    try {
+      await onSave({
+        id: initial?.id,
+        type: primary,
+        amount: Number(data.amount),
+        category: data.category,
+        accountId: data.accountId,
+        date: data.date,
+        time: data.time || undefined,
+        description: data.description || '',
+        frequency,
+        recurrenceRule: frequency === 'recurring' ? recurrenceRule : undefined,
+        tags: tags.length ? tags : undefined,
+        autoExecute,
+      })
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save this planned payment.')
+    }
   })
 
   return (
@@ -222,7 +242,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
           size="lg"
           className="mb-6"
           value={primary}
-          onChange={setPrimary}
+          onChange={handlePrimaryChange}
           options={[
             { value: 'expense' as PlannedType, label: 'Expense', color: '#f59e0b' },
             { value: 'income' as PlannedType, label: 'Income', color: '#22c55e' },
@@ -247,8 +267,8 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
           <div className="flex-1">
             <p className="text-[12px] text-muted-foreground mb-0.5">Amount</p>
             <BigAmountInput
-              value={form.watch('amount') || ''}
-              onChange={(v) => form.setValue('amount', v as any, { shouldValidate: true })}
+              value={amount || ''}
+              onChange={(value) => form.setValue('amount', value, { shouldValidate: true })}
             />
             {amountError && <p className="text-[12px] text-destructive mt-1">{amountError}</p>}
           </div>
@@ -266,9 +286,17 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
         <FieldRow icon={primary === 'income' ? Wallet : Utensils} accent={accent.color} label="Category" error={form.formState.errors.category?.message as string}>
           <SheetTrigger
             placeholder="Select category"
-            value={form.watch('category')}
-            icon={form.watch('category')
-              ? <CategoryIcon name={form.watch('category')} type={primary} size={24} iconSize={13} />
+            value={category}
+            icon={category
+              ? <CategoryIcon
+                  name={category}
+                  type={primary}
+                  isCustom={selectedCategory?.isCustom}
+                  icon={selectedCategory?.icon}
+                  color={selectedCategory?.color}
+                  size={24}
+                  iconSize={13}
+                />
               : undefined}
             onClick={() => setCategorySheetOpen(true)}
           />
@@ -276,7 +304,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
         <FieldRow icon={Wallet} accent={accent.color} label="Account" error={form.formState.errors.accountId?.message as string}>
           <SheetTrigger
             placeholder="Select account"
-            value={accounts.find((a: any) => a.id === form.watch('accountId'))?.name}
+            value={accounts.find(account => account.id === accountId)?.name}
             onClick={() => setPaymentSheetOpen(true)}
           />
         </FieldRow>
@@ -420,6 +448,12 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
           <p className="pl-8 mt-2 text-[11px] text-muted-foreground/70">Tap to select · long-press a label to delete</p>
         </div>
 
+        {saveError && (
+          <p role="alert" className="rounded-2xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-[12px] font-medium text-destructive">
+            {saveError}
+          </p>
+        )}
+
         {/* Delete-tag confirmation */}
         {tagToDelete && (
           <motion.div
@@ -456,10 +490,11 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
       <button
         type="button"
         onClick={submit}
-        className="absolute bottom-6 right-6 w-14 h-14 rounded-full bg-foreground text-background flex items-center justify-center shadow-xl active:scale-95 transition-transform"
-        aria-label="Save planned payment"
+        disabled={isSaving}
+        className="absolute bottom-6 right-6 w-14 h-14 rounded-full bg-foreground text-background flex items-center justify-center shadow-xl active:scale-95 transition-transform disabled:cursor-wait disabled:opacity-65"
+        aria-label={isSaving ? 'Saving planned payment' : 'Save planned payment'}
       >
-        <Save className="w-6 h-6" />
+        {isSaving ? <LoaderCircle className="w-6 h-6 animate-spin" /> : <Save className="w-6 h-6" />}
       </button>
 
       {/* Pickers / sheets — reused from the add-transaction flow */}
@@ -479,14 +514,14 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
       />
       <CalculatorSheet
         open={calcOpen}
-        initialValue={String(form.watch('amount') || '')}
+        initialValue={String(amount || '')}
         onCancel={() => setCalcOpen(false)}
-        onDone={(value) => { form.setValue('amount', value as any, { shouldValidate: true }); setCalcOpen(false) }}
+        onDone={(value) => { form.setValue('amount', value, { shouldValidate: true }); setCalcOpen(false) }}
       />
       <CategorySheet
         open={categorySheetOpen}
         type={primary}
-        value={form.watch('category') || ''}
+        value={category}
         onClose={() => setCategorySheetOpen(false)}
         onSelect={(v) => { form.setValue('category', v, { shouldValidate: true }); setCategorySheetOpen(false) }}
       />
@@ -494,7 +529,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
         open={paymentSheetOpen}
         title="Select account"
         accounts={accounts}
-        value={form.watch('accountId') || ''}
+        value={accountId}
         onClose={() => setPaymentSheetOpen(false)}
         onSelect={(v) => { form.setValue('accountId', v, { shouldValidate: true }); setPaymentSheetOpen(false) }}
         onManage={() => { setPaymentSheetOpen(false); onNavigateToTab?.('accounts') }}

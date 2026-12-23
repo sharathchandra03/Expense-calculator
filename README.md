@@ -22,7 +22,7 @@ npm run dev
 - 🎓 **Onboarding**: Interactive 6-step tutorial for new users
 
 ### Technical Features
-- ✅ 100% local storage (IndexedDB)
+- ✅ Local-first storage (IndexedDB) with optional cloud sync
 - ✅ Offline-first functionality
 - ✅ Mobile-optimized (375px+)
 - ✅ Responsive design
@@ -80,9 +80,9 @@ src/
 
 ## 🔐 Privacy
 
-- ✅ 100% local storage
+- ✅ Local by default; cloud sync is opt-in
 - ✅ No cloud required
-- ✅ No authentication
+- ✅ No authentication required for local use
 - ✅ Full data control
 - ✅ Export/import available
 
@@ -165,23 +165,26 @@ npm run lint         # Check code quality
 2. Update profile, currency, theme
 3. Export/import data if needed
 
-## ✅ Quality
+## Quality checks
 
-- TypeScript: Zero errors
-- Build: Passing
-- Mobile: Optimized
-- Responsive: Yes
+```bash
+npx tsc --noEmit
+npm test
+npm run build
+```
 
-## 🎉 Status
+The repository has pre-existing lint debt; see `docs/product-strategy/implementation-report.md` for the current validation result.
 
-**✅ Production Ready**
+## Status
 
-- All features implemented
-- Mobile optimized
-- Well documented
-- Ready to deploy
+**Active beta / commercial foundation in progress**
+
+- Core local finance workflows are implemented.
+- Live Account Aggregator adapters still require provider onboarding.
+- Billing is rollout-disabled by default and must pass test-mode configuration before activation.
+- Product audit and roadmap: `docs/product-strategy/`.
 
 ---
 
-**Version**: 1.0.0  
-**Updated**: July 6, 2026
+**Version**: 0.1.0  
+**Audit updated**: December 23, 2026

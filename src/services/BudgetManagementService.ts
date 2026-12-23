@@ -167,10 +167,11 @@ export class BudgetManagementService {
   /**
    * Resolve the list of categories a budget tracks.
    * Multi-category budgets store them in `categories`; legacy budgets fall back
-   * to the single `category` field. Empty means "all categories".
+   * to the single `category` field. An explicit empty array tracks no category,
+   * which prevents a removed last category from silently turning into "all".
    */
   static getBudgetCategories(budget: Budget): string[] {
-    if (Array.isArray(budget.categories) && budget.categories.length > 0) {
+    if (Array.isArray(budget.categories)) {
       return budget.categories
     }
     return budget.category ? [budget.category] : []
@@ -178,8 +179,8 @@ export class BudgetManagementService {
 
   /**
    * Total expense spend for a budget within [start, end), summed across every
-   * category the budget tracks. If the budget tracks no specific categories it
-   * counts ALL expenses in the window (an overall budget).
+   * category the budget tracks. Legacy budgets with neither a category nor a
+   * `categories` array count all expenses; an explicit empty array counts none.
    */
   static calculateBudgetSpend(
     transactions: Transaction[],
@@ -188,6 +189,8 @@ export class BudgetManagementService {
     endDate: string
   ): number {
     const cats = this.getBudgetCategories(budget).map(c => c.toLowerCase())
+    const tracksAll = !Array.isArray(budget.categories) && !budget.category
+    if (!tracksAll && cats.length === 0) return 0
     const start = new Date(this.getTrackingStart(budget, startDate) + 'T00:00:00')
     const end = new Date(endDate + 'T00:00:00')
     return transactions
@@ -195,7 +198,7 @@ export class BudgetManagementService {
         if (tx.type !== 'expense') return false
         const txDate = new Date(tx.date + 'T00:00:00')
         if (txDate < start || txDate >= end) return false
-        return cats.length === 0 || cats.includes(tx.category.toLowerCase())
+        return tracksAll || cats.includes(tx.category.toLowerCase())
       })
       .reduce((sum, tx) => sum + tx.amount, 0)
   }

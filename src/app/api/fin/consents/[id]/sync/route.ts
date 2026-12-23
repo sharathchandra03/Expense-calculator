@@ -3,6 +3,8 @@ import { getProvider } from '@/lib/fin/providers/registry'
 import { fail, guard, json, serverError } from '@/lib/fin/server/http'
 import { refreshConsent, toPublic } from '@/lib/fin/server/consents'
 import { getConsentStore } from '@/lib/fin/server/store'
+import { consumeEntitlementUsage, refundEntitlementUsage, requireEntitlement } from '@/lib/billing/server/entitlements'
+import { entitlementFailure } from '@/lib/billing/server/http'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -40,6 +42,15 @@ export async function POST(req: Request, { params }: Ctx) {
       return fail(409, `consent_${rec.status}`, msg[rec.status] ?? 'Consent is not active.')
     }
 
+    let usagePeriodKey: string | undefined
+    try {
+      await requireEntitlement(g.user.id, 'bank_sync')
+      const usage = await consumeEntitlementUsage(g.user.id, 'bank_sync_runs')
+      usagePeriodKey = usage.periodKey
+    } catch (error) {
+      return entitlementFailure(error) ?? serverError('consents:sync-entitlement', error)
+    }
+
     await store.update(g.user.id, id, { lastSyncState: 'syncing' })
     const requestedFrom = parsed.data.from ? Date.parse(parsed.data.from) : Date.parse(rec.dataFrom)
     const from = new Date(Math.max(requestedFrom, Date.parse(rec.dataFrom)))
@@ -57,6 +68,9 @@ export async function POST(req: Request, { params }: Ctx) {
       await store.audit(g.user.id, id, 'synced', `accounts=${data.accounts.length} txns=${data.transactions.length}`)
       return json({ consent: done ? toPublic(done) : null, data, window: { from: from.toISOString(), to: to.toISOString() } })
     } catch (e) {
+      if (usagePeriodKey) {
+        await refundEntitlementUsage(g.user.id, 'bank_sync_runs', usagePeriodKey).catch(() => undefined)
+      }
       const reason = e instanceof Error ? e.message : 'unknown error'
       console.error('[fin:sync]', reason)
       await store.update(g.user.id, id, { lastSyncState: 'failed', lastError: 'Provider data fetch failed' })

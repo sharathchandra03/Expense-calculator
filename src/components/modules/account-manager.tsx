@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/toast-notification'
 import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
+import { AccountBalanceService, cardOutstanding, ownMoney, totalCardDues } from '@/services/AccountBalanceService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ */
@@ -108,13 +109,14 @@ export function AccountManager() {
   // ---- Summary ----
   // Available Balance: everything that is cash-like (not credit cards).
   // Available Credit: remaining credit on cards (creditLimit - usage).
-  const availableBalance = safeAccounts
-    .filter((a) => a.type !== 'card')
-    .reduce((sum, a) => sum + (a.balance || 0), 0)
-
+  const availableBalance = ownMoney(safeAccounts)
+  const cardDues = totalCardDues(safeAccounts)
   const availableCredit = safeAccounts
     .filter((a) => a.type === 'card')
     .reduce((sum, a) => sum + Math.max(0, a.balance || 0), 0)
+  const hasCards = safeAccounts.some(a => a.type === 'card')
+  // Pay-bill shortcut: opens the transfer sheet with the card as destination.
+  const [payCard, setPayCard] = useState<Account | null>(null)
 
   // ---- Group accounts by type ----
   const groups = React.useMemo(() => {
@@ -186,20 +188,26 @@ export function AccountManager() {
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 gap-3 mt-4">
+      <div className={cn('grid gap-3 mt-4', hasCards ? 'grid-cols-2' : 'grid-cols-1')}>
         <div className="rounded-3xl bg-secondary/60 border border-border/50 p-4">
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            Available Balance <Info className="w-3 h-3" />
-          </div>
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">Your money</div>
           <p className="text-lg sm:text-xl font-bold mt-1 break-all">{maskedValue(availableBalance)}</p>
+          <p className="mt-0.5 text-[10.5px] text-muted-foreground">Cash, bank and wallets</p>
         </div>
-        <div className="rounded-3xl bg-secondary/60 border border-border/50 p-4">
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            Available Credit <Info className="w-3 h-3" />
+        {hasCards && (
+          <div className="rounded-3xl bg-secondary/60 border border-border/50 p-4">
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">Card dues</div>
+            <p className={cn('text-lg sm:text-xl font-bold mt-1 break-all', cardDues > 0 && 'text-red-500')}>{maskedValue(cardDues)}</p>
+            <p className="mt-0.5 text-[10.5px] text-muted-foreground">{maskedValue(availableCredit)} credit left</p>
           </div>
-          <p className="text-lg sm:text-xl font-bold mt-1 break-all">{maskedValue(availableCredit)}</p>
-        </div>
+        )}
       </div>
+      {hasCards && cardDues > 0 && (
+        <p className="mt-2 rounded-2xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
+          Card spending already counts as an expense in the month you swiped. Paying the bill is a transfer from your bank to the card, so it isn&apos;t counted again.
+          {showBalance ? ` After paying, you'd have ${formatCurrency(availableBalance - cardDues)} left.` : ''}
+        </p>
+      )}
 
       {/* Transfer shortcut */}
       {safeAccounts.length >= 2 && (
@@ -224,16 +232,16 @@ export function AccountManager() {
               </div>
               <div className="space-y-2">
                 {items.map((account) => (
+                  <div key={account.id} className="overflow-hidden rounded-2xl bg-secondary/50 border border-border/50">
                   <button
-                    key={account.id}
                     onClick={() => openEdit(account)}
-                    className="w-full flex items-center justify-between gap-3 rounded-2xl bg-secondary/50 border border-border/50 px-4 py-4 text-left hover:bg-secondary/70 transition-colors"
+                    className="w-full flex items-center justify-between gap-3 px-4 py-4 text-left hover:bg-secondary/70 transition-colors"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold truncate">{account.name}</p>
                       {account.type === 'card' && account.creditLimit ? (
                         <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Limit {maskedValue(account.creditLimit)}
+                          Owed {maskedValue(cardOutstanding(account))} · Limit {maskedValue(account.creditLimit)}
                         </p>
                       ) : account.paymentModes && account.paymentModes.length > 0 ? (
                         <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
@@ -242,12 +250,24 @@ export function AccountManager() {
                       ) : null}
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className={cn('text-sm font-bold', account.balance < 0 ? 'text-red-500' : 'text-foreground')}>
-                        {maskedValue(account.balance)}
+                      <span className="flex flex-col items-end">
+                        <span className={cn('text-sm font-bold', account.balance < 0 ? 'text-red-500' : 'text-foreground')}>
+                          {maskedValue(account.balance)}
+                        </span>
+                        {account.type === 'card' && <span className="text-[10px] text-muted-foreground">available</span>}
                       </span>
                       <ChevronRight className="w-4 h-4 text-muted-foreground" />
                     </div>
                   </button>
+                  {account.type === 'card' && cardOutstanding(account) > 0 && (
+                    <button
+                      onClick={() => setPayCard(account)}
+                      className="flex h-10 w-full items-center justify-center gap-1.5 border-t border-border/50 text-[12px] font-semibold text-primary hover:bg-secondary/70"
+                    >
+                      <CreditCard className="h-3.5 w-3.5" /> Pay bill {showBalance ? `(${formatCurrency(cardOutstanding(account))})` : ''}
+                    </button>
+                  )}
+                  </div>
                 ))}
               </div>
             </div>
@@ -281,11 +301,12 @@ export function AccountManager() {
 
       {/* Transfer sheet */}
       <AnimatePresence>
-        {transferOpen && (
+        {(transferOpen || payCard) && (
           <TransferSheet
             key="transfer-sheet"
             accounts={safeAccounts}
-            onClose={() => setTransferOpen(false)}
+            payCard={payCard}
+            onClose={() => { setTransferOpen(false); setPayCard(null) }}
           />
         )}
       </AnimatePresence>
@@ -384,6 +405,12 @@ export function AddAccountSheet({
   const [name, setName] = useState(existing?.name ?? '')
   const [balance, setBalance] = useState<string>(existing?.balance ? String(existing.balance) : '')
   const [creditLimit, setCreditLimit] = useState<string>(existing?.creditLimit ? String(existing.creditLimit) : '')
+  // What's owed on the card right now (limit − available credit).
+  const [owed, setOwed] = useState<string>(() => {
+    if (existing?.type !== 'card') return ''
+    const o = Math.max(0, (existing.creditLimit ?? 0) - (existing.balance || 0))
+    return o ? String(Math.round(o * 100) / 100) : ''
+  })
   const [billingDay, setBillingDay] = useState<number>(existing?.billingCycleDay ?? 1)
   const [dueDay, setDueDay] = useState<number>(existing?.paymentDueDay ?? 15)
   const [paymentModes, setPaymentModes] = useState<PaymentMode[]>(existing?.paymentModes ?? [])
@@ -409,16 +436,20 @@ export function AddAccountSheet({
     }
 
     const type: Account['type'] = kind === 'card' ? 'card' : kind === 'wallet' ? 'wallet' : 'bank'
+    // Cards store AVAILABLE credit in `balance`: limit − what you owe now.
+    const limitNum = parseFloat(creditLimit || '0')
+    const owedNum = parseFloat(owed || '0')
+    if (kind === 'card' && (isNaN(limitNum) || limitNum <= 0)) {
+      showToast('Enter the card\'s credit limit', 'error')
+      return
+    }
     const bal = kind === 'card'
-      ? parseFloat(creditLimit || '0') // available limit uses balance field
+      ? limitNum - (isNaN(owedNum) ? 0 : owedNum)
       : parseFloat(balance || '0')
     const safeBal = isNaN(bal) ? 0 : bal
-
     const payload: Partial<Account> = {
       name: trimmed,
       type,
-      balance: safeBal,
-      balanceHistory: appendHistory(existing, safeBal),
     }
 
     if (kind === 'card') {
@@ -442,12 +473,21 @@ export function AddAccountSheet({
     try {
       if (editingId) {
         await db.accounts.update(editingId, payload)
-        await syncAccountToAsset(trimmed, safeBal)
+        // Only touch the balance if the user changed it; this moves the opening
+        // balance so all past and future transactions keep adding up.
+        if (!existing || Math.abs((existing.balance || 0) - safeBal) > 0.004) {
+          await AccountBalanceService.setBalance(editingId, safeBal)
+        } else {
+          await syncAccountToAsset(trimmed, safeBal)
+        }
       } else {
         const newId = generateUUID()
         await db.accounts.add({
           ...(payload as Omit<Account, 'id'>),
           id: newId,
+          balance: safeBal,
+          openingBalance: safeBal,
+          balanceHistory: appendHistory(undefined, safeBal),
         })
         onCreated?.(newId)
       }
@@ -490,15 +530,22 @@ export function AddAccountSheet({
       {kind === 'card' ? (
         <div className="mt-5 space-y-5">
           <LabeledAmount
-            label="Current Available Limit"
-            value={creditLimit}
-            onChange={setCreditLimit}
-          />
-          <LabeledAmount
             label="Total Credit Limit"
             value={creditLimit}
             onChange={setCreditLimit}
           />
+          <LabeledAmount
+            label="Amount owed right now"
+            value={owed}
+            onChange={setOwed}
+          />
+          <p className="-mt-2 text-[11.5px] leading-snug text-muted-foreground">
+            Available credit:{' '}
+            <span className="font-semibold text-foreground">
+              {formatCurrency(Math.max(0, (parseFloat(creditLimit || '0') || 0) - (parseFloat(owed || '0') || 0)))}
+            </span>
+            . Purchases on this card count as expenses when you make them; your bank balance only changes when you pay the bill.
+          </p>
           <div className="grid grid-cols-2 gap-4">
             <DayField
               label="Billing Cycle Start Date"
@@ -662,86 +709,100 @@ function AddPaymentModeSheet({
 function TransferSheet({
   accounts,
   onClose,
+  payCard,
 }: {
   accounts: Account[]
   onClose: () => void
+  /** When set, the sheet is a "Pay card bill" flow into this card. */
+  payCard?: Account | null
 }) {
   const { showToast } = useToast()
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [amount, setAmount] = useState('')
+  const fundingDefault = accounts.find(a => a.type === 'bank')?.id ?? accounts.find(a => a.type !== 'card')?.id ?? ''
+  const [from, setFrom] = useState(payCard ? fundingDefault : '')
+  const [to, setTo] = useState(payCard?.id ?? '')
+  const [amount, setAmount] = useState(payCard ? String(Math.round(cardOutstanding(payCard) * 100) / 100) : '')
+  const [saving, setSaving] = useState(false)
 
-  const appendHistory = (acc: Account, bal: number) => {
-    const history = Array.isArray(acc.balanceHistory) ? [...acc.balanceHistory] : []
-    const t = todayStr()
-    const idx = history.findIndex((h) => h.date === t)
-    if (idx >= 0) history[idx] = { date: t, balance: bal }
-    else history.push({ date: t, balance: bal })
-    return history
-  }
+  const toAcc = accounts.find((a) => a.id === to)
+  const fromAcc = accounts.find((a) => a.id === from)
+  const isBill = toAcc?.type === 'card'
 
   const handleTransfer = async () => {
     const amt = parseFloat(amount || '0')
-    if (!from || !to || from === to || isNaN(amt) || amt <= 0) {
+    if (!fromAcc || !toAcc || from === to || isNaN(amt) || amt <= 0) {
       showToast('Pick two different accounts and a valid amount', 'error')
       return
     }
-    const fromAcc = accounts.find((a) => a.id === from)
-    const toAcc = accounts.find((a) => a.id === to)
-    if (!fromAcc || !toAcc) return
-    if (fromAcc.balance < amt) {
-      showToast('Insufficient balance in the source account', 'error')
+    if (fromAcc.type !== 'card' && fromAcc.balance < amt) {
+      showToast(`${fromAcc.name} only has ${formatCurrency(fromAcc.balance)}`, 'error')
       return
     }
-    const newFrom = fromAcc.balance - amt
-    const newTo = toAcc.balance + amt
+    setSaving(true)
     try {
-      await db.transaction('rw', [db.accounts, db.assets, db.systemLogs], async () => {
-        await db.accounts.update(fromAcc.id, { balance: newFrom, balanceHistory: appendHistory(fromAcc, newFrom) })
-        await db.accounts.update(toAcc.id, { balance: newTo, balanceHistory: appendHistory(toAcc, newTo) })
-        await syncAccountToAsset(fromAcc.name, newFrom)
-        await syncAccountToAsset(toAcc.name, newTo)
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'system',
-          description: `Transfer of ${formatCurrency(amt)} from ${fromAcc.name} to ${toAcc.name}`,
-          amount: amt,
-        })
+      const date = todayStr()
+      const time = new Date().toTimeString().slice(0, 5)
+      const note = isBill ? `${toAcc.name} bill payment` : `Transfer ${fromAcc.name} → ${toAcc.name}`
+      // A transfer is two linked legs with category "Transfer": it moves money
+      // between your own accounts and is never counted as income or spending.
+      await db.transaction('rw', [db.transactions, db.systemLogs], async () => {
+        await db.transactions.add({ id: generateUUID(), date, time, type: 'expense', category: 'Transfer', amount: amt, accountId: fromAcc.id, description: note, isRecurring: false })
+        await db.transactions.add({ id: generateUUID(), date, time, type: 'income', category: 'Transfer', amount: amt, accountId: toAcc.id, description: note, isRecurring: false })
+        await db.systemLogs.add({ id: generateUUID(), timestamp: new Date().toISOString(), type: 'transaction', description: note + ` (${formatCurrency(amt)})`, amount: amt })
       })
+      await AccountBalanceService.recompute()
+      showToast(isBill ? 'Card bill paid' : 'Transfer saved', 'success')
       onClose()
     } catch (err) {
       console.error('Transfer failed:', err)
       showToast('Transfer failed', 'error')
+      setSaving(false)
     }
   }
 
+  const label = (a: Account) =>
+    a.type === 'card' ? `${a.name} (owed ${formatCurrency(cardOutstanding(a))})` : `${a.name} (${formatCurrency(a.balance)})`
+
   return (
-    <BottomSheet title="Transfer money" onClose={onClose}>
+    <BottomSheet title={isBill ? 'Pay card bill' : 'Transfer money'} onClose={onClose}>
       <div className="space-y-4">
         <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">From</label>
+          <label className="text-xs font-semibold text-muted-foreground uppercase">{isBill ? 'Pay from' : 'From'}</label>
           <Select value={from} onChange={(e) => setFrom(e.target.value)} className="mt-2">
             <option value="">Select account</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>{a.name} — {formatCurrency(a.balance)}</option>
+            {accounts.filter(a => !isBill || a.type !== 'card').map((a) => (
+              <option key={a.id} value={a.id}>{label(a)}</option>
             ))}
           </Select>
         </div>
         <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">To</label>
+          <label className="text-xs font-semibold text-muted-foreground uppercase">{isBill ? 'Card' : 'To'}</label>
           <Select value={to} onChange={(e) => setTo(e.target.value)} className="mt-2">
             <option value="">Select account</option>
             {accounts.filter((a) => a.id !== from).map((a) => (
-              <option key={a.id} value={a.id}>{a.name} — {formatCurrency(a.balance)}</option>
+              <option key={a.id} value={a.id}>{label(a)}</option>
             ))}
           </Select>
         </div>
         <LabeledAmount label="Amount" value={amount} onChange={setAmount} />
+        {isBill && toAcc && (
+          <div className="flex flex-wrap gap-2">
+            {[{ l: 'Full due', v: cardOutstanding(toAcc) }, { l: 'Half', v: cardOutstanding(toAcc) / 2 }].map(o => (
+              <button key={o.l} type="button" onClick={() => setAmount(String(Math.round(o.v * 100) / 100))}
+                className="h-8 rounded-full border border-border px-3 text-[12px] font-semibold text-foreground hover:bg-secondary">
+                {o.l} · {formatCurrency(o.v)}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="rounded-2xl bg-secondary/60 px-3 py-2.5 text-[11.5px] leading-snug text-muted-foreground">
+          {isBill
+            ? 'Recorded as a transfer: your bank balance goes down and the card due goes down by the same amount. It is not counted as a new expense, because the purchases were already counted when you made them.'
+            : 'Recorded as a transfer between your own accounts. It appears in Transactions but is not counted as income or spending.'}
+        </p>
       </div>
-      <div className="mt-8 flex justify-end">
-        <Button onClick={handleTransfer} size="pill" className="px-8">
-          <ArrowLeftRight className="w-4 h-4" /> Transfer
+      <div className="mt-6 flex justify-end">
+        <Button onClick={handleTransfer} size="pill" className="px-8" disabled={saving}>
+          {isBill ? <CreditCard className="w-4 h-4" /> : <ArrowLeftRight className="w-4 h-4" />} {isBill ? 'Pay bill' : 'Transfer'}
         </Button>
       </div>
     </BottomSheet>

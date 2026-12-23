@@ -3,7 +3,7 @@
  * Manages investment portfolio tracking and analysis
  */
 
-import { Investment } from '@/db/schema'
+import { generateUUID, type Investment, type Transaction } from '@/db/schema'
 import { formatCurrency } from '@/lib/utils'
 
 export interface PortfolioAnalysis {
@@ -24,6 +24,39 @@ export interface PortfolioAnalysis {
 }
 
 export class InvestmentTrackingService {
+  /** Infer a useful holding type from the expense description. */
+  static inferType(description: string): Investment['type'] {
+    const text = description.toLowerCase()
+    if (/\b(bitcoin|btc|ethereum|eth|crypto|coin)\b/.test(text)) return 'crypto'
+    if (/\betf\b/.test(text)) return 'etf'
+    if (/\b(gold|sovereign gold|sgb)\b/.test(text)) return 'gold'
+    if (/\b(real estate|property|plot|land)\b/.test(text)) return 'real_estate'
+    if (/\b(mutual|fund|sip|index|nifty|sensex)\b/.test(text)) return 'mutual_fund'
+    return 'stock'
+  }
+
+  /**
+   * Create a portfolio holding from an expense without moving money again.
+   * One unit represents the original purchase, and its initial current value
+   * equals the expense until the user records a later valuation.
+   */
+  static fromExpense(transaction: Transaction): Investment {
+    const name = transaction.description?.trim() || 'Investment purchase'
+    return {
+      id: generateUUID(),
+      name,
+      type: this.inferType(name),
+      quantity: 1,
+      buyPrice: transaction.amount,
+      currentPrice: transaction.amount,
+      currentValue: transaction.amount,
+      purchaseDate: transaction.date,
+      accountId: transaction.accountId,
+      transactionId: transaction.id,
+      notes: 'Created from an expense transaction',
+    }
+  }
+
   /**
    * Calculate gain/loss for single investment
    */

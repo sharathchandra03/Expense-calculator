@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import { seedDatabaseIfEmpty } from '@/db/schema'
 import { AppLaunch } from '@/components/layout/app-launch'
+import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { BottomNav, TabType } from '@/components/layout/bottom-nav'
 import { Dashboard } from '@/components/modules/dashboard'
 import { RecurringTransactionService } from '@/services/RecurringTransactionService'
@@ -16,6 +17,8 @@ import { RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { ModuleSkeleton } from '@/components/ui/module-skeleton'
+import { FeatureGate } from '@/components/billing/feature-gate'
+import type { QuickAddPurpose } from '@/components/modules/quick-add-modal'
 
 const LOADING = { loading: () => <ModuleSkeleton /> }
 
@@ -25,7 +28,6 @@ const AssetsTracker = dynamic(() => import('@/components/modules/assets-tracker'
 const Settings = dynamic(() => import('@/components/modules/settings').then(m => ({ default: m.Settings })), { ssr: false, ...LOADING })
 const LendingDashboard = dynamic(() => import('@/components/modules/lending-dashboard').then(m => ({ default: m.LendingDashboard })), { ssr: false, ...LOADING })
 const GlobalSearch = dynamic(() => import('@/components/modules/global-search').then(m => ({ default: m.GlobalSearch })), { ssr: false, ...LOADING })
-const Onboarding = dynamic(() => import('@/components/modules/onboarding').then(m => ({ default: m.Onboarding })), { ssr: false, ...LOADING })
 const QuickAddModal = dynamic(() => import('@/components/modules/quick-add-modal').then(m => ({ default: m.QuickAddModal })), { ssr: false, ...LOADING })
 const BillsManager = dynamic(() => import('@/components/modules/bills-manager').then(m => ({ default: m.BillsManager })), { ssr: false, ...LOADING })
 const BudgetManager = dynamic(() => import('@/components/modules/budget-manager').then(m => ({ default: m.BudgetManager })), { ssr: false, ...LOADING })
@@ -56,19 +58,25 @@ const ConnectAccounts = dynamic(() => import('@/components/modules/connect-accou
 const WalletScreen = dynamic(() => import('@/components/modules/wallet-screen').then(m => ({ default: m.WalletScreen })), { ssr: false, ...LOADING })
 const InsightsScreen = dynamic(() => import('@/components/modules/insights-screen').then(m => ({ default: m.InsightsScreen })), { ssr: false, ...LOADING })
 const Statistics = dynamic(() => import('@/components/modules/statistics').then(m => ({ default: m.Statistics })), { ssr: false, ...LOADING })
+const Billing = dynamic(() => import('@/components/modules/billing').then(m => ({ default: m.Billing })), { ssr: false, ...LOADING })
+const BillingAdmin = dynamic(() => import('@/components/modules/billing-admin').then(m => ({ default: m.BillingAdmin })), { ssr: false, ...LOADING })
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard')
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false)
   const [quickAddMode, setQuickAddMode] = useState<'expense' | 'income' | 'transfer'>('expense')
-  const openQuickAdd = (mode: 'expense' | 'income' | 'transfer' = 'expense') => {
+  const [quickAddPurpose, setQuickAddPurpose] = useState<QuickAddPurpose>('standard')
+  const openQuickAdd = (
+    mode: 'expense' | 'income' | 'transfer' = 'expense',
+    purpose: QuickAddPurpose = 'standard',
+  ) => {
     setQuickAddMode(mode)
+    setQuickAddPurpose(purpose)
     setIsQuickAddOpen(true)
   }
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isBackupOpen, setIsBackupOpen] = useState(false)
   const [backupVersion, setBackupVersion] = useState(0)
-  const [isFirstTime, setIsFirstTime] = useState(true)
   const [dbReady, setDbReady] = useState(false)
   const [launchDone, setLaunchDone] = useState(false)
   const handleLaunchComplete = React.useCallback(() => setLaunchDone(true), [])
@@ -89,13 +97,19 @@ export default function Home() {
   }, [])
 
   // Browser history management for mobile back button
-  const handleTabChange = (tab: TabType) => {
+  const handleTabChange = React.useCallback((tab: TabType) => {
     setActiveTab(tab)
     // Push a new history state so back button navigates within the app
     if (tab !== 'dashboard') {
       window.history.pushState({ tab }, '', `?tab=${tab}`)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    const openBilling = () => handleTabChange('billing')
+    window.addEventListener('pennyflow:navigate-billing', openBilling)
+    return () => window.removeEventListener('pennyflow:navigate-billing', openBilling)
+  }, [handleTabChange])
 
   // Reset the scroll position to the top whenever the active tab changes, so a
   // new screen always opens from its header instead of inheriting the previous
@@ -133,6 +147,39 @@ export default function Home() {
     } catch {}
     FinancialConnectionService.syncDueConnections().catch(() => {})
   }, [])
+  // Account balances are derived (opening balance + transactions). Recompute
+  // whenever any transaction is added, edited or deleted, from any screen.
+  useEffect(() => {
+    if (!dbReady) return
+    return AccountBalanceService.watch()
+  }, [dbReady])
+
+  // Keep auto-log accurate while the app remains open. The processor honours
+  // each plan's local date and time, coalesces overlapping calls, and is safe to
+  // rerun because the plan advance and transaction commit atomically.
+  useEffect(() => {
+    if (!dbReady) return
+
+    const processPlanned = () => {
+      void PlannedPaymentService.processDue().catch(error => {
+        console.error('[planned payments] Background processing failed:', error)
+      })
+    }
+    const processWhenVisible = () => {
+      if (document.visibilityState === 'visible') processPlanned()
+    }
+
+    processPlanned()
+    const timer = window.setInterval(processPlanned, 30_000)
+    window.addEventListener('focus', processPlanned)
+    document.addEventListener('visibilitychange', processWhenVisible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', processPlanned)
+      document.removeEventListener('visibilitychange', processWhenVisible)
+    }
+  }, [dbReady])
+
   // Seed database on mount
   useEffect(() => {
     async function initDB() {
@@ -165,11 +212,8 @@ export default function Home() {
     }
     initDB()
 
-    // Check if first time
-    const hasSeenOnboarding = localStorage.getItem('finance-os-onboarding-done')
-    if (hasSeenOnboarding) {
-      setIsFirstTime(false)
-    }
+    // The branded launch animation is the only intro; the old tutorial dialog is retired.
+    try { localStorage.setItem('finance-os-onboarding-done', 'true') } catch {}
 
     // Handle PWA shortcut / App Shortcut URL params
     const urlParams = new URLSearchParams(window.location.search)
@@ -259,7 +303,11 @@ export default function Home() {
         case 'wallet':
           return <WalletScreen key="wallet" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={openQuickAdd} onSearch={() => setIsSearchOpen(true)} />
         case 'insights':
-          return <InsightsScreen key="insights" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
+          return (
+            <FeatureGate feature="advanced_insights" onUpgrade={() => handleTabChange('billing')}>
+              <InsightsScreen key="insights" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
+            </FeatureGate>
+          )
         case 'ledger':
           return <TransactionsLedger key="ledger" onNavigateToTab={(tab) => handleTabChange(tab as any)} onQuickAdd={() => openQuickAdd()} />
         case 'accounts':
@@ -267,9 +315,13 @@ export default function Home() {
         case 'analytics':
           return <Analytics key="analytics" onNavigateToTab={(tab) => handleTabChange(tab)} />
         case 'statistics':
-          return <Statistics key="statistics" />
+          return (
+            <FeatureGate feature="advanced_analytics" onUpgrade={() => handleTabChange('billing')}>
+              <Statistics key="statistics" />
+            </FeatureGate>
+          )
         case 'budgets':
-          return <BudgetManager key="budgets" />
+          return <BudgetManager key="budgets" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'bills':
           return <BillsManager key="bills" />
         case 'subscriptions':
@@ -287,14 +339,18 @@ export default function Home() {
         case 'sharedwallets':
           return <SharedWallets key="sharedwallets" />
         case 'investments':
-          return <InvestmentTracker key="investments" />
+          return <InvestmentTracker key="investments" onAddNewInvestment={() => openQuickAdd('expense', 'investment')} />
         case 'lending':
           return <LendingDashboard key="lending" />
         case 'assets':
           return <AssetsTracker key="assets" />
         case 'reports':
           // Reports are now part of Statistics; keep the route for back-compat.
-          return <Statistics key="reports" />
+          return (
+            <FeatureGate feature="advanced_analytics" onUpgrade={() => handleTabChange('billing')}>
+              <Statistics key="reports" />
+            </FeatureGate>
+          )
         case 'notifications':
           return <NotificationsCenter key="notifications" />
         case 'csvimport':
@@ -314,7 +370,7 @@ export default function Home() {
         case 'more':
           return <MorePage key="more" onNavigateToTab={(tab) => handleTabChange(tab)} onBackupClick={() => setIsBackupOpen(true)} backupVersion={backupVersion} />
         case 'dayview':
-          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAddClick={() => openQuickAdd()} />
+          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab)} />
         case 'calendarview':
           return <CalendarViewPage key="calendarview" onNavigateToTab={(tab) => handleTabChange(tab)} />
         case 'customview':
@@ -323,6 +379,10 @@ export default function Home() {
           return <PlannedPayments key="plannedpayments" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
         case 'connect':
           return <ConnectAccounts key="connect" />
+        case 'billing':
+          return <Billing key="billing" onNavigateToTab={handleTabChange} />
+        case 'billingadmin':
+          return <BillingAdmin key="billingadmin" />
         default:
           return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAdd={openQuickAdd} />
       }
@@ -351,7 +411,14 @@ export default function Home() {
       <div className="w-full h-[100dvh] md:h-[860px] md:max-w-[400px] md:rounded-[2.25rem] bg-background text-foreground md:shadow-elevated overflow-hidden relative flex flex-col">
 
         {/* Scrollable content area */}
-        <div ref={scrollRef} className="no-scrollbar flex-1 w-full overflow-y-auto overflow-x-hidden pb-24 bg-background safe-top">
+        {/* layoutScroll: lets framer-motion `layout` items inside account for this
+            container's scroll offset (without it, lists jump while scrolling).
+            overscroll-y-contain: stops iOS from bouncing the whole page at the ends. */}
+        <motion.div
+          ref={scrollRef}
+          layoutScroll
+          className="app-scroll no-scrollbar flex-1 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain pb-24 bg-background safe-top"
+        >
           <AnimatePresence mode="popLayout">
             <motion.div
               key={activeTab}
@@ -366,7 +433,7 @@ export default function Home() {
               </ErrorBoundary>
             </motion.div>
           </AnimatePresence>
-        </div>
+        </motion.div>
 
         {/* Navigation */}
         <BottomNav
@@ -379,8 +446,9 @@ export default function Home() {
         <QuickAddModal
           isOpen={isQuickAddOpen}
           initialMode={quickAddMode}
-          onClose={() => setIsQuickAddOpen(false)}
-          onNavigateToTab={(tab) => { setIsQuickAddOpen(false); handleTabChange(tab as TabType) }}
+          purpose={quickAddPurpose}
+          onClose={() => { setIsQuickAddOpen(false); setQuickAddPurpose('standard') }}
+          onNavigateToTab={(tab) => { setIsQuickAddOpen(false); setQuickAddPurpose('standard'); handleTabChange(tab as TabType) }}
         />
 
         {/* Global Search Dialog */}
@@ -396,11 +464,6 @@ export default function Home() {
           onBackupComplete={() => setBackupVersion(v => v + 1)}
         />
 
-        {/* Onboarding Tutorial */}
-        <Onboarding
-          isFirstTime={isFirstTime && launchDone}
-          onComplete={() => setIsFirstTime(false)}
-        />
 
         {/* Branded cold-launch overlay; stays up until the DB is ready and the intro has played */}
         <AnimatePresence>

@@ -139,6 +139,17 @@
   html, body {
     max-width: 100vw;
     overflow-x: hidden;
+    /* The app scrolls inside its own container; never let iOS rubber-band the
+       whole page, which freezes the inner list until the bounce settles. */
+    overscroll-behavior: none;
+  }
+  /* The shell fills the screen (100dvh), so the document itself never scrolls. */
+  html:has(.app-scroll), html:has(.app-scroll) body {
+    height: 100%;
+    overflow: hidden;
+  }
+  .app-scroll {
+    -webkit-overflow-scrolling: touch;
   }
 
   /* Accessible, on-brand focus ring for keyboard users only */
@@ -249,5 +260,8 @@
 }
 
 /* Subtle press feedback — only for elements without explicit framer-motion whileTap */
-button:not([data-framer-motion]):active, [role="button"]:not([data-framer-motion]):active { transform: scale(0.975); }
+/* Press feedback for compact controls only. Full-width rows/cards don't shrink:
+   shrinking the row under your finger as a scroll starts looks like jitter. */
+button:not([data-framer-motion]):not(.w-full):not([role="switch"]):active,
+[role="button"]:not([data-framer-motion]):not(.w-full):active { transform: scale(0.975); }
 button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, background-color .2s ease, color .2s ease; }
