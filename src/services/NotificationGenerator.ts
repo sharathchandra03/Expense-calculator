@@ -44,14 +44,6 @@ export function dismissNotification(id: string): void {
   } catch {}
 }
 
-export function undismissNotification(id: string): void {
-  if (typeof window === 'undefined') return
-  try {
-    const set = getDismissed()
-    set.delete(id)
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...set]))
-  } catch {}
-}
 
 // How many days ahead of a bill's due date we start reminding.
 const BILL_REMINDER_WINDOW_DAYS = 3

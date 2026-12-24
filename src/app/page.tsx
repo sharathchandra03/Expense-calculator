@@ -22,6 +22,27 @@ import type { QuickAddPurpose } from '@/components/modules/quick-add-modal'
 
 const LOADING = { loading: () => <ModuleSkeleton /> }
 
+// Multitasking: when Android discards the page while the app sits in the
+// background, the next open is a cold load. If the user left less than this long
+// ago, restore the screen they were on and skip the launch animation so it feels
+// like the app was simply resumed.
+const SNAPSHOT_KEY = 'pennyflow-session-snapshot'
+const WARM_RESUME_MS = 30 * 60 * 1000
+const RESTORABLE_TABS = /^[a-z]+$/
+
+function readWarmSnapshot(): { tab: TabType } | null {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY)
+    if (!raw) return null
+    const snap = JSON.parse(raw) as { tab?: string; ts?: number }
+    if (!snap.tab || !snap.ts || !RESTORABLE_TABS.test(snap.tab)) return null
+    if (Date.now() - snap.ts > WARM_RESUME_MS) return null
+    return { tab: snap.tab as TabType }
+  } catch {
+    return null
+  }
+}
+
 // Code-split all secondary modules (loaded on demand)
 const TransactionsLedger = dynamic(() => import('@/components/modules/transactions-ledger').then(m => ({ default: m.TransactionsLedger })), { ssr: false, ...LOADING })
 const AssetsTracker = dynamic(() => import('@/components/modules/assets-tracker').then(m => ({ default: m.AssetsTracker })), { ssr: false, ...LOADING })
@@ -80,6 +101,7 @@ export default function Home() {
   const [dbReady, setDbReady] = useState(false)
   const [launchDone, setLaunchDone] = useState(false)
   const handleLaunchComplete = React.useCallback(() => setLaunchDone(true), [])
+  const activeTabRef = React.useRef<TabType>('dashboard')
   const [isUpdating, setIsUpdating] = useState(false)
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)
   const scrollRef = React.useRef<HTMLDivElement>(null)
@@ -95,6 +117,24 @@ export default function Home() {
     }
     window.addEventListener('unhandledrejection', handle)
     return () => window.removeEventListener('unhandledrejection', handle)
+  }, [])
+
+  useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
+
+  // Remember where the user was whenever the app goes to the background.
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ tab: activeTabRef.current, ts: Date.now() }))
+      } catch {}
+    }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') save() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', save)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', save)
+    }
   }, [])
 
   // Browser history management for mobile back button

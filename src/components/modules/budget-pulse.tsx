@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { animate, motion, useMotionValue, useTransform } from 'framer-motion'
 import { ChevronRight, Flame, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { Amount } from '@/components/ui/amount'

@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Lock, Fingerprint, X, Shield } from 'lucide-react'
+import { Fingerprint, Shield } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const LOCK_PIN_KEY = 'pennyflow-lock-pin-hash'

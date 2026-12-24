@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { motion } from 'framer-motion'
 import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
 import { Heart, Shield, Smartphone, Database, Zap, Wallet, BarChart3, Receipt, Users, Lock, Cloud, Lightbulb, PieChart, Tag, ArrowLeftRight, Github, Linkedin, Globe } from 'lucide-react'

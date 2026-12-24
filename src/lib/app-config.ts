@@ -132,18 +132,5 @@ export function updateAppConfig<K extends keyof AppConfig>(key: K, value: AppCon
   return updated
 }
 
-/** Get a single setting value */
-export function getConfigValue<K extends keyof AppConfig>(key: K): AppConfig[K] {
-  return getAppConfig()[key]
-}
 
-/** Reset all settings to defaults */
-export function resetAppConfig(): AppConfig {
-  saveAppConfig(DEFAULT_CONFIG)
-  return DEFAULT_CONFIG
-}
 
-/** Get default config for reference */
-export function getDefaultConfig(): AppConfig {
-  return { ...DEFAULT_CONFIG }
-}

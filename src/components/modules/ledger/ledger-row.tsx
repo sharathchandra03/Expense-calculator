@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useRef } from 'react'
+import { useRef } from 'react'
 import { animate, motion, useMotionValue, useTransform, type MotionValue, type PanInfo } from 'framer-motion'
 import { ArrowLeftRight, Copy, MoreHorizontal, Paperclip, Repeat, StickyNote, Trash2 } from 'lucide-react'
 import type { Account, CustomCategory } from '@/db/schema'

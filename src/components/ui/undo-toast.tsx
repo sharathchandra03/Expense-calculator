@@ -3,7 +3,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Undo2, X } from 'lucide-react'
-import { cn } from '@/lib/utils'
 
 interface UndoAction {
   id: string

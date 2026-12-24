@@ -1,5 +1,5 @@
 'use client'
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { HelpCircle, Smartphone } from 'lucide-react'
 import { db, type ImportedTransaction } from '@/db/schema'

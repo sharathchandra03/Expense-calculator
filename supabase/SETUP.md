@@ -32,7 +32,9 @@ supabase db push
 This creates, in order: cloud backup tables, support tickets, billing and
 entitlements, financial consents, and the launch-hardening migration
 (`20261224000000_launch_hardening.sql`: atomic cloud backups, account-deletion-safe
-foreign keys, UUID-based admin roles, support rate limiting).
+foreign keys, UUID-based admin roles, support rate limiting), and
+`20261225000000_free_cloud_sync.sql` (cloud backup and restore for all free users), and
+`20261226000000_structured_user_data.sql` (one table per data type, one row per record, keyed by user).
 
 ### Provision administrators (once, by user UUID)
 
@@ -139,7 +141,7 @@ billing and bank-consent routes. Never prefix it with `NEXT_PUBLIC_`.
   restores everything from your `user_data` rows.
 - On first sign-in when you *had* local guest data, it merges (local wins) and
   uploads, so you never lose what you already entered.
-- Row Level Security in `schema.sql` guarantees each user only ever accesses
+- Row Level Security (see `supabase/migrations/`) guarantees each user only ever accesses
   their own rows.
 
 ## Troubleshooting

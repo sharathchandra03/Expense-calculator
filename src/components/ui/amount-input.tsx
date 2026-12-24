@@ -135,9 +135,3 @@ export function AmountInput({
   )
 }
 
-/** Utility: format a number for display (used outside inputs) */
-export function formatIndianAmount(value: number | string): string {
-  const num = typeof value === 'string' ? parseFloat(value) : value
-  if (isNaN(num)) return '0'
-  return formatIndianNumber(Math.abs(num).toFixed(2))
-}

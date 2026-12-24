@@ -21,17 +21,6 @@ type Period = 'week' | 'month' | 'year' | 'all' | 'custom'
 type CatMode = 'spending' | 'income' | 'daily'
 type PayMode = 'spending' | 'income' | 'transfers'
 
-/* Picks a font-size class based on the length of the formatted amount string,
- * so large values (lakhs / crores) shrink to fit instead of overflowing and
- * colliding. Font weight stays constant so thickness looks uniform across sizes. */
-const amountSizeClass = (text: string): string => {
-  const len = text.length
-  if (len <= 10) return 'text-[26px]'
-  if (len <= 12) return 'text-[22px]'
-  if (len <= 14) return 'text-[19px]'
-  if (len <= 16) return 'text-[16px]'
-  return 'text-[14px]'
-}
 
 const toYMD = (d: Date) => {
   const y = d.getFullYear()
@@ -41,7 +30,6 @@ const toYMD = (d: Date) => {
 }
 
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const BREAKDOWN_COLORS = ['#6d5efc', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899']
 
 const startOfWeek = (d: Date) => {
   const x = new Date(d)

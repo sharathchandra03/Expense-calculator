@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion, PanInfo } from 'framer-motion'
 import { AlertCircle, ChevronRight, Lightbulb, Sparkles, Target, TrendingDown, X, type LucideIcon } from 'lucide-react'
 

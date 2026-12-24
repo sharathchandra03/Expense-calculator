@@ -1,9 +1,8 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw, Cloud, LockKeyhole } from 'lucide-react'
-import { useSubscription } from '@/providers/SubscriptionProvider'
+import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw, Cloud } from 'lucide-react'
 import { useAuth } from '@/providers/AuthProvider'
 import { SyncService } from '@/services/SyncService'
 import { DataExportService, recordBackup } from '@/services/DataExportService'
@@ -19,7 +18,6 @@ interface BackupSheetProps {
 
 export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetProps) {
   const { user, isConfigured, signInWithGoogle } = useAuth()
-  const { can } = useSubscription()
   const [step, setStep] = useState<Step>('choose')
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,11 +53,6 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
   const handleCloudBackup = async () => {
     setError(null)
 
-    if (!can('cloud_sync')) {
-      handleClose()
-      window.dispatchEvent(new CustomEvent('pennyflow:navigate-billing'))
-      return
-    }
 
     // Not signed in → launch the Google consent screen. OAuth redirects away;
     // on return the app is signed in and the user can tap again to push.
@@ -156,10 +149,9 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 text-[16px] font-semibold text-foreground">
                         PennyFlow Cloud
-                        {!can('cloud_sync') && <LockKeyhole className="h-3.5 w-3.5 text-amber-500" aria-label="Plus feature" />}
                       </p>
                       <p className="truncate text-[12px] text-muted-foreground">
-                        {!can('cloud_sync') ? 'Plus · compare cloud access' : user ? (user.email ?? 'Signed in') : 'Sign in to back up to the cloud'}
+                        {user ? (user.email ?? 'Signed in') : 'Sign in to back up to the cloud'}
                       </p>
                     </div>
                     <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground" />

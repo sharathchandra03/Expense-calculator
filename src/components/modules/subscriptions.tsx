@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, generateUUID } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'

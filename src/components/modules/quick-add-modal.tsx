@@ -23,12 +23,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { DatePicker } from '@/components/ui/date-picker'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
-import {
-  ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap,
-  X, ChevronRight, Check, Camera, ArrowLeft, Calendar, Clock,
-  Calculator, Utensils, Wallet, AlignLeft, Hash, Paperclip,
-  Save, ArrowLeftRight, Plus, Pencil, Search, CalendarClock, TrendingUp,
-} from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap, X, ChevronRight, Check, ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft, Hash, Paperclip, Save, Plus, Pencil, Search, CalendarClock, TrendingUp } from 'lucide-react'
 import {
   DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES,
   getHiddenDefaults, saveHiddenDefaults, isDefaultHidden,

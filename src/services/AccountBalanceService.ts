@@ -37,11 +37,6 @@ export const ownMoney = (accounts: Account[]) =>
 
 export const totalCardDues = (accounts: Account[]) => accounts.reduce((s, a) => s + cardOutstanding(a), 0)
 
-/**
- * The value an account adds to net worth: money held counts in full, a card
- * counts as minus what you owe on it (its unused limit is not your money).
- */
-export const netWorthValue = (a: Account) => (isCard(a) ? -cardOutstanding(a) : Number(a.balance) || 0)
 
 const isManaged = (a: Account) => !a.linkedAccountId
 const round2 = (n: number) => Math.round(n * 100) / 100

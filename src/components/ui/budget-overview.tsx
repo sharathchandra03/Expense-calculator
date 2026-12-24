@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronDown, Settings2, PieChart, ArrowUpRight, Target } from 'lucide-react'
 import { CurrencyIcon } from '@/components/ui/currency-icon'

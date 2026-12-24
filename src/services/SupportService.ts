@@ -102,16 +102,6 @@ function detectDeviceType(ua: string): string {
   return 'Desktop'
 }
 
-function getUserId(): string | undefined {
-  try {
-    const profile = localStorage.getItem('finance-os-profile')
-    if (profile) {
-      const p = JSON.parse(profile)
-      if (p.email) return p.email
-    }
-  } catch {}
-  return undefined
-}
 
 // ============================================================================
 // TICKET SUBMISSION
@@ -200,16 +190,6 @@ export async function submitSupportTicket(data: SubmitTicketData): Promise<Suppo
 
 const SUPPORT_BUCKET = 'support-attachments'
 
-/** Convert a base64 data URL to a Blob for upload. */
-function dataUrlToBlob(dataUrl: string): Blob {
-  const [meta, b64] = dataUrl.split(',')
-  const mimeMatch = meta.match(/data:([^;]+)/)
-  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream'
-  const binary = atob(b64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return new Blob([bytes], { type: mime })
-}
 
 /**
  * Push a locally-saved ticket to Supabase: upload each screenshot to Storage,
@@ -321,12 +301,6 @@ export async function getUserTickets(): Promise<SupportTicket[]> {
     .toArray()
 }
 
-/**
- * Get a single ticket by ID
- */
-export async function getTicketById(id: string): Promise<SupportTicket | undefined> {
-  return db.supportTickets.get(id)
-}
 
 // ============================================================================
 // ATTACHMENT UTILITIES

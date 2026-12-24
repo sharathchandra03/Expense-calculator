@@ -1,12 +1,4 @@
-import {
-  CATEGORY_REVIEW_THRESHOLD,
-  UNCATEGORISED,
-  type Classification,
-  type ClassificationPreference,
-  type Direction,
-  type MerchantMatch,
-  type TransactionMode,
-} from '../types'
+import { CATEGORY_REVIEW_THRESHOLD, UNCATEGORISED, type Classification, type Direction, type MerchantMatch, type TransactionMode } from '../types'
 import { preferenceKey } from './merchant'
 
 export interface CategorizeInput {
@@ -19,15 +11,6 @@ export interface CategorizeInput {
 /** Past categorisations per counterparty key, built from the user's own history. */
 export type CategoryHistory = Map<string, Map<string, number>>
 
-/**
- * Optional model-based classifier for the transactions rules could not place.
- * Intentionally an interface only: sending bank narrations to a third-party
- * model is a privacy decision (consent purpose, DPA) that must be made
- * explicitly. No vendor is wired in by default.
- */
-export interface AiCategoryClassifier {
-  classify(input: CategorizeInput): Promise<Pick<Classification, 'category' | 'subcategory' | 'confidence'> | null>
-}
 
 interface Rule {
   re: RegExp
@@ -116,7 +99,3 @@ export function classify(
   return review({ category: UNCATEGORISED, confidence: 0, source: 'none' })
 }
 
-/** Convenience for building the prefs map from stored rows. */
-export function prefsToMap(prefs: ClassificationPreference[]): Map<string, string> {
-  return new Map(prefs.map((p) => [p.key, p.category]))
-}

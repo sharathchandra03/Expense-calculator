@@ -1183,12 +1183,3 @@ export async function syncAccountToAsset(accountName: string, newBalance: number
   }
 }
 
-// Synchronize Asset Balance changes to Accounts table
-export async function syncAssetToAccount(assetName: string, newBalance: number) {
-  const matchingAccount = await db.accounts.where('name').equalsIgnoreCase(assetName).first();
-  if (matchingAccount) {
-    await db.accounts.update(matchingAccount.id, {
-      balance: newBalance
-    });
-  }
-}

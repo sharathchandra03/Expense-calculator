@@ -41,9 +41,6 @@ export const supabase: SupabaseClient = createClient(clientUrl, clientKey, {
   },
 })
 
-/** The configured project URL (empty string when unconfigured). */
-export const supabaseProjectUrl = supabaseUrl
-
 /**
  * Verify the configured Supabase project is actually reachable.
  *

@@ -99,6 +99,3 @@ export function cashFlowTransactions(transactions: Transaction[], side: 'income'
   return transactions.filter(transaction => side === 'income' ? isEarnedIncome(transaction) : isConsumption(transaction))
 }
 
-export function isInternalMovement(transaction: Transaction): boolean {
-  return !isEarnedIncome(transaction) && !isConsumption(transaction) && !isRefund(transaction)
-}

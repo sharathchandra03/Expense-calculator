@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import {
   ArrowUpRight, Check, Clock3, Cloud, Crown, History, Landmark, LockKeyhole,
   ReceiptText, RefreshCw, ShieldCheck, Sparkles, X,
@@ -34,7 +34,6 @@ const comparisonFeatures: FeatureKey[] = [
   'basic_analytics',
   'advanced_analytics',
   'advanced_insights',
-  'cloud_sync',
   'advanced_export',
 ]
 
@@ -281,7 +280,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
           </div>
 
           <div className="space-y-2.5">
-            {['cloud_sync', 'advanced_analytics', 'advanced_insights'].map((key) => (
+            {['advanced_analytics', 'advanced_insights', 'advanced_export'].map((key) => (
               <div key={key} className="flex items-center gap-2.5 text-[13px] text-foreground">
                 <Check className="h-4 w-4 text-emerald-500" />
                 {FEATURE_CATALOG[key as FeatureKey].label}

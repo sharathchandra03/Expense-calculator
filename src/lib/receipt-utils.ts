@@ -58,13 +58,3 @@ export async function compressImageToBase64(file: File): Promise<string> {
   })
 }
 
-/**
- * Trigger file input for image selection (camera or gallery)
- */
-export function createFileInput(accept: string = 'image/*'): HTMLInputElement {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = accept
-  input.capture = 'environment'
-  return input
-}

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'

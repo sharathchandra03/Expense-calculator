@@ -18,10 +18,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { BottomSheet } from '@/components/modules/ledger/ledger-ui'
-import {
-  ActionPill, EmptyPanel, Field, HeroIconButton, HeroStat, PersonAvatar, PrimaryButton,
-  ScreenHero, SectionLabel, SoftCard, StatusChip, textInputClass,
-} from '@/components/ui/people-kit'
+import { EmptyPanel, Field, HeroIconButton, HeroStat, PersonAvatar, PrimaryButton, ScreenHero, SoftCard, StatusChip, textInputClass } from '@/components/ui/people-kit'
 import {
   SELF_NAME, SplitError, SplitService, computeBalances, computeShares, historyFor, isSelf, knownPeople, personKey,
   type PersonBalance, type SplitMode,

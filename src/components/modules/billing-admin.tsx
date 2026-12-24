@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, Crown, History, RefreshCw, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react'
 import { FEATURE_CATALOG } from '@/lib/billing/catalog'
 import { FEATURE_KEYS, type FeatureKey } from '@/lib/billing/types'

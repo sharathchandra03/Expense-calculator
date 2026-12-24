@@ -26,7 +26,7 @@ function override(patch: Partial<EntitlementOverrideRecord> = {}): EntitlementOv
   return {
     id: 'override-1',
     userId: 'user-1',
-    featureKey: 'cloud_sync',
+    featureKey: 'advanced_export',
     allowed: true,
     startsAt: '2026-12-01T00:00:00.000Z',
     reason: 'Support grant',
@@ -76,11 +76,14 @@ describe('subscription access windows', () => {
 describe('feature resolution', () => {
   it('keeps the complete core free and locks maintained services', () => {
     expect(resolveFeatureEntitlement({ planCode: 'free', featureKey: 'core_tracking', enforcementEnabled: true, now }).enabled).toBe(true)
-    expect(resolveFeatureEntitlement({ planCode: 'free', featureKey: 'cloud_sync', enforcementEnabled: true, now }).enabled).toBe(false)
+    expect(resolveFeatureEntitlement({ planCode: 'free', featureKey: 'advanced_export', enforcementEnabled: true, now }).enabled).toBe(false)
+  })
+  it('includes cloud sync in the free plan so every user can restore their data', () => {
+    expect(resolveFeatureEntitlement({ planCode: 'free', featureKey: 'cloud_sync', enforcementEnabled: true, now }).enabled).toBe(true)
   })
 
   it('allows rollout access without representing it as a paid plan', () => {
-    const result = resolveFeatureEntitlement({ planCode: 'free', featureKey: 'cloud_sync', enforcementEnabled: false, now })
+    const result = resolveFeatureEntitlement({ planCode: 'free', featureKey: 'advanced_export', enforcementEnabled: false, now })
     expect(result.enabled).toBe(true)
     expect(result.source).toBe('rollout')
   })
@@ -88,7 +91,7 @@ describe('feature resolution', () => {
   it('lets an explicit deny override a paid plan', () => {
     const result = resolveFeatureEntitlement({
       planCode: 'plus',
-      featureKey: 'cloud_sync',
+      featureKey: 'advanced_export',
       enforcementEnabled: true,
       overrides: [override({ allowed: false })],
       now,
@@ -99,11 +102,11 @@ describe('feature resolution', () => {
 
   it('lets a temporary allow override Free and ignores an expired override', () => {
     expect(resolveFeatureEntitlement({
-      planCode: 'free', featureKey: 'cloud_sync', enforcementEnabled: true,
+      planCode: 'free', featureKey: 'advanced_export', enforcementEnabled: true,
       overrides: [override({ endsAt: '2026-12-24T00:00:00.000Z' })], now,
     }).enabled).toBe(true)
     expect(resolveFeatureEntitlement({
-      planCode: 'free', featureKey: 'cloud_sync', enforcementEnabled: true,
+      planCode: 'free', featureKey: 'advanced_export', enforcementEnabled: true,
       overrides: [override({ endsAt: '2026-12-20T00:00:00.000Z' })], now,
     }).enabled).toBe(false)
   })

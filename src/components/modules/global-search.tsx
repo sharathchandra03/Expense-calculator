@@ -1,14 +1,11 @@
 'use client'
 
-import React, { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
-import {
-  Search, X, Zap, TrendingUp, TrendingDown, Heart, Home, Target,
-  Clock, AlertCircle, Sparkles, ArrowRight
-} from 'lucide-react'
+import { Search, X, Zap, TrendingUp, TrendingDown, Heart, Home, Target, Sparkles, ArrowRight } from 'lucide-react'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 interface SearchResult {

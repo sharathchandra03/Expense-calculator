@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { CalendarX2, Flame, Wallet } from 'lucide-react'
 import { Amount } from '@/components/ui/amount'

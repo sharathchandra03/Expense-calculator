@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuth } from '@/providers/AuthProvider'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { SyncService } from '@/services/SyncService'

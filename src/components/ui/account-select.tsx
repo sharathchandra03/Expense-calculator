@@ -1,10 +1,10 @@
 'use client'
 
-import React, { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, generateUUID, type Account } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
-import { ChevronDown, Check, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 const ACCOUNT_TYPES = [

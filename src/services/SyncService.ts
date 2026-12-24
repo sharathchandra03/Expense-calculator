@@ -1,12 +1,6 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { db } from '@/db/schema'
-import {
-  BACKUP_PREFERENCE_KEYS,
-  CLOUD_SYNC_TABLES,
-  USER_CONTENT_TABLES,
-  USER_DATA_TABLES,
-  type UserDataTableName,
-} from '@/db/user-data-registry'
+import { BACKUP_PREFERENCE_KEYS, USER_CONTENT_TABLES, USER_DATA_TABLES, type UserDataTableName } from '@/db/user-data-registry'
 import { DataExportService, recordBackup, type FullBackupFile } from '@/services/DataExportService'
 import { LocalDataService } from '@/services/LocalDataService'
 
@@ -14,13 +8,16 @@ export const SYNCED_PREFERENCE_LS_KEYS: readonly string[] = BACKUP_PREFERENCE_KE
 
 const LINKED_KEY = 'pennyflow-account-linked'
 const generationKey = (userId: string) => `pennyflow-cloud-generation:${userId}`
+const checksumKey = (userId: string) => `pennyflow-cloud-checksum:${userId}`
 
-interface CloudBackupRow {
+interface CloudSnapshot {
   generation: string
-  payload: unknown
   checksum: string
   backup_version: number
   updated_at: string
+  table_counts: Record<string, number>
+  preferences: Record<string, unknown>
+  tables: Record<string, unknown>
 }
 
 interface SyncResult {
@@ -105,23 +102,33 @@ export class SyncService {
     localStorage.setItem(generationKey(userId), generation)
   }
 
-  private static async fetchAtomicBackup(userId: string): Promise<{ backup: FullBackupFile; row: CloudBackupRow } | null> {
-    const { data, error } = await supabase
-      .from('user_backups')
-      .select('generation, payload, checksum, backup_version, updated_at')
-      .eq('user_id', userId)
-      .maybeSingle()
+  /** One consistent read of everything this user owns, from the structured tables. */
+  private static async fetchAtomicBackup(userId: string): Promise<{ backup: FullBackupFile; row: CloudSnapshot } | null> {
+    const { data, error } = await supabase.rpc('load_user_snapshot', { p_user_id: userId })
     if (error) {
-      // 42P01 means the launch-hardening migration has not been applied.
-      if (error.code === '42P01') return null
+      // 42883 / PGRST202: the structured-storage migration is not applied yet.
+      if (error.code === '42883' || error.code === 'PGRST202') return null
       throw new Error(`Cloud backup read failed: ${error.message}`)
     }
     if (!data) return null
-    const row = data as CloudBackupRow
-    const backup = await DataExportService.validateFullBackup(row.payload)
-    if (backup.integrity?.checksum && backup.integrity.checksum !== row.checksum) {
-      throw new Error('Cloud backup checksum metadata does not match its payload.')
+    const row = data as CloudSnapshot
+    const tables = row.tables ?? {}
+    for (const name of USER_DATA_TABLES) {
+      const rows = tables[name]
+      const expected = Number(row.table_counts?.[name] ?? 0)
+      if (!Array.isArray(rows) || rows.length !== expected) {
+        throw new Error(`Cloud data is incomplete: ${name} row count does not match.`)
+      }
     }
+    // Rows come back in database order, so integrity is checked by row counts.
+    const backup = await DataExportService.validateFullBackup({
+      app: 'pennyflow',
+      type: 'full-backup',
+      version: 2,
+      exportDate: row.updated_at,
+      tables,
+      preferences: row.preferences,
+    })
     return { backup, row }
   }
 
@@ -165,6 +172,11 @@ export class SyncService {
       const backup = await DataExportService.buildFullBackup()
       if (!backup.integrity) throw new Error('Backup integrity manifest was not created.')
       const expected = this.expectedGeneration(userId)
+      // Nothing changed since the last successful upload: skip the write.
+      if (expected && localStorage.getItem(checksumKey(userId)) === backup.integrity.checksum) {
+        localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
+        return { success: true }
+      }
 
       // A linked/stale device with no known generation must never overwrite an
       // existing backup. Initial guest migration uses mergeLocalIntoCloud().
@@ -180,11 +192,12 @@ export class SyncService {
       }
 
       const generation = randomGeneration()
-      const { error } = await supabase.rpc('save_user_backup', {
+      const { error } = await supabase.rpc('save_user_snapshot', {
         p_user_id: userId,
         p_expected_generation: expected,
         p_new_generation: generation,
-        p_payload: backup,
+        p_tables: backup.tables,
+        p_preferences: backup.preferences,
         p_checksum: backup.integrity.checksum,
         p_backup_version: backup.version,
       })
@@ -196,6 +209,7 @@ export class SyncService {
       }
 
       this.rememberGeneration(userId, generation)
+      localStorage.setItem(checksumKey(userId), backup.integrity.checksum)
       localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
       recordBackup('cloud')
       return { success: true }
@@ -274,13 +288,16 @@ export class SyncService {
   static async deleteCloudBackup(userId: string): Promise<SyncResult> {
     if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
     try {
-      const [{ error: atomicError }, { error: legacyError }] = await Promise.all([
-        supabase.from('user_backups').delete().eq('user_id', userId),
+      const [{ error: snapshotError }, { error: legacyError }] = await Promise.all([
+        supabase.rpc('delete_user_snapshot', { p_user_id: userId }),
         supabase.from('user_data').delete().eq('user_id', userId),
       ])
-      if (atomicError && atomicError.code !== '42P01') throw atomicError
+      if (snapshotError) throw snapshotError
       if (legacyError) throw legacyError
+      // Pre-structured-storage rollback copy, if the old table still exists.
+      await supabase.from('user_backups').delete().eq('user_id', userId)
       localStorage.removeItem(generationKey(userId))
+      localStorage.removeItem(checksumKey(userId))
       localStorage.removeItem('pennyflow-last-sync')
       return { success: true }
     } catch (error) {
@@ -306,5 +323,3 @@ export class SyncService {
   }
 }
 
-// Keep this export for modules that enumerate cloud-covered tables.
-export const SYNC_TABLES = CLOUD_SYNC_TABLES

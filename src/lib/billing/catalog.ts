@@ -32,8 +32,8 @@ export const FEATURE_CATALOG: Record<FeatureKey, {
   },
   cloud_sync: {
     label: 'Cloud sync',
-    description: 'Maintain an account-linked cloud copy for device continuity.',
-    minimumPlan: 'plus',
+    description: 'Keep your data in your account and restore it after reinstalling or switching device.',
+    minimumPlan: 'free',
     preview: true,
   },
   bank_sync: {
@@ -79,7 +79,7 @@ const freeFeatures: PlanDefinition['features'] = {
   basic_analytics: { enabled: true },
   advanced_analytics: { enabled: false },
   advanced_insights: { enabled: false },
-  cloud_sync: { enabled: false },
+  cloud_sync: { enabled: true },
   bank_sync: { enabled: false },
   bank_sync_runs: { enabled: false, limit: 0, usagePeriod: 'month' },
   automation_rules: { enabled: false },
@@ -136,9 +136,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
 
 export const PLAN_ORDER: PlanCode[] = ['free', 'plus']
 
-export function isPlanCode(value: unknown): value is PlanCode {
-  return value === 'free' || value === 'plus'
-}
 
 export function minimumPlanForFeature(featureKey: FeatureKey): PlanCode {
   return FEATURE_CATALOG[featureKey].minimumPlan

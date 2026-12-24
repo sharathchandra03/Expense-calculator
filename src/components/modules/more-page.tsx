@@ -650,23 +650,6 @@ function IconTile({
   )
 }
 
-function FeatureCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex min-h-[72px] items-center gap-3 bg-card px-3.5 py-3 text-left transition-colors hover:bg-accent active:bg-accent/70"
-    >
-      <IconTile icon={item.icon} tone={item.iconTone} />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="block break-words text-[13.5px] font-semibold leading-[1.2] text-foreground">{item.label}</span>
-          {item.feature && <PlanLock feature={item.feature} />}
-        </span>
-        <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
-      </span>
-    </button>
-  )
-}
 
 function ManageCard({ item, onClick }: { item: GridItem; onClick: () => void }) {
   const st = MANAGE_STYLE[item.id]

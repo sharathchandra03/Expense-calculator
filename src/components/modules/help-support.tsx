@@ -1,23 +1,16 @@
 'use client'
 
-import React, { useState, useRef, useEffect, useCallback } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, SupportTicketCategory, SupportTicketAttachment } from '@/db/schema'
 import { cn } from '@/lib/utils'
-import {
-  submitSupportTicket, SubmitTicketData, syncPendingTickets,
-  validateAttachment, readFileAsAttachment, formatFileSize, getUserTickets
-} from '@/services/SupportService'
+import { submitSupportTicket, SubmitTicketData, syncPendingTickets, validateAttachment, readFileAsAttachment, formatFileSize } from '@/services/SupportService'
 import { useToast } from '@/components/ui/toast-notification'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
-import {
-  Bug, AlertTriangle, Lightbulb, HelpCircle, MessageSquare,
-  BookOpen, Headphones, ArrowLeft, Paperclip, X, Image as ImageIcon,
-  CheckCircle2, Copy, Star, Upload, Trash2, Clock, ChevronRight
-} from 'lucide-react'
+import { Bug, AlertTriangle, Lightbulb, HelpCircle, MessageSquare, BookOpen, Headphones, ArrowLeft, Paperclip, X, Image as ImageIcon, CheckCircle2, Copy, Star, Clock, ChevronRight } from 'lucide-react'
 
 // ============================================================================
 // TYPES & CONSTANTS

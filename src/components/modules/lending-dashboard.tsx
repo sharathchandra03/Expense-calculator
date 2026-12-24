@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CheckCircle2, History, Pencil, Plus, Trash2, Handshake, AlertTriangle, Search } from 'lucide-react'

@@ -89,20 +89,7 @@ export function getCategoryConfig(categoryName: string): CategoryConfig {
   return { id: 'other', emoji: '📌', label: categoryName, color: 'text-gray-400', bg: 'bg-gray-400/10', type: 'expense' }
 }
 
-/**
- * Get just the emoji for a category name
- */
-export function getCategoryEmoji(categoryName: string): string {
-  return getCategoryConfig(categoryName).emoji
-}
 
-/**
- * Get color classes for a category
- */
-export function getCategoryColors(categoryName: string): { color: string; bg: string } {
-  const config = getCategoryConfig(categoryName)
-  return { color: config.color, bg: config.bg }
-}
 
 /**
  * Donut chart color palette (hex values for Recharts)

@@ -1,20 +1,20 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Account, PaymentMode, PaymentModeKind, generateUUID, syncAccountToAsset } from '@/db/schema'
 import { formatCurrency, cn, getCurrencySymbol } from '@/lib/utils'
 import {
   Plus, X, Info, ChevronRight, Banknote, Landmark, Wallet, CreditCard,
   Link2, Trash2, ArrowLeftRight, Fingerprint, Type as TypeIcon,
-  Calendar,
+  Calendar, Eye, EyeOff,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
+import { useBalanceVisibility } from '@/lib/balance-visibility'
 import { AccountBalanceService, cardOutstanding, ownMoney, totalCardDues } from '@/services/AccountBalanceService'
 import { TransferService } from '@/services/TransferService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -55,33 +55,8 @@ export function AccountManager() {
   const accounts = useLiveQuery(() => db.accounts.toArray())
   const safeAccounts = React.useMemo(() => (Array.isArray(accounts) ? accounts : []), [accounts])
 
-  // ---- Show balance (biometric gated) ----
-  const [showBalance, setShowBalance] = useState(false)
-  const [bioAvailable, setBioAvailable] = useState(false)
-  const [verifying, setVerifying] = useState(false)
-
-  useEffect(() => {
-    isBiometricAvailable().then(setBioAvailable)
-    // Balance visibility is session-only — always start hidden on load for privacy.
-  }, [])
-
-  const handleToggleBalance = async () => {
-    if (showBalance) {
-      setShowBalance(false)
-      return
-    }
-    // Turning ON — require fingerprint when available
-    if (bioAvailable) {
-      setVerifying(true)
-      const ok = await verifyWithBiometric()
-      setVerifying(false)
-      if (!ok) {
-        showToast('Authentication failed', 'error')
-        return
-      }
-    }
-    setShowBalance(true)
-  }
+  // ---- Show balance (biometric gated, shared across screens) ----
+  const { showBalance, verifying, toggleBalance: handleToggleBalance } = useBalanceVisibility()
 
   // ---- Add / edit sheet ----
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -167,148 +142,217 @@ export function AccountManager() {
   }, [safeAccounts])
 
   const maskedValue = (value: number) => (showBalance ? formatCurrency(value) : `${getCurrencySymbol()}••••••`)
+  // Amounts never wrap or truncate: step the size down as the figure gets longer.
+  const amountSize = (text: string, big = false) => {
+    const n = text.length
+    if (big) return n > 14 ? 'text-[22px]' : n > 11 ? 'text-[26px]' : 'text-[32px]'
+    return n > 13 ? 'text-[13px]' : n > 10 ? 'text-[14px]' : 'text-[15px]'
+  }
+  const heroAmount = maskedValue(availableBalance)
+  const totalAvailableCredit = availableCredit
+  const groupTotal = (key: string, items: Account[]) =>
+    key === 'card'
+      ? items.reduce((sum, a) => sum + cardOutstanding(a), 0)
+      : items.reduce((sum, a) => sum + (a.balance || 0), 0)
 
   return (
-    <div className="flex flex-col">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-1.5">
-          <h1 className="text-xl font-bold tracking-tight">All Accounts</h1>
-          <Info className="w-4 h-4 text-muted-foreground mt-1" />
+    <div className="-mx-5 -mt-6 min-h-full bg-background">
+      {/* ── Hero ───────────────────────────────────────────────────── */}
+      <header className="hero-gradient relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white shadow-[0_18px_40px_-18px_rgba(79,63,214,0.55)]">
+        <div className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-white/12 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-[#b9a8ff]/25 blur-3xl" />
+        <div className="relative flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-bold leading-tight tracking-tight">All Accounts</h1>
+            <p className="text-[12px] text-white/70">
+              {safeAccounts.length} {safeAccounts.length === 1 ? 'account' : 'accounts'} · balances follow your transactions
+            </p>
+          </div>
+          <div className="flex flex-shrink-0 items-center gap-2">
+            <button
+              role="switch"
+              aria-checked={showBalance}
+              aria-label={showBalance ? 'Hide balance' : 'Show balance'}
+              disabled={verifying}
+              onClick={handleToggleBalance}
+              className={cn(
+                'flex h-10 w-10 items-center justify-center rounded-full bg-white/15 backdrop-blur transition-colors hover:bg-white/25 active:scale-95',
+                showBalance && 'bg-white text-[#4c3fd6] hover:bg-white',
+                verifying && 'opacity-70'
+              )}
+            >
+              {verifying
+                ? <Fingerprint className="h-[18px] w-[18px] animate-pulse" />
+                : showBalance ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
+            </button>
+            <button
+              onClick={openAdd}
+              className="flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-[13px] font-bold text-[#4c3fd6] shadow-lg shadow-black/10 transition-transform active:scale-95"
+            >
+              <Plus className="h-4 w-4" /> Add
+            </button>
+          </div>
         </div>
-        <button
-          onClick={openAdd}
-          className="flex items-center gap-1.5 h-9 px-4 rounded-full bg-secondary border border-border/60 text-sm font-semibold hover:bg-secondary/70 transition-colors"
-        >
-          <Plus className="w-4 h-4" /> Add account
-        </button>
-      </div>
 
-      {/* Show balance toggle row */}
-      <div className="flex items-center justify-between gap-3 mt-3">
-        <p className="text-xs text-muted-foreground leading-snug">
-          Transactions based balance, actual may va…{' '}
-          <span className="font-semibold text-foreground">Show balance</span>
+        <p className="relative mt-6 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/70">Your money</p>
+        <p className={cn('relative mt-1 whitespace-nowrap font-bold leading-tight tracking-tight tabular-nums', amountSize(heroAmount, true))}>
+          {heroAmount}
         </p>
-        <button
-          role="switch"
-          aria-checked={showBalance}
-          aria-label="Show balance"
-          disabled={verifying}
-          onClick={handleToggleBalance}
-          className={cn(
-            'relative inline-flex h-7 w-12 flex-shrink-0 items-center rounded-full transition-colors',
-            showBalance ? 'bg-primary' : 'bg-secondary border border-border/60',
-            verifying && 'opacity-60'
-          )}
-        >
-          <motion.span
-            layout
-            transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-            className={cn(
-              'inline-flex h-5 w-5 items-center justify-center rounded-full bg-white shadow',
-              showBalance ? 'ml-6' : 'ml-1'
-            )}
+        <p className="relative mt-0.5 text-[11.5px] text-white/65">Cash, bank and wallets</p>
+        {!showBalance && (
+          <button
+            type="button"
+            onClick={handleToggleBalance}
+            disabled={verifying}
+            className="relative mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-[11.5px] font-semibold text-white"
           >
-            {verifying && <Fingerprint className="w-3 h-3 text-primary animate-pulse" />}
-          </motion.span>
-        </button>
-      </div>
+            <Fingerprint className="h-3.5 w-3.5" />
+            {verifying ? 'Verifying…' : 'Tap to reveal balances'}
+          </button>
+        )}
 
-      {/* Summary cards */}
-      <div className={cn('grid gap-3 mt-4', hasCards ? 'grid-cols-2' : 'grid-cols-1')}>
-        <div className="rounded-3xl bg-secondary/60 border border-border/50 p-4">
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">Your money</div>
-          <p className="text-lg sm:text-xl font-bold mt-1 break-all">{maskedValue(availableBalance)}</p>
-          <p className="mt-0.5 text-[10.5px] text-muted-foreground">Cash, bank and wallets</p>
-        </div>
         {hasCards && (
-          <div className="rounded-3xl bg-secondary/60 border border-border/50 p-4">
-            <div className="flex items-center gap-1 text-xs text-muted-foreground">Card dues</div>
-            <p className={cn('text-lg sm:text-xl font-bold mt-1 break-all', cardDues > 0 && 'text-red-500')}>{maskedValue(cardDues)}</p>
-            <p className="mt-0.5 text-[10.5px] text-muted-foreground">{maskedValue(availableCredit)} credit left</p>
-          </div>
-        )}
-      </div>
-      {hasCards && cardDues > 0 && (
-        <p className="mt-2 rounded-2xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
-          Card spending already counts as an expense in the month you swiped. Paying the bill is a transfer from your bank to the card, so it isn&apos;t counted again.
-          {showBalance ? ` After paying, you'd have ${formatCurrency(availableBalance - cardDues)} left.` : ''}
-        </p>
-      )}
-
-      {/* Transfer shortcut */}
-      {safeAccounts.length >= 2 && (
-        <button
-          onClick={() => setTransferOpen(true)}
-          className="mt-3 flex items-center justify-center gap-2 h-10 rounded-full border border-border/60 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:bg-secondary/60 transition-colors"
-        >
-          <ArrowLeftRight className="w-4 h-4" /> Transfer money
-        </button>
-      )}
-
-      {/* Grouped account list */}
-      <div className="mt-5 space-y-6">
-        {groups.map(({ key, items }) => {
-          const meta = TYPE_META[key] ?? TYPE_META.bank
-          const Icon = meta.icon
-          return (
-            <div key={key}>
-              <div className="flex items-center gap-2 mb-2.5 px-1">
-                <Icon className="w-4 h-4" style={{ color: meta.color }} />
-                <h2 className="text-base font-bold">{meta.label}</h2>
-              </div>
-              <div className="space-y-2">
-                {items.map((account) => (
-                  <div key={account.id} className="overflow-hidden rounded-2xl bg-secondary/50 border border-border/50">
-                  <button
-                    onClick={() => openEdit(account)}
-                    className="w-full flex items-center justify-between gap-3 px-4 py-4 text-left hover:bg-secondary/70 transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{account.name}</p>
-                      {account.type === 'card' && account.creditLimit ? (
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Owed {maskedValue(cardOutstanding(account))} · Limit {maskedValue(account.creditLimit)}
-                        </p>
-                      ) : account.paymentModes && account.paymentModes.length > 0 ? (
-                        <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                          {account.paymentModes.map((p) => p.name).join(' · ')}
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="flex flex-col items-end">
-                        <span className={cn('text-sm font-bold', account.balance < 0 ? 'text-red-500' : 'text-foreground')}>
-                          {maskedValue(account.balance)}
-                        </span>
-                        {account.type === 'card' && <span className="text-[10px] text-muted-foreground">available</span>}
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                    </div>
-                  </button>
-                  {account.type === 'card' && cardOutstanding(account) > 0 && (
-                    <button
-                      onClick={() => setPayCard(account)}
-                      className="flex h-10 w-full items-center justify-center gap-1.5 border-t border-border/50 text-[12px] font-semibold text-primary hover:bg-secondary/70"
-                    >
-                      <CreditCard className="h-3.5 w-3.5" /> Pay bill {showBalance ? `(${formatCurrency(cardOutstanding(account))})` : ''}
-                    </button>
-                  )}
-                  </div>
-                ))}
-              </div>
+          <div className="relative mt-5 grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl border border-white/15 bg-white/12 px-3.5 py-3 backdrop-blur">
+              <p className="text-[11px] font-medium text-white/70">Card dues</p>
+              <p className={cn('mt-0.5 whitespace-nowrap font-bold tabular-nums', amountSize(maskedValue(cardDues)), cardDues > 0 && showBalance && 'text-[#ffb4b4]')}>
+                {maskedValue(cardDues)}
+              </p>
             </div>
-          )
-        })}
-
-        {safeAccounts.length === 0 && (
-          <div className="text-center py-12 bg-secondary/20 rounded-3xl border border-dashed border-border/60">
-            <Wallet className="h-8 w-8 text-muted-foreground/60 mx-auto mb-2" />
-            <p className="text-xs font-semibold text-muted-foreground">No accounts yet</p>
-            <p className="text-[10px] text-muted-foreground/80 mt-1">Tap “Add account” to get started.</p>
+            <div className="rounded-2xl border border-white/15 bg-white/12 px-3.5 py-3 backdrop-blur">
+              <p className="text-[11px] font-medium text-white/70">Credit left</p>
+              <p className={cn('mt-0.5 whitespace-nowrap font-bold tabular-nums', amountSize(maskedValue(totalAvailableCredit)))}>
+                {maskedValue(totalAvailableCredit)}
+              </p>
+            </div>
           </div>
         )}
+
+        {safeAccounts.length >= 2 && (
+          <button
+            onClick={() => setTransferOpen(true)}
+            className="relative mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-white/20 bg-white/10 text-[12.5px] font-semibold tracking-wide text-white backdrop-blur transition-colors hover:bg-white/20 active:scale-[0.99]"
+          >
+            <ArrowLeftRight className="h-4 w-4" /> Transfer money
+          </button>
+        )}
+      </header>
+
+      <div className="px-4 pb-6 pt-4">
+        {hasCards && cardDues > 0 && (
+          <div className="flex gap-2.5 rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-amber-500/[0.03] px-3.5 py-3">
+            <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-300" />
+            <p className="text-[11.5px] leading-snug text-amber-800 dark:text-amber-200">
+              Card spending already counts as an expense in the month you swiped. Paying the bill is a transfer from your bank to the card, so it isn&apos;t counted again.
+              {showBalance ? ` After paying, you'd have ${formatCurrency(availableBalance - cardDues)} left.` : ''}
+            </p>
+          </div>
+        )}
+
+        {/* Grouped account list */}
+        <div className="mt-4 space-y-4">
+          {groups.map(({ key, items }) => {
+            const meta = TYPE_META[key] ?? TYPE_META.bank
+            const Icon = meta.icon
+            const total = maskedValue(groupTotal(key, items))
+            return (
+              <section key={key} className="overflow-hidden rounded-[22px] border border-border/60 bg-card shadow-[0_8px_24px_-16px_rgba(79,63,214,0.35)]">
+                <div className="flex items-center gap-3 px-4 pb-2 pt-3.5">
+                  <span
+                    className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-white shadow-md"
+                    style={{ background: `linear-gradient(135deg, ${meta.color}, ${meta.color}b3)` }}
+                  >
+                    <Icon className="h-[18px] w-[18px]" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-[14.5px] font-bold">{meta.label}</h2>
+                    <p className="text-[11px] text-muted-foreground">{items.length} {items.length === 1 ? 'account' : 'accounts'}</p>
+                  </div>
+                  <div className="flex-shrink-0 text-right">
+                    <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{key === 'card' ? 'Owed' : 'Total'}</p>
+                    <p className={cn('whitespace-nowrap font-bold tabular-nums', amountSize(total))}>{total}</p>
+                  </div>
+                </div>
+                <div className="px-2 pb-2">
+                  {items.map((account, idx) => {
+                    const isCard = account.type === 'card'
+                    const owedNow = isCard ? cardOutstanding(account) : 0
+                    const used = isCard && account.creditLimit ? Math.min(100, Math.max(0, (owedNow / account.creditLimit) * 100)) : 0
+                    const amount = maskedValue(account.balance)
+                    return (
+                      <div key={account.id} className={cn(idx > 0 && 'border-t border-border/50')}>
+                        <button
+                          onClick={() => openEdit(account)}
+                          className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl px-2.5 py-3 text-left transition-colors active:bg-secondary/70"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-[14px] font-bold"
+                              style={{ background: `${meta.color}1f`, color: meta.color }}
+                            >
+                              {(account.name || '?').trim().charAt(0).toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-[14px] font-semibold">{account.name}</p>
+                              {isCard && account.creditLimit ? (
+                                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                  Owed {maskedValue(owedNow)} · Limit {maskedValue(account.creditLimit)}
+                                </p>
+                              ) : account.paymentModes && account.paymentModes.length > 0 ? (
+                                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                  {account.paymentModes.map((p) => p.name).join(' · ')}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="flex flex-shrink-0 items-center gap-1.5">
+                            <span className="flex flex-col items-end">
+                              <span className={cn('whitespace-nowrap font-bold tabular-nums', amountSize(amount), account.balance < 0 ? 'text-red-500' : 'text-foreground')}>
+                                {amount}
+                              </span>
+                              {isCard && <span className="text-[10px] text-muted-foreground">available</span>}
+                            </span>
+                            <ChevronRight className="h-4 w-4 text-muted-foreground/70" />
+                          </div>
+                        </button>
+                        {isCard && account.creditLimit ? (
+                          <div className="px-2.5 pb-2.5">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                              <div
+                                className={cn('h-full rounded-full bg-gradient-to-r', used > 80 ? 'from-red-400 to-red-500' : 'from-primary to-[#9b7cff]')}
+                                style={{ width: `${showBalance ? used : 0}%`, transition: 'width 500ms ease' }}
+                              />
+                            </div>
+                            <p className="mt-1 text-[10px] text-muted-foreground">{showBalance ? `${Math.round(used)}% of limit used` : 'Reveal balances to see usage'}</p>
+                          </div>
+                        ) : null}
+                        {isCard && owedNow > 0 && (
+                          <div className="px-2.5 pb-3">
+                            <button
+                              onClick={() => setPayCard(account)}
+                              className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-primary/10 text-[12.5px] font-bold text-primary transition-colors active:bg-primary/20"
+                            >
+                              <CreditCard className="h-3.5 w-3.5" /> Pay bill {showBalance ? `(${formatCurrency(owedNow)})` : ''}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
+          {safeAccounts.length === 0 && (
+            <div className="rounded-[22px] border border-dashed border-border/70 bg-card py-12 text-center">
+              <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <Wallet className="h-6 w-6" />
+              </span>
+              <p className="text-[13px] font-semibold">No accounts yet</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">Tap “Add” to create your first account.</p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Add / Edit sheet */}

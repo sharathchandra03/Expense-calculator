@@ -251,27 +251,6 @@ export interface ClassificationPreference {
 
 export const CATEGORY_REVIEW_THRESHOLD = 0.6
 
-/** Spec taxonomy. */
-export const FIN_EXPENSE_CATEGORIES = [
-  'Food & Dining',
-  'Groceries',
-  'Shopping',
-  'Transportation',
-  'Fuel',
-  'Rent',
-  'Utilities',
-  'Healthcare',
-  'Education',
-  'Entertainment',
-  'Travel',
-  'Personal Care',
-  'Insurance',
-  'Loan Repayment',
-  'Credit Card Payments',
-  'Investments',
-  'Transfers',
-] as const
 
-export const FIN_INCOME_CATEGORIES = ['Salary', 'Business Income', 'Other Income', 'Interest'] as const
 
 export const UNCATEGORISED = 'Uncategorised'

@@ -2,13 +2,12 @@
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { motion, AnimatePresence, useReducedMotion, useMotionValue, useTransform } from 'framer-motion'
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ArrowDownToLine, ArrowDownRight, ArrowLeftRight, ArrowUpRight, CalendarRange, HandCoins, Plus, Search, Settings, Wallet, Banknote, Eye, EyeOff, Fingerprint, Landmark, CreditCard, Bitcoin, TrendingUp, LayoutGrid, ChevronRight } from 'lucide-react'
-import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
-import { useToast } from '@/components/ui/toast-notification'
+import { useBalanceVisibility } from '@/lib/balance-visibility'
 import { db } from '@/db/schema'
 import { formatCurrency, getCurrencySymbol, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
@@ -149,23 +148,9 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
   // Gentle breathing + a little shake every few seconds while the type list is closed.
   const nudge = !typesOpen && !reduceMotion
 
-  // Balances start hidden every visit; revealing needs the device fingerprint /
-  // screen lock when available (same flow as the Accounts screen).
-  const { showToast } = useToast()
-  const [showBalance, setShowBalance] = useState(false)
-  const [bioAvailable, setBioAvailable] = useState(false)
-  const [verifying, setVerifying] = useState(false)
-  useEffect(() => { isBiometricAvailable().then(setBioAvailable) }, [])
-  const toggleBalance = async () => {
-    if (showBalance) { setShowBalance(false); return }
-    if (bioAvailable) {
-      setVerifying(true)
-      const ok = await verifyWithBiometric()
-      setVerifying(false)
-      if (!ok) { showToast('Authentication failed', 'error'); return }
-    }
-    setShowBalance(true)
-  }
+  // Balances start hidden on launch; once revealed they stay revealed on every
+  // screen (shared with All Accounts) until the eye is tapped or the app closes.
+  const { showBalance, verifying, bioAvailable, toggleBalance } = useBalanceVisibility()
   const masked = `${getCurrencySymbol()}••••••`
   const money = (v: number) => (showBalance ? formatCurrency(v) : masked)
 

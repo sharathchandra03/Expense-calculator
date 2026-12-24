@@ -1,18 +1,17 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Asset, Lending, generateUUID } from '@/db/schema'
 import { AccountBalanceService } from '@/services/AccountBalanceService'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import { Card, CardTitle, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { PageHeader } from '@/components/ui/page-header'
 import { formatCurrency, getCurrencySymbol } from '@/lib/utils'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
-import { Plus, TrendingUp, Handshake, Shield, Sparkles, CheckCircle, ChevronRight, Calculator, Trash2 } from 'lucide-react'
+import { TrendingUp, Handshake, Shield, CheckCircle, Calculator, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
@@ -34,7 +33,6 @@ export function AssetsTracker() {
   const accounts = useLiveQuery(() => db.accounts.toArray()) || []
 
   // Sums
-  const totalAssets = assets.reduce((sum, a) => sum + a.balance, 0)
   
   const totalLent = lending
     .filter(l => l.type === 'lent' && l.status === 'active')
@@ -384,7 +382,6 @@ export function AssetsTracker() {
                 .filter(l => l.status === 'active')
                 .map((item) => {
                   const accrued = calculateAccruedInterest(item)
-                  const totalExpected = item.amount + accrued
                   
                   return (
                     <div

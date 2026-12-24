@@ -1,20 +1,16 @@
 'use client'
 
-import React, { useState, useRef, useEffect, useCallback } from 'react'
+import React from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, Transaction, Lending, Asset, Goal, Bill, type Account, generateUUID, syncAccountToAsset } from '@/db/schema'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-import { formatCurrency, getCurrencySymbol, cn } from '@/lib/utils'
+import { db, Transaction } from '@/db/schema'
+import { Card, CardContent } from '@/components/ui/card'
+import { formatCurrency, cn } from '@/lib/utils'
 import { CurrencyIcon, CurrencyReceiptIcon } from '@/components/ui/currency-icon'
-import { GripVertical, Bell, Search, Send, CreditCard, LineChart, ListChecks, ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowDownRight, Sparkles, Target, Calendar, ArrowRight, ShieldCheck, AlertCircle, ShoppingBag, Plus, Zap, TrendingUp, TrendingDown, Heart, Clock, UtensilsCrossed, Car, ShoppingCart, MoreHorizontal, X, Check, Settings, Wallet, ChevronRight, ChevronDown } from 'lucide-react'
+import { GripVertical, Bell, Search, CreditCard, ArrowLeftRight, ArrowUpRight, ArrowDownRight, Sparkles, Target, Calendar, ArrowRight, AlertCircle, ShoppingBag, Plus, Zap, TrendingUp, TrendingDown, Heart, Clock, Check, Settings, Wallet, ChevronRight, ChevronDown } from 'lucide-react'
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion'
-import { DatePicker } from '@/components/ui/date-picker'
-import { TimePicker } from '@/components/ui/time-picker'
-import { HealthScoreService, HealthScoreBreakdown } from '@/services/HealthScoreService'
+import { HealthScoreService } from '@/services/HealthScoreService'
 import { FinancialHealthService, FinancialHealthResult } from '@/services/FinancialHealthService'
 import { SyncCard } from '@/components/ui/sync-card'
-import { useUndo } from '@/components/ui/undo-toast'
-import { SmartDefaultsService } from '@/services/SmartDefaultsService'
 import { NetWorthService } from '@/services/NetWorthService'
 import { InsightEngine } from '@/services/InsightEngine'
 import { isCard, totalCardDues } from '@/services/AccountBalanceService'
@@ -31,7 +27,6 @@ import { BudgetPulse } from '@/components/modules/budget-pulse'
 import { MonthSpendChart } from '@/components/modules/month-spend-chart'
 import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
 import { isConsumption } from '@/services/LedgerAccountingService'
-import { localDateKey } from '@/lib/planned-payment-schedule'
 
 interface DashboardProps {
   onNavigateToTab: (tab: string) => void;
@@ -80,14 +75,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   const budgets = useLiveQuery(() => db.budgets.toArray()) ?? []
   const debts = useLiveQuery(() => db.debts.toArray()) ?? []
 
-  // Quick-add state
-  const [quickAddCategory, setQuickAddCategory] = useState<string | null>(null)
-  const [quickAddAmount, setQuickAddAmount] = useState('')
-  const [quickAddDate, setQuickAddDate] = useState(localDateKey())
-  const [quickAddTime, setQuickAddTime] = useState(new Date().toTimeString().slice(0, 5))
-  const [quickAddSaving, setQuickAddSaving] = useState(false)
-  const [quickAddSuccess, setQuickAddSuccess] = useState(false)
-  const quickAddInputRef = useRef<HTMLInputElement>(null)
 
   // Ensure arrays are never undefined
   const safeTransactions = Array.isArray(transactions) ? transactions : []
@@ -104,14 +91,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   // === PHASE 0.1: Transaction-First Home Screen Data ===
 
   // Today's date string for filtering
-  const todayStr = localDateKey()
 
-  // Today's transactions
-  const todayTransactions = React.useMemo(() => {
-    return safeAllTransactions
-      .filter(tx => tx.date === todayStr)
-      .sort((a, b) => b.date.localeCompare(a.date))
-  }, [safeAllTransactions, todayStr])
 
   // Monthly budget: for the currently-active monthly budgets, compute spend
   // across each budget's own categories (via the service) so the home bar
@@ -133,13 +113,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
     return { totalBudgetLimit, monthlySpent, remaining, percentUsed, hasBudget: totalBudgetLimit > 0 }
   }, [safeBudgets, safeAllTransactions])
-
-  // Today's total spending
-  const todaySpent = React.useMemo(() => {
-    return todayTransactions
-      .filter(isConsumption)
-      .reduce((sum, tx) => sum + tx.amount, 0)
-  }, [todayTransactions])
 
   // Actual spending this calendar month, computed directly from transactions.
   // This is the source of truth for the "Spent" figures — it does NOT depend on
@@ -173,112 +146,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     [insightReport]
   )
 
-  // Quick-add category definitions
-  const QUICK_ADD_CATEGORIES = [
-    { id: 'Food', label: 'Food', icon: UtensilsCrossed, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-    { id: 'Transport', label: 'Transport', icon: Car, color: 'text-blue-400', bg: 'bg-blue-500/10' },
-    { id: 'Shopping', label: 'Shopping', icon: ShoppingCart, color: 'text-pink-400', bg: 'bg-pink-500/10' },
-    { id: 'Utilities', label: 'Bills', icon: CurrencyReceiptIcon, color: 'text-amber-400', bg: 'bg-amber-500/10' },
-  ]
 
-  // Quick-add handler: save expense instantly
-  const { showUndo } = useUndo()
-
-  const handleQuickAddSave = useCallback(async () => {
-    if (!quickAddCategory || !quickAddAmount || isNaN(Number(quickAddAmount)) || Number(quickAddAmount) <= 0) return
-
-    setQuickAddSaving(true)
-    const amount = parseFloat(quickAddAmount)
-
-    try {
-      // Smart default: use last-used account or first bank/cash
-      const lastAccountId = SmartDefaultsService.getLastUsedAccount()
-      const defaultAccount = (lastAccountId && safeAccounts.find(a => a.id === lastAccountId)) 
-        || safeAccounts.find(a => a.type === 'bank') 
-        || safeAccounts.find(a => a.type === 'cash') 
-        || safeAccounts[0]
-
-      const txId = generateUUID()
-
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        await db.transactions.add({
-          id: txId,
-          date: quickAddDate,
-          type: 'expense',
-          category: quickAddCategory,
-          accounting: 'expense',
-          source: 'manual',
-          amount,
-          accountId: defaultAccount?.id || '',
-          description: quickAddCategory,
-          isRecurring: false,
-        })
-
-        // Deduct from account
-        if (defaultAccount && !defaultAccount.linkedAccountId) {
-          const newBalance = defaultAccount.balance - amount
-          await db.accounts.update(defaultAccount.id, { balance: newBalance })
-          await syncAccountToAsset(defaultAccount.name, newBalance)
-          SmartDefaultsService.setLastUsedAccount(defaultAccount.id)
-        }
-
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'transaction',
-          description: `Quick-logged ${quickAddCategory}: ${formatCurrency(amount)}`,
-          amount: -amount,
-        })
-      })
-
-      setQuickAddSuccess(true)
-
-      // Phase 0.6: Show undo toast
-      showUndo(`${quickAddCategory} ${formatCurrency(amount)} logged`, async () => {
-        await db.transaction('rw', [db.transactions, db.accounts, db.assets], async () => {
-          await db.transactions.delete(txId)
-          if (defaultAccount && !defaultAccount.linkedAccountId) {
-            const acc = await db.accounts.get(defaultAccount.id)
-            if (acc) {
-              const revert = acc.balance + amount
-              await db.accounts.update(defaultAccount.id, { balance: revert })
-              await syncAccountToAsset(defaultAccount.name, revert)
-            }
-          }
-        })
-      })
-
-      setTimeout(() => {
-        setQuickAddCategory(null)
-        setQuickAddAmount('')
-        setQuickAddDate(localDateKey())
-        setQuickAddTime(new Date().toTimeString().slice(0, 5))
-        setQuickAddSuccess(false)
-        setQuickAddSaving(false)
-      }, 1200)
-    } catch (err) {
-      console.error('Quick-add failed:', err)
-      setQuickAddSaving(false)
-    }
-  }, [quickAddCategory, quickAddAmount, quickAddDate, safeAccounts, todayStr])
-
-  // Focus input when quick-add category opens
-  useEffect(() => {
-    if (quickAddCategory && quickAddInputRef.current) {
-      setTimeout(() => quickAddInputRef.current?.focus(), 100)
-    }
-  }, [quickAddCategory])
-
-  // Total live value of tracked investments (stocks/crypto/funds)
-  const investmentsValue = React.useMemo(
-    () => safeInvestments.reduce((sum, inv) => sum + (inv.currentValue || 0), 0),
-    [safeInvestments]
-  )
-
-  // Calculate health score (legacy — kept for spending trend/cash utilities)
-  const healthScore = React.useMemo(() => {
-    return HealthScoreService.calculateHealthScore(safeAllTransactions, safeLending, safeAssets, safeBills)
-  }, [safeAllTransactions, safeLending, safeAssets, safeBills])
 
   // Calculate metrics (legacy)
   const metrics = React.useMemo(() => {
@@ -312,18 +180,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     return HealthScoreService.getMonthlySpendingTrend(safeAllTransactions)
   }, [safeAllTransactions])
 
-  // Cash analysis - use accounts for liquid assets
-  const liquidAssets = safeAccounts
-    .filter(a => a.type === 'cash' || a.type === 'bank')
-    .reduce((sum, a) => sum + (a.balance || 0), 0)
-  const { monthlyRecurring, monthlyExpenses } = metrics
-  // Invested assets include investment accounts + tracked investments portfolio
-  const investedAssets = safeAccounts
-    .filter(a => a.type === 'investment' || a.type === 'crypto')
-    .reduce((sum, a) => sum + (a.balance || 0), 0) + investmentsValue
-  const availableCash = HealthScoreService.getAvailableCash(liquidAssets, monthlyRecurring)
-  const isLowCash = HealthScoreService.isLowCash(liquidAssets, monthlyExpenses)
-  const cashStatus = liquidAssets > monthlyRecurring ? 'healthy' : liquidAssets > monthlyRecurring * 0.5 ? 'warning' : 'critical'
 
   // Card order for reordering
   const [dashOrder, setDashOrder] = React.useState<DashCardId[]>(getDashStoredOrder)
@@ -381,21 +237,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     ...DASH_CARD_META.map(c => c.id).filter(id => !dashOrder.includes(id)),
   ]
 
-  // Category Icon Resolver
-  const getCategoryIcon = (category: string, type: 'income' | 'expense') => {
-    switch (category.toLowerCase()) {
-      case 'salary': return <ShieldCheck className="h-4.5 w-4.5 text-emerald-500" />
-      case 'food': return <ShoppingBag className="h-4.5 w-4.5 text-orange-400" />
-      case 'entertainment': return <Sparkles className="h-4.5 w-4.5 text-indigo-400" />
-      case 'shopping': return <ShoppingBag className="h-4.5 w-4.5 text-pink-400" />
-      case 'utilities': return <Calendar className="h-4.5 w-4.5 text-blue-400" />
-      case 'transport': return <ArrowRight className="h-4.5 w-4.5 text-yellow-500" />
-      default: return type === 'income' 
-        ? <ArrowUpRight className="h-4.5 w-4.5 text-emerald-500" /> 
-        : <ArrowDownRight className="h-4.5 w-4.5 text-rose-500" />
-    }
-  }
-
   // Upcoming bills
   const upcomingBills = safeBills
     .filter(b => !b.isPaid)
@@ -422,8 +263,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   // Debt summary for the debt card
   const debtSummary = React.useMemo(() => DebtService.summarize(plannerDebts(safeDebts, safeAccounts)), [safeDebts, safeAccounts])
 
-  // Lending summary
-  const totalLent = metrics.totalDebt === 0 ? 0 : metrics.totalDebt
   const activeLendingCount = safeLending.filter(l => l.status === 'active').length
 
   // Month income / net for hero trend line. Exclude internal transfers so the
@@ -434,7 +273,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     return d.getMonth() === new Date().getMonth() && d.getFullYear() === new Date().getFullYear()
   }).reduce((sum, tx) => sum + tx.amount, 0)
   const monthNet = monthIncomeTotal - monthActualSpent
-  const monthTrendPct = monthIncomeTotal > 0 ? Math.round((monthNet / monthIncomeTotal) * 100) : 0
 
   // Hero card period (This month / This year / All time), remembered between visits.
   const [heroPeriod, setHeroPeriodState] = React.useState<HeroPeriod>(() => {
@@ -1400,83 +1238,6 @@ function MonthCardInteractive({ metrics, spendingTrend, transactions, onNavigate
   )
 }
 
-function CashCardInteractive({ availableCash, liquidAssets, monthlyExpenses, monthlyRecurring, cashStatus, accounts, onNavigate }: {
-  availableCash: number; liquidAssets: number; monthlyExpenses: number; monthlyRecurring: number; cashStatus: string; accounts: Account[]; onNavigate: (tab: string) => void
-}) {
-  const [expanded, setExpanded] = React.useState(false)
-
-  const runwayDays = monthlyExpenses > 0 ? Math.round((liquidAssets / monthlyExpenses) * 30) : 999
-  const cashAccounts = accounts.filter(a => a.type === 'cash' || a.type === 'bank')
-
-  return (
-    <Card className={cn(
-      "relative overflow-hidden cursor-pointer",
-      cashStatus === 'healthy' ? 'bg-gradient-to-br from-emerald-950/20 to-emerald-900/10 border-emerald-500/30' :
-      cashStatus === 'warning' ? 'bg-gradient-to-br from-amber-950/20 to-amber-900/10 border-amber-500/30' :
-      'bg-gradient-to-br from-red-950/20 to-red-900/10 border-red-500/30'
-    )} onClick={() => setExpanded(!expanded)}>
-      <CardContent className="pt-6">
-        <div className="flex items-start justify-between mb-3">
-          <div>
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">Available Cash</p>
-            <h3 className="text-2xl font-bold text-foreground">{formatCurrency(availableCash)}</h3>
-            <p className={cn(
-              "text-xs font-medium mt-1",
-              cashStatus === 'healthy' ? 'text-emerald-600 dark:text-emerald-400' :
-              cashStatus === 'warning' ? 'text-amber-600 dark:text-amber-400' :
-              'text-red-600 dark:text-red-400'
-            )}>
-              {runwayDays > 90 ? `✓ ${Math.round(runwayDays / 30)} months runway` :
-               runwayDays > 30 ? `⚡ ${runwayDays} days of expenses covered` :
-               `🚨 Only ${runwayDays} days of runway`}
-            </p>
-          </div>
-          <CurrencyIcon className={cn(
-            "w-7 h-7",
-            cashStatus === 'healthy' ? 'text-emerald-500' :
-            cashStatus === 'warning' ? 'text-amber-500' : 'text-red-500'
-          )} />
-        </div>
-
-        {/* Expandable account breakdown */}
-        <AnimatePresence>
-          {expanded && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-              <div className="mt-3 pt-3 border-t border-border/30 space-y-2">
-                {cashAccounts.length > 0 ? cashAccounts.map(acc => (
-                  <div key={acc.id} className="flex justify-between items-center text-xs">
-                    <span className="text-muted-foreground">{acc.icon || '🏦'} {acc.name}</span>
-                    <span className="font-bold text-foreground">{formatCurrency(acc.balance)}</span>
-                  </div>
-                )) : (
-                  <p className="text-[10px] text-muted-foreground">No accounts added yet</p>
-                )}
-                <div className="pt-2 border-t border-border/30 space-y-1.5">
-                  <div className="flex justify-between text-[10px]">
-                    <span className="text-muted-foreground">Monthly Bills</span>
-                    <span className="font-semibold">{formatCurrency(monthlyRecurring)}</span>
-                  </div>
-                  <div className="flex justify-between text-[10px]">
-                    <span className="text-muted-foreground">Avg Monthly Spend</span>
-                    <span className="font-semibold">{formatCurrency(monthlyExpenses)}</span>
-                  </div>
-                </div>
-                <button
-                  onClick={(e) => { e.stopPropagation(); onNavigate('wallet') }}
-                  className="w-full py-2 rounded-xl bg-primary/10 text-primary text-[10px] font-bold hover:bg-primary/20 transition-colors"
-                >
-                  Manage Accounts →
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {!expanded && <p className="text-[10px] text-muted-foreground mt-2">Tap to see accounts</p>}
-      </CardContent>
-    </Card>
-  )
-}
 
 // Cards are reordered from the Customize panel, not by dragging on Home.
 const InsightStackContext = React.createContext<DashCardId[]>([])

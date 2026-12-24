@@ -113,17 +113,7 @@ export const USER_LOCAL_STORAGE_KEYS: readonly string[] = [
   ...CLEANUP_ONLY_PREFERENCE_KEYS,
 ]
 
-/**
- * Legacy preference aliases used by the old row-per-table cloud format. New
- * atomic cloud backups store the original localStorage keys directly.
- */
-export const SYNC_PREFERENCE_KEYS: Record<string, BackupPreferenceKey> = Object.fromEntries(
-  BACKUP_PREFERENCE_KEYS.map((key) => [key, key]),
-) as Record<string, BackupPreferenceKey>
 
-export function isUserDataTableName(value: string): value is UserDataTableName {
-  return (USER_DATA_TABLES as readonly string[]).includes(value)
-}
 
 export function isBackupPreferenceKey(value: string): value is BackupPreferenceKey {
   return (BACKUP_PREFERENCE_KEYS as readonly string[]).includes(value)

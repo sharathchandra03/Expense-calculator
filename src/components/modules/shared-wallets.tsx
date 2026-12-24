@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence } from 'framer-motion'
 import {
@@ -18,10 +18,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { BottomSheet } from '@/components/modules/ledger/ledger-ui'
-import {
-  AvatarStack, EmptyPanel, Field, HeroIconButton, HeroStat, PersonAvatar, PrimaryButton, ScreenHero,
-  SectionLabel, SoftCard, StatusChip, textInputClass,
-} from '@/components/ui/people-kit'
+import { AvatarStack, EmptyPanel, Field, HeroIconButton, HeroStat, PersonAvatar, PrimaryButton, ScreenHero, SoftCard, StatusChip, textInputClass } from '@/components/ui/people-kit'
 import {
   SharedWalletService, WalletError, computeMemberStats, computeSettlements, equalShares, isSettlement, ownerOf, walletTotals,
 } from '@/services/SharedWalletService'
