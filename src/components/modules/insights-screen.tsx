@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowLeft, ChevronRight, Lightbulb, PiggyBank, Sparkles, TrendingDown, Trophy, Waves } from 'lucide-react'
 import { db } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
+import { goBack } from '@/lib/navigation'
 import { InsightEngine, type InsightKind, type RichInsight } from '@/services/InsightEngine'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
@@ -54,7 +55,7 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
         <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <button
-            onClick={() => onNavigateToTab('dashboard')}
+            onClick={goBack}
             aria-label="Back"
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 hover:bg-white/25"
           >

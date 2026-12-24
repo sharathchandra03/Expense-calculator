@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowLeft, ChevronDown, Search, HelpCircle, MessageSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { goBack } from '@/lib/navigation'
 
 interface FaqProps {
   /** Navigate back / to another tab. */
@@ -177,10 +178,6 @@ export function FAQ({ onNavigateToTab }: FaqProps = {}) {
   const [query, setQuery] = useState('')
   const [openKey, setOpenKey] = useState<string | null>(null)
 
-  const goBack = () => {
-    if (onNavigateToTab) onNavigateToTab('settings')
-    else window.history.back()
-  }
 
   const trimmed = query.trim().toLowerCase()
 

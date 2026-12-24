@@ -40,7 +40,7 @@ export function LedgerTotal({
   const accountsById = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts])
   const totals = useMemo(() => summarize(rows), [rows])
   // Net matches Overview (investing lowers what is left); savings rate counts investing as saving.
-  const net = totals.income - totals.expense - totals.invested
+  const net = totals.net
   // Previous period, for the comparison chip.
   const prev = useMemo(() => {
     const p = shiftPeriod(period, -1, startDay)

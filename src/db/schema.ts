@@ -49,6 +49,9 @@ export interface Transaction {
   gainAmount?: number;
   /** Investment sale only: holding value just before the sale (restored if the sale is deleted). */
   investmentValueBefore?: number;
+  /** Investment buy/sale: units bought or sold and the price per unit. */
+  units?: number;
+  unitPrice?: number;
   /** Category the row had before it was linked to a feature (restored on unlink). */
   originalCategory?: string;
   /** True when a manually entered row was matched to its bank record (kept, not duplicated). */
@@ -58,7 +61,7 @@ export interface Transaction {
 // One line in a lending record's history: the original loan, each repayment,
 // amount changes and the final settlement. Money events link to the ledger
 // transaction they created so they can be reversed.
-export type LendingEntryKind = 'initial' | 'repayment' | 'settlement' | 'increase' | 'decrease';
+export type LendingEntryKind = 'initial' | 'repayment' | 'settlement' | 'increase' | 'decrease' | 'rate_change';
 export interface LendingEntry {
   id: string;
   kind: LendingEntryKind;
@@ -70,6 +73,17 @@ export interface LendingEntry {
   transactionId?: string; // ledger transaction created for this entry
   note?: string;
   createdAt: string; // ISO timestamp (ordering)
+  /** repayment / settlement: part that reduced the principal. Missing on old entries (= amount). */
+  principalPart?: number;
+  /** repayment / settlement: part that paid interest (income if you lent, a cost if you borrowed). */
+  interestPart?: number;
+  /** settlement: principal forgiven when settling for less. No money moves. */
+  writtenOff?: number;
+  /** rate_change: terms before and after, as an ANNUAL % (from this entry's date). */
+  fromAnnualRate?: number;
+  toAnnualRate?: number;
+  fromType?: 'none' | 'simple' | 'compound';
+  toType?: 'none' | 'simple' | 'compound';
 }
 
 // Define lending structure (loans given to/taken from others)
@@ -78,8 +92,12 @@ export interface Lending {
   contactName: string;
   type: 'lent' | 'borrowed';
   amount: number;
-  interestRate: number; // annual interest in % (e.g. 5 for 5%)
+  /** Interest % in `ratePeriod` units (2 + 'month' = 2% a month). Missing period = per year. */
+  interestRate: number;
   interestType: 'none' | 'simple' | 'compound';
+  ratePeriod?: 'month' | 'year';
+  /** Date the money was actually lent/borrowed (interest starts here). Falls back to createdAt. */
+  startDate?: string; // YYYY-MM-DD
   expectedRepaymentDate?: string; // YYYY-MM-DD
   status: 'active' | 'paid';
   createdAt: string; // YYYY-MM-DD
@@ -235,7 +253,7 @@ export interface Tag {
 export interface Investment {
   id: string;
   name: string;
-  type: 'stock' | 'crypto' | 'mutual_fund' | 'etf' | 'real_estate' | 'gold';
+  type: 'stock' | 'crypto' | 'mutual_fund' | 'etf' | 'real_estate' | 'gold' | 'fd' | 'rd' | 'bond' | 'ppf' | 'other';
   symbol?: string; // e.g., AAPL, BTC
   quantity: number;
   buyPrice: number;
@@ -253,12 +271,20 @@ export interface Investment {
    * created before ledger linking). Linked buys/sales are added on top.
    */
   openingCost?: number;
+  /** Units are tracked (stocks, funds, gold grams): quantity = units held, buyPrice = average cost per unit. */
+  tracksUnits?: boolean;
+  /** Fixed income (FD, RD, bond, PPF): annual rate %, how interest is added, and maturity. */
+  interestRate?: number;
+  compounding?: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | 'simple' | 'payout';
+  maturityDate?: string; // YYYY-MM-DD
+  /** Monthly SIP / RD instalment reminder. Money only moves when the user confirms. */
+  sip?: { amount: number; day: number; accountId: string; active: boolean };
 }
 
 // NEW: Notification structure
 export interface Notification {
   id: string;
-  type: 'bill_due' | 'budget_warning' | 'goal_progress' | 'transaction' | 'system';
+  type: 'bill_due' | 'budget_warning' | 'goal_progress' | 'transaction' | 'system' | 'lending_due';
   title: string;
   message: string;
   read: boolean;

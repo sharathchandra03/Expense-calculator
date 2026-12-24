@@ -1,5 +1,6 @@
 'use client'
 
+import { haptic } from '@/lib/haptics'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, animate, motion, useReducedMotion } from 'framer-motion'
@@ -26,6 +27,7 @@ import {
 import { db } from '@/db/schema'
 import { getAppConfig } from '@/lib/app-config'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import {
   FinancialHealthService,
   type FinancialHealthResult,
@@ -65,13 +67,6 @@ const MILESTONES = [
   { score: 85, label: 'Excellent' },
 ]
 
-function haptic(ms = 8) {
-  try {
-    if (getAppConfig().hapticsEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(ms)
-    }
-  } catch {}
-}
 
 export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps) {
   const transactions = useLiveQuery(() => db.transactions.toArray())
@@ -416,6 +411,7 @@ function HealthHero({
         transition={{ duration: 0.42 }}
         className="relative flex items-center gap-3"
       >
+        <BackButton variant="hero" />
         <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[15px] bg-white/15 ring-1 ring-white/20 backdrop-blur-md">
           <HeartPulse className="h-5 w-5" strokeWidth={2.2} />
         </span>

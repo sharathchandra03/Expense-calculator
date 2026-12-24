@@ -5,24 +5,26 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { db, getProfile, saveProfile } from '@/db/schema'
 import { SyncCard } from '@/components/ui/sync-card'
 import { invalidateCurrencyCache, getCurrencySymbol, cn } from '@/lib/utils'
-import { csvRow } from '@/lib/csv'
+import { goBack } from '@/lib/navigation'
 import { useAuth } from '@/providers/AuthProvider'
 import { LocalDataService } from '@/services/LocalDataService'
 import { SyncService } from '@/services/SyncService'
 import { DataExportService } from '@/services/DataExportService'
 import { supabase } from '@/lib/supabase'
-import { localDateKey } from '@/lib/planned-payment-schedule'
 import { useTheme } from '@/providers/ThemeProvider'
 import {
   ArrowLeft, ChevronRight, Check, Crown, Trash2,
   Download, Upload, HardDriveDownload, Paperclip,
-  HelpCircle, MessageSquare, BellOff,
-  Smartphone, Palette, SlidersHorizontal, Bell, Database, Cloud, ShieldCheck, LifeBuoy, LayoutGrid, AlertTriangle,
+  HelpCircle, MessageSquare, Mail, BellOff, Star, Inbox, Receipt, ArrowLeftRight, Tag, KeyRound,
+  Palette, SlidersHorizontal, Bell, Database, Cloud, ShieldCheck, LifeBuoy, LayoutGrid, AlertTriangle,
 } from 'lucide-react'
 import { ProfileAvatar, useProfileIdentity } from '@/components/ui/fintech'
-import { useAppLock } from '@/providers/AppLockProvider'
+import { useAppLock, LOCK_DELAY_OPTIONS, type LockDelayId } from '@/providers/AppLockProvider'
+import { isBiometricAvailable } from '@/lib/biometric'
+import { RateAppSheet, openFeedbackForm } from '@/components/modules/rate-app-sheet'
+import { areAlertsEnabled, setAlertsEnabled } from '@/services/NotificationGenerator'
 import { AppConfig, getAppConfig, updateAppConfig } from '@/lib/app-config'
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/category-icons'
+import { useLiveQuery } from 'dexie-react-hooks'
 
 /* ─────────────────────────── Static option data ─────────────────────────── */
 
@@ -63,12 +65,32 @@ const DECIMAL_FORMAT_OPTIONS = [
   { value: 'none', label: 'No decimals' },
 ]
 
-const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Debit Card', 'Credit Card', 'Net Banking', 'Wallet']
+const COLOR_STYLE_OPTIONS = [
+  { value: 'green-red', label: 'Green income, red expense' },
+  { value: 'blue-red', label: 'Blue income, red expense' },
+  { value: 'green-orange', label: 'Green income, orange expense' },
+]
+
+const START_SCREEN_OPTIONS = [
+  { value: 'daily', label: 'Daily list' },
+  { value: 'calendar', label: 'Calendar' },
+]
+
+const LEDGER_SORT_OPTIONS = [
+  { value: 'time', label: 'Newest first (by time)' },
+  { value: 'date', label: 'By date' },
+  { value: 'amount', label: 'Largest amount first' },
+]
+
+const REMINDER_TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => {
+  const value = `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`
+  return { value, label: value }
+})
 
 const HOME_BALANCE_OPTIONS = [
-  { value: 'net', label: 'Show net balance for the summary' },
-  { value: 'total', label: 'Show total balance across accounts' },
-  { value: 'available', label: 'Show available (spendable) balance' },
+  { value: 'net', label: 'Balance after spend (income − expenses)' },
+  { value: 'total', label: 'Total balance across accounts' },
+  { value: 'available', label: 'Available after card dues' },
 ]
 
 const ORDINAL = (d: number) => `${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'}`
@@ -86,14 +108,19 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
   const { theme, setTheme: setProviderTheme } = useTheme()
   const { user, session } = useAuth()
   const profile = useProfileIdentity()
+  const lock = useAppLock()
+  const accounts = useLiveQuery(() => db.accounts.toArray(), [], []) ?? []
+  const [balanceLockAvailable, setBalanceLockAvailable] = useState<boolean | null>(null)
+  useEffect(() => { isBiometricAvailable().then(setBalanceLockAvailable) }, [])
   const [currency, setCurrency] = useState('INR')
   const [config, setConfig] = useState<AppConfig>(getAppConfig)
   const [toast, setToast] = useState<string | null>(null)
   const [showReset, setShowReset] = useState(false)
   const [showDeleteAccount, setShowDeleteAccount] = useState(false)
   const [picker, setPicker] = useState<null | PickerState>(null)
+  const [rateOpen, setRateOpen] = useState(false)
+  const [alertsOn, setAlertsOn] = useState(areAlertsEnabled)
 
-  const importRef = React.useRef<HTMLInputElement>(null)
   const restoreRef = React.useRef<HTMLInputElement>(null)
 
   // Load currency from profile/localStorage
@@ -119,10 +146,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
     try { await saveProfile({ currency: val }) } catch {}
   }
 
-  const goBack = () => {
-    if (onNavigateToTab) onNavigateToTab('more')
-    else window.history.back()
-  }
 
   const navigate = (tab: string) => {
     if (onNavigateToTab) onNavigateToTab(tab)
@@ -150,26 +173,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
       flash(error instanceof Error ? error.message : 'Could not restore this backup')
     }
     event.target.value = ''
-  }
-
-  const handleExportTransactions = async () => {
-    try {
-      const txns = await db.transactions.toArray()
-      if (!txns.length) { flash('No transactions to export'); return }
-      const headers = ['Date', 'Type', 'Category', 'Amount', 'Account', 'Description']
-      const rows = txns.map((t) => csvRow([t.date ?? '', t.type ?? '', t.category ?? '', t.amount ?? '', t.accountId ?? '', t.description ?? '']))
-      const csv = [headers.join(','), ...rows].join('\n')
-      downloadBlob(csv, `pennyflow-transactions-${today()}.csv`, 'text/csv')
-      flash('Transactions exported as CSV')
-    } catch {
-      flash('Export failed')
-    }
-  }
-
-  const handleImportTransactions = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Hand off to the dedicated CSV import flow.
-    e.target.value = ''
-    navigate('csvimport')
   }
 
   /* ── Danger zone ── */
@@ -287,6 +290,16 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
               })}
             />
             <NavRow
+              label="Income & Expense Colours"
+              value={COLOR_STYLE_OPTIONS.find(o => o.value === config.incomeExpenseColorStyle)?.label}
+              onClick={() => setPicker({
+                title: 'Income & Expense Colours',
+                options: COLOR_STYLE_OPTIONS,
+                selected: config.incomeExpenseColorStyle,
+                onSelect: (v) => setCfg('incomeExpenseColorStyle', v as AppConfig['incomeExpenseColorStyle']),
+              })}
+            />
+            <NavRow
               label="Time Format"
               value={TIME_FORMAT_OPTIONS.find(o => o.value === config.timeFormat)?.label}
               onClick={() => setPicker({
@@ -324,38 +337,25 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
               })}
             />
             <NavRow
-              label="Default Payment Mode"
-              value={config.defaultPaymentMode}
+              label="Default Account"
+              description="Pre-selected when you add a transaction"
+              value={accounts.find(a => a.id === config.defaultAccountId)?.name ?? 'None (choose each time)'}
               onClick={() => setPicker({
-                title: 'Default Payment Mode',
-                options: PAYMENT_MODE_OPTIONS.map(p => ({ value: p, label: p })),
-                selected: config.defaultPaymentMode,
-                onSelect: (v) => setCfg('defaultPaymentMode', v),
+                title: 'Default Account',
+                options: [{ value: '', label: 'None (choose each time)' }, ...accounts.map(a => ({ value: a.id, label: a.name }))],
+                selected: config.defaultAccountId,
+                onSelect: (v) => setCfg('defaultAccountId', v),
               })}
             />
             <NavRow
-              label="Default Expense Category"
-              value={config.defaultExpenseCategory}
-              onClick={() => setPicker({
-                title: 'Default Expense Category',
-                options: EXPENSE_CATEGORIES.map(c => ({ value: c.label, label: `${c.emoji}  ${c.label}` })),
-                selected: config.defaultExpenseCategory,
-                onSelect: (v) => setCfg('defaultExpenseCategory', v),
-              })}
-            />
-            <NavRow
-              label="Default Income Category"
-              value={config.defaultIncomeCategory}
-              onClick={() => setPicker({
-                title: 'Default Income Category',
-                options: INCOME_CATEGORIES.filter(c => c.id !== 'investment_sale').map(c => ({ value: c.label, label: `${c.emoji}  ${c.label}` })),
-                selected: config.defaultIncomeCategory,
-                onSelect: (v) => setCfg('defaultIncomeCategory', v),
-              })}
+              label="Categories & Defaults"
+              description="Add, reorder, hide or set default categories"
+              icon={Tag}
+              onClick={() => navigate('categories')}
             />
             <NavRow
               label="First Day of the Month"
-              value={ORDINAL(config.monthlyStartDate)}
+              value={`${ORDINAL(config.monthlyStartDate)} · used by Transactions`}
               onClick={() => setPicker({
                 title: 'First Day of the Month',
                 options: MONTH_DAY_OPTIONS,
@@ -390,6 +390,14 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
               onChange={(v) => setCfg('carryOverEnabled', v)}
             />
             <ToggleRow
+              label="Count investments as spending"
+              description={config.investmentsAsSpending
+                ? 'On: money you invest (SIP, stocks, gold) is added to Total spent on Home, Overview and Transactions. Budgets ignore it. Your Net balance and net worth stay the same.'
+                : 'Off (recommended): money you invest is shown on its own as Invested, not as spending, because it is still yours. It is still taken out of your Net balance.'}
+              value={config.investmentsAsSpending}
+              onChange={(v) => setCfg('investmentsAsSpending', v)}
+            />
+            <ToggleRow
               label="Haptics"
               description="Subtle taps when you interact with the app"
               value={config.hapticsEnabled}
@@ -399,20 +407,89 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
           </Card>
         </Section>
 
+        {/* ─────────────── Transactions ─────────────── */}
+        <Section title="Transactions">
+          <Card>
+            <NavRow
+              label="Opens On"
+              value={START_SCREEN_OPTIONS.find(o => o.value === config.startScreen)?.label}
+              onClick={() => setPicker({
+                title: 'Transactions opens on',
+                options: START_SCREEN_OPTIONS,
+                selected: config.startScreen,
+                onSelect: (v) => setCfg('startScreen', v as AppConfig['startScreen']),
+              })}
+            />
+            <NavRow
+              label="Sort Order"
+              value={LEDGER_SORT_OPTIONS.find(o => o.value === config.ledgerSort)?.label}
+              onClick={() => setPicker({
+                title: 'Sort order within a day',
+                options: LEDGER_SORT_OPTIONS,
+                selected: config.ledgerSort,
+                onSelect: (v) => setCfg('ledgerSort', v as AppConfig['ledgerSort']),
+              })}
+            />
+            <ToggleRow
+              label="Swipe Actions"
+              description="Swipe a transaction to edit or delete it"
+              value={config.swipeActionsEnabled}
+              onChange={(v) => setCfg('swipeActionsEnabled', v)}
+            />
+            <ToggleRow
+              label="Show Descriptions"
+              description="Show the note under each transaction in the list"
+              value={config.descriptionVisible}
+              onChange={(v) => setCfg('descriptionVisible', v)}
+              last
+            />
+          </Card>
+        </Section>
+
         {/* ─────────────── Notifications ─────────────── */}
         <Section title="Notifications">
           <Card>
             <ToggleRow
+              label="Alerts"
+              description="Bills, budgets, goals, lending and SIP alerts in your inbox"
+              value={alertsOn}
+              onChange={(v) => { setAlertsEnabled(v); setAlertsOn(v) }}
+            />
+            <ToggleRow
               label="Daily Reminder"
-              description={`Remind me daily at ${formatTime(config.dailyReminderTime, config.timeFormat)}.`}
+              description={`In-app reminder after ${formatTime(config.dailyReminderTime, config.timeFormat)} if you have not logged anything that day.`}
               value={config.dailyReminderEnabled}
               onChange={(v) => setCfg('dailyReminderEnabled', v)}
             />
+            {config.dailyReminderEnabled && (
+              <NavRow
+                label="Reminder Time"
+                value={formatTime(config.dailyReminderTime, config.timeFormat)}
+                onClick={() => setPicker({
+                  title: 'Reminder Time',
+                  options: REMINDER_TIME_OPTIONS.map(o => ({ value: o.value, label: formatTime(o.value, config.timeFormat) })),
+                  selected: config.dailyReminderTime,
+                  onSelect: (v) => setCfg('dailyReminderTime', v),
+                })}
+              />
+            )}
             <ToggleRow
               label="Budget Alerts"
-              description="Notify me when I go off-track with my budget."
+              description="Add an alert to your inbox when a budget is close to its limit or exceeded."
               value={config.budgetAlertsEnabled}
               onChange={(v) => setCfg('budgetAlertsEnabled', v)}
+            />
+            <NavRow
+              label="Notification Inbox"
+              description="See your alerts"
+              icon={Inbox}
+              onClick={() => navigate('notifications')}
+            />
+            <NavRow
+              label="Not receiving alerts?"
+              description="Run a check and fix it"
+              icon={BellOff}
+              onClick={() => navigate('notifhelp')}
               last
             />
           </Card>
@@ -421,14 +498,13 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         {/* ─────────────── Backup, Restore & Export ─────────────── */}
         <Section title="Backup, Restore & Export">
           <Card>
-            <NavRow label="Backup Data" description="Backup my PennyFlow data" onClick={handleBackup} chevron={false} icon={HardDriveDownload} />
-            <NavRow label="Restore Data" description="Restore from an existing backup (.bk file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Download} />
-            <NavRow label="Export Transactions" description="Export data to a spreadsheet or a PDF" onClick={handleExportTransactions} chevron={false} icon={Upload} />
-            <NavRow label="Import Transactions" description="Import data from a spreadsheet (.csv file)" onClick={() => importRef.current?.click()} chevron={false} icon={Upload} />
-            <NavRow label="Export Attachments" description="Export all receipt photos as a .zip file" onClick={() => navigate('receipts')} chevron={false} icon={Paperclip} last />
+            <NavRow label="Backup Data" description="Save a complete backup file to this device" onClick={handleBackup} chevron={false} icon={HardDriveDownload} />
+            <NavRow label="Restore Data" description="Restore from a PennyFlow backup (.bk or .json file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Download} />
+            <NavRow label="Export Transactions" description="Choose a date range, columns and file type" onClick={() => navigate('csvimport')} icon={Upload} />
+            <NavRow label="Import Transactions" description="Bring in a spreadsheet (.csv or Excel)" onClick={() => navigate('csvimport')} icon={ArrowLeftRight} />
+            <NavRow label="Receipts & Attachments" description="View, search and export your receipt photos" onClick={() => navigate('receipts')} icon={Paperclip} last />
           </Card>
           <input ref={restoreRef} type="file" accept=".bk,.json" className="hidden" onChange={handleRestoreFile} />
-          <input ref={importRef} type="file" accept=".csv" className="hidden" onChange={handleImportTransactions} />
         </Section>
 
         {/* ─────────────── Cloud Backup ─────────────── */}
@@ -441,15 +517,17 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
           <Card>
             <ToggleRow
               label="Account Balance Lock"
-              description="Require biometric to view balances"
+              description={balanceLockAvailable === false
+                ? 'Needs fingerprint, face or screen lock, which this device does not offer.'
+                : 'Ask for fingerprint, face or screen lock before balances are shown'}
               value={config.accountBalanceLock}
               onChange={(v) => setCfg('accountBalanceLock', v)}
+              disabled={balanceLockAvailable === false}
             />
             <AppLockRow />
-            <BiometricRow
-              value={config.biometricLoginEnabled}
-              onChange={(v) => setCfg('biometricLoginEnabled', v)}
-            />
+            <BiometricRow last={!lock.isEnabled} />
+            {lock.isEnabled && <AutoLockRow />}
+            {lock.isEnabled && <ChangePinRow />}
           </Card>
         </Section>
 
@@ -457,8 +535,10 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         <Section title="Support & Feedback">
           <Card>
             <NavRow label="FAQs" description="Find answers to your questions" onClick={() => navigate('faq')} icon={HelpCircle} />
-            <NavRow label="Query And Feedback" description="We generally reply within 24 hours" onClick={() => navigate('support')} icon={MessageSquare} />
-            <NavRow label="Not Receiving Notifications?" description="Not receiving notifications for reminders set" onClick={() => navigate('support')} icon={BellOff} last />
+            <NavRow label="Query And Feedback" description="Report a problem or ask for a feature" onClick={() => navigate('support')} icon={MessageSquare} />
+            <NavRow label="Contact Us" description="Email or message the team" onClick={() => navigate('contact')} icon={Mail} />
+            <NavRow label="Not Receiving Notifications?" description="Run a check and fix missing alerts" onClick={() => navigate('notifhelp')} icon={BellOff} />
+            <NavRow label="Rate PennyFlow" description="Share your experience on Google Play" onClick={() => setRateOpen(true)} icon={Star} last />
           </Card>
         </Section>
 
@@ -469,7 +549,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             <SimpleRow label="Privacy Policy" onClick={() => window.location.assign('/privacy')} />
             <SimpleRow label="Terms of Service" onClick={() => window.location.assign('/terms')} />
             <SimpleRow label="Account Deletion" onClick={() => window.location.assign('/account-deletion')} />
-            <SimpleRow label="Contact Us" onClick={() => navigate('support')} />
             <SimpleRow label="About App" onClick={() => navigate('about')} last />
           </Card>
         </Section>
@@ -485,6 +564,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 
       {/* ── Option picker sheet ── */}
       <PickerSheet picker={picker} onClose={() => setPicker(null)} />
+      <RateAppSheet isOpen={rateOpen} onClose={() => setRateOpen(false)} onSendFeedback={(stars) => openFeedbackForm(stars, navigate)} />
 
       {/* ── Confirm dialogs ── */}
       <ConfirmSheet
@@ -514,12 +594,12 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 /* ─────────────────────────── Sub-components ─────────────────────────── */
 
 const SECTION_STYLE: Record<string, { icon: React.ElementType; tint: string; fg: string }> = {
-  'App Icon': { icon: Smartphone, tint: 'bg-violet-500/12', fg: 'text-violet-500' },
   'Appearance': { icon: Palette, tint: 'bg-pink-500/12', fg: 'text-pink-500' },
   'Preferences': { icon: SlidersHorizontal, tint: 'bg-sky-500/12', fg: 'text-sky-500' },
   'Notifications': { icon: Bell, tint: 'bg-amber-500/12', fg: 'text-amber-500' },
   'Backup, Restore & Export': { icon: Database, tint: 'bg-emerald-500/12', fg: 'text-emerald-500' },
-  'Cloud Sync': { icon: Cloud, tint: 'bg-cyan-500/12', fg: 'text-cyan-500' },
+  'Cloud Backup': { icon: Cloud, tint: 'bg-cyan-500/12', fg: 'text-cyan-500' },
+  'Transactions': { icon: Receipt, tint: 'bg-teal-500/12', fg: 'text-teal-500' },
   'Security': { icon: ShieldCheck, tint: 'bg-indigo-500/12', fg: 'text-indigo-500' },
   'Support & Feedback': { icon: LifeBuoy, tint: 'bg-orange-500/12', fg: 'text-orange-500' },
   'More': { icon: LayoutGrid, tint: 'bg-fuchsia-500/12', fg: 'text-fuchsia-500' },
@@ -676,9 +756,8 @@ function AppLockRow() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <p className="text-[15px] font-semibold text-foreground">App Lock</p>
-            <ProBadge />
           </div>
-          <p className="mt-0.5 text-[12px] text-muted-foreground">Set up a security passcode</p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">Ask for a 4-digit PIN when the app opens</p>
         </div>
         <Toggle value={isEnabled} onChange={toggle} />
       </RowShell>
@@ -715,37 +794,108 @@ function AppLockRow() {
   )
 }
 
-/* Biometric login — uses AppLockProvider biometrics when available */
-function BiometricRow({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+/* Biometric unlock for the PIN lock screen. Needs App Lock and device support. */
+function BiometricRow({ last }: { last?: boolean }) {
   const { isBiometricAvailable, isBiometricEnabled, enableBiometric, disableBiometric, isEnabled } = useAppLock()
   const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const usable = isBiometricAvailable && isEnabled
 
   const toggle = async () => {
-    if (!isBiometricAvailable || !isEnabled) {
-      // Fall back to a local preference flag when native biometrics aren't set up.
-      onChange(!value)
-      return
-    }
+    setNote('')
+    if (isBiometricEnabled) { disableBiometric(); return }
     setBusy(true)
-    if (isBiometricEnabled) disableBiometric()
-    else await enableBiometric()
+    const ok = await enableBiometric()
     setBusy(false)
-    onChange(!value)
+    if (!ok) setNote('Biometric check did not complete. Try again.')
   }
 
-  const on = isBiometricAvailable && isEnabled ? isBiometricEnabled : value
+  const description = !isEnabled
+    ? 'Turn on App Lock first'
+    : !isBiometricAvailable
+      ? 'Not available on this device'
+      : note || 'Unlock with fingerprint or face instead of typing the PIN'
 
   return (
-    <RowShell last>
+    <RowShell last={last}>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <p className="text-[15px] font-semibold text-foreground">Biometric Login</p>
-          <ProBadge />
-        </div>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">Unlock the app using biometric login</p>
+        <p className="text-[15px] font-semibold text-foreground">Biometric Unlock</p>
+        <p className={cn('mt-0.5 text-[12px]', note ? 'text-red-500' : 'text-muted-foreground')}>{description}</p>
       </div>
-      <Toggle value={on} onChange={toggle} disabled={busy} />
+      <Toggle value={usable && isBiometricEnabled} onChange={toggle} disabled={busy || !usable} />
     </RowShell>
+  )
+}
+
+/* How long the app may stay in the background before the PIN is needed again. */
+function AutoLockRow() {
+  const { lockDelay, setLockDelay } = useAppLock()
+  const [open, setOpen] = useState(false)
+  const current = LOCK_DELAY_OPTIONS.find(o => o.id === lockDelay)?.label
+  return (
+    <>
+      <NavRow label="Auto-lock" value={current} onClick={() => setOpen(true)} />
+      <PickerSheet
+        picker={open ? {
+          title: 'Auto-lock',
+          options: LOCK_DELAY_OPTIONS.map(o => ({ value: o.id, label: o.label })),
+          selected: lockDelay,
+          onSelect: (v) => setLockDelay(v as LockDelayId),
+        } : null}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  )
+}
+
+function ChangePinRow() {
+  const { changePIN } = useAppLock()
+  const [open, setOpen] = useState(false)
+  const [oldPin, setOldPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const digits = (v: string) => v.replace(/\D/g, '').slice(0, 4)
+
+  const save = () => {
+    if (changePIN(oldPin, newPin)) {
+      setMsg({ ok: true, text: 'PIN changed' })
+      setOldPin(''); setNewPin('')
+      setTimeout(() => { setOpen(false); setMsg(null) }, 900)
+    } else {
+      setMsg({ ok: false, text: 'Current PIN is incorrect' })
+    }
+  }
+
+  const inputCls = 'h-10 min-w-0 flex-1 rounded-lg border border-border/50 bg-background px-3 text-center font-mono text-sm tracking-[0.5em] text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60'
+  return (
+    <>
+      <NavRow label="Change PIN" description="Replace your 4-digit PIN" icon={KeyRound} onClick={() => { setOpen(v => !v); setMsg(null) }} last />
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden border-t border-border/40 bg-secondary/30"
+          >
+            <div className="space-y-2 p-3">
+              <div className="flex gap-2">
+                <input type="password" inputMode="numeric" value={oldPin} onChange={(e) => setOldPin(digits(e.target.value))} placeholder="Current" className={inputCls} />
+                <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(digits(e.target.value))} placeholder="New" className={inputCls} />
+              </div>
+              {msg && <p className={cn('text-[12px]', msg.ok ? 'text-emerald-600' : 'text-red-500')}>{msg.text}</p>}
+              <button
+                onClick={save}
+                disabled={oldPin.length !== 4 || newPin.length !== 4}
+                className="h-10 w-full rounded-lg bg-primary text-xs font-bold text-primary-foreground disabled:opacity-40"
+              >
+                Save new PIN
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   )
 }
 
@@ -866,20 +1016,6 @@ function ConfirmSheet({ open, icon: Icon, title, body, confirmLabel, onConfirm, 
 }
 
 /* ─────────────────────────── Helpers ─────────────────────────── */
-
-function today() {
-  return localDateKey()
-}
-
-function downloadBlob(content: string, filename: string, type: string) {
-  const blob = new Blob([content], { type })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
 
 function formatTime(hhmm: string, fmt: '12h' | '24h') {
   const [h, m] = hhmm.split(':').map(Number)

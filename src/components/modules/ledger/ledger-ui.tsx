@@ -21,6 +21,12 @@ export function BottomSheet({
   footer?: React.ReactNode
   tall?: boolean
 }) {
+  // Escape closes the sheet (keyboard / accessibility).
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   return (
     <>
       <motion.div

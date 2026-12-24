@@ -8,6 +8,7 @@ import { db, type Account, type Transaction } from '@/db/schema'
 import { cn } from '@/lib/utils'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { BackButton } from '@/components/ui/back-button'
 import { ExportSheet } from '@/components/modules/export-sheet'
 import { buildWindow, inRange, parseYMD, periodTotals, toYMD } from '@/lib/statistics-engine'
 import { CashFlowTab, IncomeTab, SpendingTab } from './flow-tabs'
@@ -90,9 +91,12 @@ export function Statistics() {
     <div className="flex flex-col space-y-5 pb-8">
       {/* ===== Header ===== */}
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Statistics</h1>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">{fmtLong(window.startYMD)} – {fmtLong(window.endYMD)}</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <BackButton />
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">Statistics</h1>
+            <p className="mt-0.5 text-[13px] text-muted-foreground">{fmtLong(window.startYMD)} – {fmtLong(window.endYMD)}</p>
+          </div>
         </div>
         <button
           type="button"

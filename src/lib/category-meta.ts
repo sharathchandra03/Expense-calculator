@@ -43,6 +43,15 @@ export const DEFAULT_EXPENSE_CATEGORIES = [
   'Rent', 'Healthcare', 'Education', 'Subscriptions', 'Other',
 ]
 
+/**
+ * Lending/borrowing are tracked in Lending (person, balance, interest), never
+ * as a plain expense/income category, so pickers hide these names.
+ */
+const LOAN_CATEGORY_NAMES = new Set(['lending', 'borrowing', 'loan', 'loans', 'lent', 'borrowed', 'loan given', 'loan taken'])
+export function isLoanCategory(name: string): boolean {
+  return LOAN_CATEGORY_NAMES.has((name || '').trim().toLowerCase())
+}
+
 export const DEFAULT_INCOME_CATEGORIES = [
   'Salary', 'Freelance', 'Investment returns', 'Bonus', 'Gift',
   'Rental Income', 'Interest', 'Other',

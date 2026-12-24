@@ -4,13 +4,13 @@ import React, { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Clock, Wallet, Tag, RefreshCw, Crown, ChevronRight,
-  BarChart3, LayoutDashboard, PieChart, Settings as SettingsIcon,
-  HelpCircle, Bell, ShieldCheck,
+  Settings as SettingsIcon, PieChart,
+  HelpCircle, Bell, ShieldCheck, Sparkles, Target, Search, DatabaseBackup,
   Users, CreditCard, Link2, Camera, TrendingUp, Landmark, Upload, HeartHandshake, TrendingDown,
-  Megaphone, Star, MessageSquare, Info, LogOut, CalendarDays, SlidersHorizontal, Rows3,
+  Megaphone, MessageSquare, Mail, Star, Info, LogOut, CalendarDays, SlidersHorizontal, Rows3,
   CalendarClock,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, getCurrencySymbol } from '@/lib/utils'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getProfile, saveProfile } from '@/db/schema'
 import { useAuth } from '@/providers/AuthProvider'
@@ -19,10 +19,21 @@ import type { TabType } from '@/components/layout/bottom-nav'
 import { getLastBackup, type LastBackupInfo } from '@/services/DataExportService'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
-import { SyncCard } from '@/components/ui/sync-card'
 import { X, Trash2, Camera as CameraIcon, Check } from 'lucide-react'
 import { PlanLock } from '@/components/billing/feature-gate'
 import type { FeatureKey } from '@/lib/billing/types'
+import { useSubscription } from '@/providers/SubscriptionProvider'
+import { NetWorthService } from '@/services/NetWorthService'
+import { FinancialHealthService } from '@/services/FinancialHealthService'
+import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { Amount } from '@/components/ui/amount'
+import { getAppConfig } from '@/lib/app-config'
+import { haptic } from '@/lib/haptics'
+import { RateAppSheet, openFeedbackForm } from '@/components/modules/rate-app-sheet'
+import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import {
+  buildRows, summarize, periodContaining, todayISO, inRange, compactAmount,
+} from '@/components/modules/ledger/ledger-utils'
 
 // Shareable app details used by "Invite a friend" and "Rate app".
 const APP_NAME = 'PennyFlow'
@@ -38,46 +49,54 @@ interface MorePageProps {
 }
 
 interface GridItem {
-  id: TabType
+  /** Unique key; also the MANAGE_STYLE / live-hint key. */
+  id: string
   label: string
+  /** Static fallback shown until (or when) there is no live figure. */
   hint: string
   icon: React.ElementType
   feature?: FeatureKey
-  iconTone?: 'default' | 'pro'
+  /** Opens this tab... */
+  tab?: TabType
+  /** ...optionally on a given Transactions view, or runs a custom action. */
+  ledgerView?: 'daily' | 'calendar'
+  action?: 'search' | 'backup'
 }
 
 // Money — everyday tools.
 const MONEY_GRID: GridItem[] = [
-  { id: 'ledger', label: 'Transactions', hint: 'All activity', icon: Clock },
-  { id: 'plannedpayments', label: 'Planned', hint: 'Upcoming', icon: CalendarClock },
-  { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet },
-  { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag },
-  { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw },
-  { id: 'billing', label: 'Upgrade to Plus', hint: 'Get full access', icon: Crown, iconTone: 'pro' },
+  { id: 'ledger', label: 'Transactions', hint: 'All activity', icon: Clock, tab: 'ledger' },
+  { id: 'plannedpayments', label: 'Planned', hint: 'Upcoming', icon: CalendarClock, tab: 'plannedpayments' },
+  { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet, tab: 'budgets' },
+  { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag, tab: 'categories' },
+  { id: 'bills', label: 'Bills', hint: 'Due dates', icon: CurrencyReceiptIcon, tab: 'bills' },
+  { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw, tab: 'subscriptions' },
+  { id: 'goals', label: 'Goals', hint: 'Save for more', icon: Target, tab: 'goals' },
+  { id: 'debtplanner', label: 'Debt Planner', hint: 'Get debt-free', icon: TrendingDown, tab: 'debtplanner' },
 ]
 
 // Views & insights — different ways to look at the same data.
 const VIEW_GRID: GridItem[] = [
-  { id: 'dashboard', label: 'Home', hint: '', icon: LayoutDashboard },
-  { id: 'analytics', label: 'Analysis', hint: '', icon: BarChart3 },
-  { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart, feature: 'advanced_analytics' },
-  { id: 'dayview', label: 'Day', hint: '', icon: Rows3 },
-  { id: 'calendarview', label: 'Calendar', hint: '', icon: CalendarDays },
-  { id: 'customview', label: 'Custom', hint: '', icon: SlidersHorizontal },
+  { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart, tab: 'statistics', feature: 'advanced_analytics' },
+  { id: 'insights', label: 'AI Insights', hint: '', icon: Sparkles, tab: 'insights', feature: 'advanced_insights' },
+  { id: 'dayview', label: 'Day', hint: '', icon: Rows3, tab: 'ledger', ledgerView: 'daily' },
+  { id: 'calendarview', label: 'Calendar', hint: '', icon: CalendarDays, tab: 'ledger', ledgerView: 'calendar' },
+  { id: 'customview', label: 'Custom', hint: '', icon: SlidersHorizontal, tab: 'customview' },
+  { id: 'search', label: 'Search', hint: '', icon: Search, action: 'search' },
 ]
 
 // Manage — accounts, wealth and sharing.
 const MANAGE_GRID: GridItem[] = [
-  { id: 'accounts', label: 'Accounts', hint: 'Banks & cash', icon: CreditCard },
-  { id: 'connect', label: 'Connect Banks', hint: 'Auto-import', icon: Link2, feature: 'bank_sync' },
-  { id: 'investments', label: 'Investments', hint: 'Portfolio', icon: TrendingUp },
-  { id: 'lending', label: 'Lending', hint: 'Lent & borrowed', icon: HeartHandshake },
-  { id: 'assets', label: 'Assets', hint: 'What you own', icon: Landmark },
-  { id: 'splits', label: 'Split Expenses', hint: 'Split bills', icon: Users },
-  { id: 'sharedwallets', label: 'Shared Wallets', hint: 'Joint money', icon: Wallet },
-  { id: 'receipts', label: 'Receipts', hint: 'Photos & bills', icon: Camera },
-  { id: 'debtplanner', label: 'Debt Planner', hint: 'Get debt-free', icon: TrendingDown },
-  { id: 'csvimport', label: 'Import / Export', hint: 'CSV & files', icon: Upload },
+  { id: 'accounts', label: 'Accounts', hint: 'Banks & cash', icon: CreditCard, tab: 'accounts' },
+  { id: 'connect', label: 'Connect Banks', hint: 'Auto-import', icon: Link2, tab: 'connect', feature: 'bank_sync' },
+  { id: 'investments', label: 'Investments', hint: 'Portfolio', icon: TrendingUp, tab: 'investments' },
+  { id: 'lending', label: 'Lending', hint: 'Lent & borrowed', icon: HeartHandshake, tab: 'lending' },
+  { id: 'assets', label: 'Assets', hint: 'What you own', icon: Landmark, tab: 'assets' },
+  { id: 'splits', label: 'Split Expenses', hint: 'Split bills', icon: Users, tab: 'splits' },
+  { id: 'sharedwallets', label: 'Shared Wallets', hint: 'Joint money', icon: Wallet, tab: 'sharedwallets' },
+  { id: 'receipts', label: 'Receipts', hint: 'Photos & bills', icon: Camera, tab: 'receipts' },
+  { id: 'csvimport', label: 'Import / Export', hint: 'CSV & files', icon: Upload, tab: 'csvimport' },
+  { id: 'backup', label: 'Backup', hint: 'Save your data', icon: DatabaseBackup, action: 'backup' },
 ]
 
 // Money & Manage cards — per-item gradient icon + soft corner glow.
@@ -87,7 +106,9 @@ const MANAGE_STYLE: Record<string, { grad: string; glow: string; shadow: string 
   budgets: { grad: 'from-emerald-400 to-teal-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
   categories: { grad: 'from-fuchsia-400 to-pink-600', glow: 'from-fuchsia-500/15', shadow: 'shadow-fuchsia-500/30' },
   subscriptions: { grad: 'from-sky-400 to-cyan-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
-  billing: { grad: 'from-yellow-300 to-amber-500', glow: 'from-amber-400/25', shadow: 'shadow-amber-500/40' },
+  bills: { grad: 'from-orange-400 to-amber-600', glow: 'from-orange-500/15', shadow: 'shadow-orange-500/30' },
+  goals: { grad: 'from-pink-400 to-rose-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
+  backup: { grad: 'from-violet-400 to-indigo-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
   accounts: { grad: 'from-sky-400 to-blue-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
   connect: { grad: 'from-teal-400 to-emerald-600', glow: 'from-teal-500/15', shadow: 'shadow-teal-500/30' },
   investments: { grad: 'from-emerald-400 to-green-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
@@ -96,13 +117,101 @@ const MANAGE_STYLE: Record<string, { grad: string; glow: string; shadow: string 
   splits: { grad: 'from-violet-400 to-purple-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
   sharedwallets: { grad: 'from-indigo-400 to-blue-700', glow: 'from-indigo-500/15', shadow: 'shadow-indigo-500/30' },
   receipts: { grad: 'from-orange-400 to-rose-600', glow: 'from-orange-500/15', shadow: 'shadow-orange-500/30' },
-  debtplanner: { grad: 'from-pink-400 to-fuchsia-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
+  debtplanner: { grad: 'from-red-400 to-rose-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
   csvimport: { grad: 'from-cyan-400 to-sky-600', glow: 'from-cyan-500/15', shadow: 'shadow-cyan-500/30' },
 }
+
+interface MoreStats {
+  netWorth: number
+  monthSpent: number
+  monthCount: number
+  dueBills: number
+  dueBillsAmount: number
+  health: { score: number; label: string; hasData: boolean }
+  hints: Record<string, string>
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** One live query that turns every table the More page links to into a short figure. */
+function useMoreStats(): MoreStats | null {
+  return useLiveQuery(async (): Promise<MoreStats> => {
+    const [accounts, assets, investments, lending, goals, debts, budgets, bills, subs, planned, splits, wallets, conns, txs] = await Promise.all([
+      db.accounts.toArray(), db.assets.toArray(), db.investments.toArray(), db.lending.toArray(), db.goals.toArray(),
+      db.debts.toArray(), db.budgets.toArray(), db.bills.toArray(), db.subscriptions.toArray(), db.plannedPayments.toArray(),
+      db.splits.toArray(), db.sharedWallets.toArray(), db.financialConnections.toArray(), db.transactions.toArray(),
+    ])
+    const money = (n: number) => `${n < 0 ? '-' : ''}${getCurrencySymbol()}${compactAmount(n)}`
+
+    const nw = NetWorthService.compute(accounts, assets, investments, lending, goals, debts)
+
+    const startDay = Math.min(28, Math.max(1, Number(getAppConfig().monthlyStartDate) || 1))
+    const period = periodContaining(todayISO(), startDay)
+    const monthTx = txs.filter(t => t.date && inRange(t.date, period.start, period.end))
+    const totals = summarize(buildRows(monthTx))
+
+    const unpaid = bills.filter(b => !b.isPaid)
+    const dueBillsAmount = unpaid.reduce((sum, b) => sum + (Number(b.amount) || 0), 0)
+
+    const upcoming = planned.filter(p => p.status === 'planned').length
+    const activeBudgets = budgets.filter(b => b.isActive !== false)
+    const budgetAlerts = BudgetManagementService.getBudgetAlerts(budgets, txs).length
+    const activeSubs = subs.filter(x => x.isActive)
+    const monthlySubs = activeSubs.reduce((sum, x) => {
+      const a = Number(x.amount) || 0
+      return sum + (x.cycle === 'yearly' ? a / 12 : x.cycle === 'weekly' ? (a * 52) / 12 : a)
+    }, 0)
+    const activeGoals = goals.filter(g => (g.status ?? 'active') === 'active')
+    const activeDebts = debts.filter(d => d.status !== 'paid' && d.balance > 0)
+    const debtLeft = activeDebts.reduce((sum, d) => sum + d.balance, 0)
+    const linked = conns.filter(c => c.status === 'active').length
+    const lent = lending.filter(l => l.type === 'lent' && l.status === 'active').reduce((sum, l) => sum + (Number(l.amount) || 0), 0)
+    const borrowed = lending.filter(l => l.type === 'borrowed' && l.status === 'active').reduce((sum, l) => sum + (Number(l.amount) || 0), 0)
+    const receipts = txs.filter(t => !!t.receiptImage).length
+    const openSplits = splits.length
+    const liveWallets = wallets.filter(w => !w.archived).length
+
+    const health = FinancialHealthService.calculate({
+      transactions: txs, lending, assets, bills, budgets, goals, investments, accounts, debts,
+    })
+
+    const hints: Record<string, string> = {}
+    if (totals.count > 0) hints.ledger = `${plural(totals.count, 'entry', 'entries')} this month`
+    if (planned.length > 0) hints.plannedpayments = upcoming ? `${upcoming} upcoming` : 'Nothing pending'
+    if (budgets.length > 0) hints.budgets = budgetAlerts ? `${plural(budgetAlerts, 'alert')}` : `${activeBudgets.length} on track`
+    if (bills.length > 0) hints.bills = unpaid.length ? `${unpaid.length} unpaid · ${money(dueBillsAmount)}` : 'All paid'
+    if (activeSubs.length > 0) hints.subscriptions = `${money(monthlySubs)}/month`
+    if (goals.length > 0) hints.goals = activeGoals.length ? `${activeGoals.length} active` : 'All achieved'
+    if (debts.length > 0) hints.debtplanner = activeDebts.length ? `${money(debtLeft)} left` : 'Debt-free'
+    if (accounts.length > 0) hints.accounts = plural(accounts.length, 'account')
+    hints.connect = linked ? `${linked} linked` : 'Auto-import'
+    if (investments.length > 0) hints.investments = money(nw.investments)
+    if (lent > 0 || borrowed > 0) hints.lending = lent && borrowed ? `Net ${money(lent - borrowed)}` : lent ? `Owed ${money(lent)}` : `You owe ${money(borrowed)}`
+    if (assets.length > 0) hints.assets = money(nw.otherAssets)
+    if (openSplits > 0) hints.splits = plural(openSplits, 'split')
+    if (liveWallets > 0) hints.sharedwallets = plural(liveWallets, 'wallet')
+    if (receipts > 0) hints.receipts = plural(receipts, 'receipt')
+
+    return {
+      netWorth: nw.netWorth,
+      monthSpent: totals.expense,
+      monthCount: totals.count,
+      dueBills: unpaid.length,
+      dueBillsAmount,
+      health: { score: health.score, label: FinancialHealthService.getScoreLabel(health.score), hasData: health.hasData },
+      hints,
+    }
+  }, [], null) ?? null
+}
+
 export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: MorePageProps) {
   const { user, signOut } = useAuth()
   const { showToast } = useToast()
   const isOperator = isOperatorEmail(user?.email)
+  const stats = useMoreStats()
+  const [rateOpen, setRateOpen] = useState(false)
+  const { summary } = useSubscription()
+  const isPlus = summary.planCode !== 'free'
   const [profileName, setProfileName] = useState<string>('')
   const [profileAvatar, setProfileAvatar] = useState<string | undefined>(undefined)
   const [lastBackup, setLastBackup] = useState<LastBackupInfo | null>(() => getLastBackup())
@@ -116,9 +225,6 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
   const [savingProfile, setSavingProfile] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const avatarInputRef = React.useRef<HTMLInputElement>(null)
-
-  // Inline cloud sync / sign-in sheet — previously only reachable from Settings.
-  const [isSyncOpen, setIsSyncOpen] = useState(false)
 
   const openEditProfile = () => {
     setDraftName(profileName || '')
@@ -175,9 +281,16 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
     }
   }
 
-  // Rate app — open the app in a new tab (store link can be swapped in later).
-  const handleRateApp = () => {
-    window.open(APP_URL, '_blank', 'noopener,noreferrer')
+  // One entry point for every grid cell: tab, Transactions sub-view, or a custom action.
+  const openItem = (item: GridItem) => {
+    haptic(8)
+    try {
+      if (item.ledgerView) sessionStorage.setItem('pennyflow:ledger-view', item.ledgerView)
+      if (item.action === 'search') sessionStorage.setItem('pennyflow:open-ledger-search', '1')
+    } catch {}
+    if (item.action === 'backup') onBackupClick()
+    else if (item.action === 'search') onNavigateToTab('ledger')
+    else if (item.tab) onNavigateToTab(item.tab)
   }
 
   const handleSignOut = async () => {
@@ -304,6 +417,22 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
       </header>
 
       <motion.div variants={container} initial="hidden" animate="show" className="space-y-7 px-4 pb-10 pt-6">
+        {/* ── KPI strip ────────────────────────────────────────────── */}
+        <motion.div variants={rise} className="grid grid-cols-3 gap-2.5">
+          <KpiTile label="Net worth" onClick={() => onNavigateToTab('assets')}>
+            <Amount value={stats?.netWorth ?? 0} size="sm" className="font-bold text-foreground" />
+          </KpiTile>
+          <KpiTile label="This month" onClick={() => onNavigateToTab('ledger')}>
+            <Amount value={stats?.monthSpent ?? 0} size="sm" className="font-bold text-foreground" />
+          </KpiTile>
+          <KpiTile label="Bills due" onClick={() => onNavigateToTab('bills')}>
+            <Amount value={stats?.dueBillsAmount ?? 0} size="sm" className={cn('font-bold', stats?.dueBills ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')} />
+            <span className="mt-0.5 block text-[10.5px] text-muted-foreground">
+              {stats ? (stats.dueBills ? `${stats.dueBills} unpaid` : 'All paid') : ' '}
+            </span>
+          </KpiTile>
+        </motion.div>
+
         {/* ── Financial health ─────────────────────────────────────── */}
         <motion.button
           variants={rise}
@@ -311,11 +440,17 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           className="flex w-full items-center gap-4 overflow-hidden rounded-[20px] bg-gradient-to-br from-[#1d1745] to-[#0f0c26] p-4 text-left shadow-elevated ring-1 ring-white/10 active:scale-[0.99] transition-transform"
         >
           <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-amber-300/15 ring-1 ring-amber-300/30">
-            <Crown className="h-5 w-5 text-amber-300" strokeWidth={1.8} />
+            {stats?.health.hasData ? (
+              <span className="text-[16px] font-bold tabular-nums text-amber-300">{stats.health.score}</span>
+            ) : (
+              <Crown className="h-5 w-5 text-amber-300" strokeWidth={1.8} />
+            )}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-semibold text-white">Financial health</span>
-            <span className="mt-0.5 block text-[12px] leading-snug text-white/60">Your score and what to improve</span>
+            <span className="mt-0.5 block text-[12px] leading-snug text-white/60">
+              {stats?.health.hasData ? `${stats.health.label} · score out of 100` : 'Add a few transactions to get your score'}
+            </span>
           </span>
           <ChevronRight className="h-5 w-5 flex-shrink-0 text-white/50" />
         </motion.button>
@@ -323,15 +458,15 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <motion.button
           variants={rise}
           onClick={() => onNavigateToTab('billing')}
-          className="flex min-h-[84px] w-full items-center gap-3 rounded-[20px] border border-primary/15 bg-card px-4 py-3.5 text-left shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
+          className="flex min-h-[72px] w-full items-center gap-3 rounded-[20px] border border-primary/15 bg-card px-4 py-3.5 text-left shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
         >
           <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <Crown className="h-5 w-5" strokeWidth={1.9} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-semibold text-foreground">Get more with Plus</span>
+            <span className="block text-[14px] font-semibold text-foreground">{isPlus ? 'Your Plus plan' : 'Get more with Plus'}</span>
             <span className="mt-1 block max-w-[250px] text-[11.5px] leading-[1.45] text-muted-foreground">
-              Get bank sync, advanced insights and richer exports.
+              {isPlus ? 'View your plan and renewal details.' : 'Get bank sync, advanced insights and richer exports.'}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
@@ -340,7 +475,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <MoreSection title="Money">
           <div className="grid grid-cols-2 gap-2.5">
             {MONEY_GRID.map((item) => (
-              <ManageCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
             ))}
           </div>
         </MoreSection>
@@ -348,7 +483,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <MoreSection title="Views & insights">
           <CellGrid cols={3}>
             {VIEW_GRID.map((item) => (
-              <ViewCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+              <ViewCell key={item.id} item={item} onClick={() => openItem(item)} />
             ))}
           </CellGrid>
         </MoreSection>
@@ -356,7 +491,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <MoreSection title="Manage">
           <div className="grid grid-cols-2 gap-2.5">
             {MANAGE_GRID.map((item) => (
-              <ManageCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
             ))}
           </div>
         </MoreSection>
@@ -364,7 +499,8 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <MoreSection title="Help & app">
           <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
             <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
-            <ListRow icon={Star} label="Rate app" onClick={handleRateApp} />
+            <ListRow icon={Star} label="Rate app" onClick={() => setRateOpen(true)} />
+            <ListRow icon={Mail} label="Contact us" onClick={() => onNavigateToTab('contact')} />
             <ListRow icon={MessageSquare} label="Query / feedback" onClick={() => onNavigateToTab('support')} />
             <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('faq')} />
             <ListRow icon={Info} label="About app" onClick={() => onNavigateToTab('about')} last={!isOperator} />
@@ -398,6 +534,8 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         onCancel={() => setShowSignOutConfirm(false)}
       />
 
+      <RateAppSheet isOpen={rateOpen} onClose={() => setRateOpen(false)} onSendFeedback={(stars) => openFeedbackForm(stars, (tab) => onNavigateToTab(tab as TabType))} />
+
       {/* Edit profile sheet — change name & upload a photo inline */}
       <EditProfileSheet
         isOpen={isEditOpen}
@@ -414,8 +552,6 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         onSave={handleSaveProfile}
       />
 
-      {/* Cloud sync / sign-in sheet — back up without leaving this page */}
-      <SyncSheet isOpen={isSyncOpen} onClose={() => setIsSyncOpen(false)} />
     </div>
   )
 }
@@ -559,47 +695,6 @@ function EditProfileSheet({
   )
 }
 
-/* ── Cloud sync / sign-in sheet ──────────────────────────────────── */
-function SyncSheet({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          className="absolute inset-0 z-50 flex items-end justify-center"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-        >
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} />
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-            className="relative w-full rounded-t-[1.8rem] bg-card border-t border-border/60 p-5 pb-8 shadow-elevated"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Cloud sync"
-          >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border" />
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-[18px] font-bold text-foreground">Cloud sync &amp; backup</h3>
-              <button
-                onClick={onClose}
-                aria-label="Close"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <SyncCard />
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  )
-}
-
 /* ── Reusable pieces ─────────────────────────────────────────────── */
 function MoreSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -623,6 +718,18 @@ function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }
       {/* Odd trailing cell: fill the gap so the divider grid stays clean */}
       {React.Children.count(children) % cols !== 0 && <div className="bg-card" />}
     </div>
+  )
+}
+
+function KpiTile({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex min-h-[72px] min-w-0 flex-col items-start justify-center rounded-2xl border border-border bg-card px-3 py-2.5 text-left shadow-card transition-transform active:scale-[0.97]"
+    >
+      <span className="mb-1 block w-full truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+      {children}
+    </button>
   )
 }
 
@@ -651,7 +758,7 @@ function IconTile({
 }
 
 
-function ManageCard({ item, onClick }: { item: GridItem; onClick: () => void }) {
+function ManageCard({ item, hint, onClick }: { item: GridItem; hint?: string; onClick: () => void }) {
   const st = MANAGE_STYLE[item.id]
   const Icon = item.icon
   return (
@@ -668,7 +775,7 @@ function ManageCard({ item, onClick }: { item: GridItem; onClick: () => void }) 
           <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">{item.label}</span>
           {item.feature && <PlanLock feature={item.feature} />}
         </span>
-        <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground">{item.hint}</span>
+        <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground">{hint ?? item.hint}</span>
       </span>
     </button>
   )

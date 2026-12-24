@@ -27,11 +27,13 @@ import {
   saleGain,
 } from '@/services/LedgerAccountingService'
 import { formatCurrency } from '@/lib/utils'
+import { type CashFlow, type Compounding, defaultCompounding, fixedIncomeValue, isFixedIncome, xirr, yearsBetween } from '@/lib/investment-math'
 import { localDateKey } from '@/lib/planned-payment-schedule'
 
 export const INVESTMENT_SALE_CATEGORY = 'Investment sale'
 
 const round2 = (n: number) => Math.round(n * 100) / 100
+const round4 = (n: number) => Math.round(n * 10000) / 10000
 const TABLES = [db.accounts, db.assets, db.transactions, db.systemLogs, db.investments]
 
 export class InvestmentError extends Error {}
@@ -51,6 +53,21 @@ export interface HoldingStats {
   isClosed: boolean
   /** Ledger rows owned by this holding, newest first. */
   entries: Transaction[]
+  /** Units held (0 when units are not tracked). Average-cost method. */
+  units: number
+  avgCost: number
+  /** Latest price per unit (currentValue / units). */
+  unitPrice: number
+  /** Total gain incl. payouts and sales: (value + money back − put in) / put in. */
+  absoluteReturn: number
+  /** Annualised return (XIRR), e.g. 0.12 = 12%/yr. null if not computable. */
+  xirr: number | null
+  /** Days since the first money went in (returns < 365 days are shown as absolute). */
+  daysHeld: number
+  fixedIncome: boolean
+  /** Fixed income only: projected value on the maturity date. */
+  maturityValue: number | null
+  matured: boolean
 }
 
 export type HoldingEntryKind = 'buy' | 'return' | 'sale'
@@ -67,7 +84,8 @@ export interface DeleteSnapshot {
   entries: Transaction[]
 }
 
-type Target = { investmentId: string } | { newHolding: { name: string; type?: Investment['type'] } }
+export type HoldingDetails = Partial<Pick<Investment, 'type' | 'symbol' | 'notes' | 'tracksUnits' | 'interestRate' | 'compounding' | 'maturityDate' | 'sip'>>
+type Target = { investmentId: string } | { newHolding: { name: string } & HoldingDetails }
 
 const isOwnedBy = (t: Transaction, id: string) => t.sourceEntityType === 'investment' && t.sourceEntityId === id
 
@@ -86,26 +104,57 @@ export class InvestmentLedgerService {
       .sort((a, b) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`))
   }
 
-  static stats(investment: Investment, transactions: Transaction[]): HoldingStats {
+  static stats(investment: Investment, transactions: Transaction[], today: string = localDateKey()): HoldingStats {
     const entries = this.entriesFor(investment, transactions)
     let buys = 0
     let principalBack = 0
     let returns = 0
     let realisedGain = 0
+    let unitsIn = 0
+    let unitsOut = 0
+    let sold = 0
+    const opening = Number(investment.openingCost) || 0
+    const flows: CashFlow[] = opening > 0 ? [{ date: investment.purchaseDate, amount: -opening }] : []
+    const deposits: CashFlow[] = opening > 0 ? [{ date: investment.purchaseDate, amount: opening }] : []
     for (const t of entries) {
       const kind = entryKind(t)
-      if (kind === 'buy' && isInvestmentBuy(t)) buys += Math.abs(t.amount)
-      else if (kind === 'return') returns += Math.abs(t.amount)
-      else if (kind === 'sale') {
+      const amount = Math.abs(t.amount)
+      if (kind === 'buy' && isInvestmentBuy(t)) {
+        buys += amount
+        unitsIn += Number(t.units) || 0
+        flows.push({ date: t.date, amount: -amount })
+        deposits.push({ date: t.date, amount })
+      } else if (kind === 'return') {
+        returns += amount
+        flows.push({ date: t.date, amount })
+      } else if (kind === 'sale') {
         principalBack += Number(t.principalAmount) || 0
         realisedGain += saleGain(t)
+        unitsOut += Number(t.units) || 0
+        sold += amount
+        flows.push({ date: t.date, amount })
       }
     }
-    const opening = Number(investment.openingCost) || 0
     const invested = round2(opening + buys)
     const costBasis = round2(Math.max(0, invested - principalBack))
     const isClosed = investment.status === 'closed'
-    const currentValue = isClosed ? 0 : round2(Number(investment.currentValue) || 0)
+    const fixed = isFixedIncome(investment.type) && (Number(investment.interestRate) || 0) > 0
+    const comp: Compounding = investment.compounding ?? defaultCompounding(investment.type)
+    // Fixed income grows by formula; scale deposits to the part still held.
+    const heldShare = invested > 0 ? costBasis / invested : 0
+    const scaled = deposits.map(d => ({ ...d, amount: d.amount * heldShare }))
+    const currentValue = isClosed ? 0
+      : fixed ? fixedIncomeValue(scaled, Number(investment.interestRate), comp, today, investment.maturityDate)
+      : round2(Number(investment.currentValue) || 0)
+    const maturityValue = fixed && investment.maturityDate
+      ? fixedIncomeValue(scaled, Number(investment.interestRate), comp, investment.maturityDate, investment.maturityDate)
+      : null
+    const units = investment.tracksUnits
+      ? round4(unitsIn - unitsOut || (unitsIn === 0 ? Number(investment.quantity) || 0 : 0))
+      : 0
+    if (!isClosed && currentValue > 0) flows.push({ date: today, amount: currentValue })
+    const first = flows.reduce((m, f) => (f.date < m ? f.date : m), today)
+    const absoluteReturn = invested > 0 ? (currentValue + sold + returns - invested) / invested : 0
     return {
       invested,
       costBasis,
@@ -115,7 +164,43 @@ export class InvestmentLedgerService {
       unrealisedGain: isClosed ? 0 : round2(currentValue - costBasis),
       isClosed,
       entries,
+      units,
+      avgCost: units > 0 ? round2(costBasis / units) : 0,
+      unitPrice: units > 0 ? round2(currentValue / units) : 0,
+      absoluteReturn,
+      xirr: xirr(flows),
+      daysHeld: Math.round(yearsBetween(first, today) * 365),
+      fixedIncome: fixed,
+      maturityValue,
+      matured: fixed && !!investment.maturityDate && investment.maturityDate <= today && !isClosed,
     }
+  }
+
+  /** Portfolio-wide annualised return (XIRR) over every holding's cash flows. */
+  static portfolioXirr(investments: Investment[], transactions: Transaction[], today: string = localDateKey()): { xirr: number | null; daysHeld: number } {
+    const flows: CashFlow[] = []
+    for (const inv of investments) {
+      const s = this.stats(inv, transactions, today)
+      const opening = Number(inv.openingCost) || 0
+      if (opening > 0) flows.push({ date: inv.purchaseDate, amount: -opening })
+      for (const t of s.entries) {
+        const k = entryKind(t)
+        if (k === 'buy' && isInvestmentBuy(t)) flows.push({ date: t.date, amount: -Math.abs(t.amount) })
+        else if (k !== 'buy') flows.push({ date: t.date, amount: Math.abs(t.amount) })
+      }
+      if (!s.isClosed && s.currentValue > 0) flows.push({ date: today, amount: s.currentValue })
+    }
+    const first = flows.reduce((m, f) => (f.date < m ? f.date : m), today)
+    return { xirr: xirr(flows), daysHeld: Math.round(yearsBetween(first, today) * 365) }
+  }
+
+  /** SIP / RD instalment due this month and not recorded yet. */
+  static sipDue(investment: Investment, transactions: Transaction[], today: string = localDateKey()): boolean {
+    const sip = investment.sip
+    if (!sip?.active || investment.status === 'closed' || !(sip.amount > 0)) return false
+    if (Number(today.slice(8, 10)) < Math.min(28, Math.max(1, sip.day))) return false
+    const month = today.slice(0, 7)
+    return !this.entriesFor(investment, transactions).some(t => isInvestmentBuy(t) && t.date.startsWith(month))
   }
 
   /** Expenses that can be turned into an investment: plain spending, not owned by any feature. */
@@ -147,9 +232,45 @@ export class InvestmentLedgerService {
     const investment = await db.investments.get(investmentId)
     if (!investment) return
     const owned = await db.transactions.where('sourceEntityId').equals(investmentId).toArray()
-    const { costBasis } = this.stats(investment, owned)
+    const s = this.stats(investment, owned)
+    if (investment.tracksUnits) {
+      const units = s.units
+      await db.investments.update(investmentId, {
+        quantity: units,
+        buyPrice: units > 0 ? round2(s.costBasis / units) : 0,
+        ...(s.fixedIncome ? { currentValue: s.currentValue } : {}),
+      })
+      return
+    }
     const quantity = investment.quantity > 0 ? investment.quantity : 1
-    await db.investments.update(investmentId, { quantity, buyPrice: round2(costBasis / quantity) })
+    await db.investments.update(investmentId, {
+      quantity,
+      buyPrice: round2(s.costBasis / quantity),
+      // Fixed income value comes from the rate formula, never typed.
+      ...(s.fixedIncome && !s.isClosed ? { currentValue: s.currentValue, currentPrice: s.currentValue } : {}),
+    })
+  }
+
+  /** Recompute FD/RD/bond/PPF values for today (stored so net worth uses them). */
+  static async refreshFixedIncome(): Promise<void> {
+    const list = await db.investments.filter(i => i.status !== 'closed' && isFixedIncome(i.type) && (Number(i.interestRate) || 0) > 0).toArray()
+    for (const inv of list) {
+      const owned = await db.transactions.where('sourceEntityId').equals(inv.id).toArray()
+      const v = this.stats(inv, owned).currentValue
+      if (Math.abs(v - (Number(inv.currentValue) || 0)) >= 0.01) await db.investments.update(inv.id, { currentValue: v, currentPrice: v })
+    }
+  }
+
+  /** Edit name / type / symbol / notes / fixed-income terms / SIP. No money moves. */
+  static async updateDetails(investmentId: string, patch: { name?: string } & HoldingDetails): Promise<void> {
+    await run(async () => {
+      const inv = await db.investments.get(investmentId)
+      if (!inv) throw new InvestmentError('That investment no longer exists')
+      const clean: Partial<Investment> = { ...patch }
+      if (patch.name !== undefined) clean.name = patch.name.trim() || inv.name
+      await db.investments.update(investmentId, clean)
+      await this.syncCost(investmentId)
+    })
   }
 
   private static async resolveTarget(target: Target, date: string, accountId: string, seedName?: string): Promise<Investment> {
@@ -158,12 +279,16 @@ export class InvestmentLedgerService {
       if (!existing) throw new InvestmentError('That investment no longer exists')
       return existing
     }
-    const name = target.newHolding.name.trim() || seedName || 'Investment'
+    const { name: rawName, ...details } = target.newHolding
+    const name = rawName.trim() || seedName || 'Investment'
+    const type = details.type ?? InvestmentTrackingService.inferType(name)
     const investment: Investment = {
       id: generateUUID(),
       name,
-      type: target.newHolding.type ?? InvestmentTrackingService.inferType(name),
-      quantity: 1,
+      ...details,
+      type,
+      ...(isFixedIncome(type) ? { compounding: details.compounding ?? defaultCompounding(type) } : {}),
+      quantity: details.tracksUnits ? 0 : 1,
       buyPrice: 0,
       currentPrice: 0,
       currentValue: 0,
@@ -179,7 +304,8 @@ export class InvestmentLedgerService {
   private static async addValue(investment: Investment, delta: number): Promise<void> {
     const current = (await db.investments.get(investment.id)) ?? investment
     const value = round2(Math.max(0, (current.status === 'closed' ? 0 : current.currentValue) + delta))
-    await db.investments.update(investment.id, { currentValue: value, currentPrice: value, status: 'open' })
+    // Unit-tracked holdings keep their price per unit; others store value as "price".
+    await db.investments.update(investment.id, { currentValue: value, currentPrice: current.tracksUnits ? current.currentPrice : value, status: 'open' })
   }
 
   /** New purchase or top-up paid from an account. Debits the account once. */
@@ -190,14 +316,26 @@ export class InvestmentLedgerService {
     date?: string
     time?: string
     description?: string
+    /** Optional: units bought and price per unit (amount = units x price if amount is 0). */
+    units?: number
+    unitPrice?: number
   }): Promise<{ investmentId: string; transactionId: string }> {
-    const amount = round2(Math.abs(Number(input.amount) || 0))
+    const units = round4(Math.max(0, Number(input.units) || 0))
+    let unitPrice = round4(Math.max(0, Number(input.unitPrice) || 0))
+    let amount = round2(Math.abs(Number(input.amount) || 0))
+    if (!(amount > 0) && units > 0 && unitPrice > 0) amount = round2(units * unitPrice)
+    if (units > 0 && !(unitPrice > 0) && amount > 0) unitPrice = round4(amount / units)
     if (amount <= 0) throw new InvestmentError('Enter an amount greater than zero')
     if (!input.accountId) throw new InvestmentError('Choose the account you paid from')
     const date = input.date || localDateKey()
     return run(async () => {
-      const investment = await this.resolveTarget(input.target, date, input.accountId, input.description)
-      const description = input.description?.trim() || investment.name
+      const target: Target = 'newHolding' in input.target && units > 0
+        ? { newHolding: { ...input.target.newHolding, tracksUnits: true } }
+        : input.target
+      const investment = await this.resolveTarget(target, date, input.accountId, input.description)
+      if (units > 0 && !investment.tracksUnits) throw new InvestmentError('This holding is tracked by amount, not units. Leave units empty.')
+      if (!(units > 0) && investment.tracksUnits) throw new InvestmentError('Enter the units bought for this holding')
+      const description = input.description?.trim() || (units > 0 ? `${investment.name} · ${units} @ ${formatCurrency(unitPrice)}` : investment.name)
       const { transactionId } = await MoneyMovementService.apply({
         accountId: input.accountId,
         type: 'expense',
@@ -210,6 +348,7 @@ export class InvestmentLedgerService {
         time: input.time,
         sourceEntityType: 'investment',
         sourceEntityId: investment.id,
+        ...(units > 0 ? { extra: { units, unitPrice } } : {}),
       })
       if (!investment.transactionId) await db.investments.update(investment.id, { transactionId })
       await this.addValue(investment, amount)
@@ -288,13 +427,15 @@ export class InvestmentLedgerService {
   static async sell(input: {
     investmentId: string
     amountReceived: number
-    /** Share of the holding sold, 0 < fraction ≤ 1. */
+    /** Share of the holding sold, 0 < fraction ≤ 1 (ignored when `units` is given). */
     fraction: number
+    /** Units sold (unit-tracked holdings). Cost released uses the average cost. */
+    units?: number
     accountId: string
     date?: string
     time?: string
   }): Promise<string> {
-    if (!(input.fraction > 0)) throw new InvestmentError('Choose how much you sold')
+    if (!(input.fraction > 0) && !(Number(input.units) > 0)) throw new InvestmentError('Choose how much you sold')
     if (!(Number(input.amountReceived) > 0)) throw new InvestmentError('Enter the amount you received')
     if (!input.accountId) throw new InvestmentError('Choose the account that received the money')
     return run(async () => {
@@ -302,7 +443,11 @@ export class InvestmentLedgerService {
       if (!investment || investment.status === 'closed') throw new InvestmentError('This investment is already fully sold')
       const owned = await db.transactions.where('sourceEntityId').equals(investment.id).toArray()
       const stats = this.stats(investment, owned)
-      const sale = this.previewSale(stats, input.amountReceived, input.fraction)
+      const unitsSold = investment.tracksUnits ? round4(Number(input.units) || 0) : 0
+      if (investment.tracksUnits && !(unitsSold > 0)) throw new InvestmentError('Enter the units you sold')
+      if (unitsSold > stats.units + 1e-6) throw new InvestmentError(`You only hold ${stats.units} units`)
+      const fraction = unitsSold > 0 && stats.units > 0 ? unitsSold / stats.units : input.fraction
+      const sale = this.previewSale(stats, input.amountReceived, fraction)
       const full = sale.share >= 0.999
       const { transactionId } = await MoneyMovementService.apply({
         accountId: input.accountId,
@@ -320,12 +465,13 @@ export class InvestmentLedgerService {
         extra: {
           gainAmount: full ? round2(sale.received - stats.costBasis) : sale.gain,
           investmentValueBefore: stats.currentValue,
+          ...(unitsSold > 0 ? { units: unitsSold, unitPrice: round4(sale.received / unitsSold) } : {}),
         },
       })
       const remaining = full ? 0 : round2(stats.currentValue * (1 - sale.share))
       await db.investments.update(investment.id, {
         currentValue: remaining,
-        currentPrice: remaining,
+        currentPrice: investment.tracksUnits ? investment.currentPrice : remaining,
         status: full ? 'closed' : 'open',
       })
       await this.syncCost(investment.id)
@@ -333,8 +479,20 @@ export class InvestmentLedgerService {
     })
   }
 
-  /** Market value only. Never creates a transaction. */
-  static async updateValue(investmentId: string, value: number): Promise<void> {
+  /**
+   * Market value only. Never creates a transaction. For unit-tracked holdings
+   * pass the price per unit (NAV / share price); value = units x price.
+   */
+  static async updateValue(investmentId: string, value: number, opts: { unitPrice?: number } = {}): Promise<void> {
+    const inv = await db.investments.get(investmentId)
+    if (!inv) return
+    if (inv.tracksUnits && Number(opts.unitPrice) > 0) {
+      const owned = await db.transactions.where('sourceEntityId').equals(investmentId).toArray()
+      const units = this.stats(inv, owned).units
+      const price = round4(Number(opts.unitPrice))
+      await db.investments.update(investmentId, { currentValue: round2(units * price), currentPrice: price })
+      return
+    }
     const v = round2(Math.max(0, Number(value) || 0))
     await db.investments.update(investmentId, { currentValue: v, currentPrice: v })
   }
@@ -362,7 +520,7 @@ export class InvestmentLedgerService {
           const before = Number(tx.investmentValueBefore)
           await db.investments.update(investment.id, {
             status: 'open',
-            ...(Number.isFinite(before) ? { currentValue: before, currentPrice: before } : {}),
+            ...(Number.isFinite(before) ? { currentValue: before, ...(investment.tracksUnits ? {} : { currentPrice: before }) } : {}),
           })
         }
         if (investment.transactionId === tx.id) await db.investments.update(investment.id, { transactionId: undefined })
@@ -481,6 +639,7 @@ export class InvestmentLedgerService {
       }
     })
     if (typeof window !== 'undefined') migrateCategoryPrefs()
+    await this.refreshFixedIncome()
     return { changed }
   }
 }

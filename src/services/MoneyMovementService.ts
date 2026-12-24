@@ -49,7 +49,7 @@ export interface MoneyMovement {
   /** Optional time (HH:mm). */
   time?: string
   /** Extra feature fields stored on the ledger row (e.g. gainAmount for an investment sale). */
-  extra?: Pick<Partial<Transaction>, 'gainAmount' | 'investmentValueBefore' | 'notes'>
+  extra?: Pick<Partial<Transaction>, 'gainAmount' | 'investmentValueBefore' | 'notes' | 'units' | 'unitPrice'>
 }
 
 export interface MoneyMovementResult {

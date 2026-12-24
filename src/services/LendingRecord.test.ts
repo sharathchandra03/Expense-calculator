@@ -22,3 +22,19 @@ describe('LendingService.removeRecord', () => {
     expect(await db.lending.count()).toBe(0)
   })
 })
+
+describe('LendingService interest on settlement', () => {
+  it('records the part above the principal as interest income', async () => {
+    await db.accounts.put({ id: 'bank2', name: 'Bank 2', type: 'bank', balance: 0, openingBalance: 0 })
+    await db.lending.add({ id: 'l2', contactName: 'Ravi', type: 'lent', amount: 10_000, interestRate: 12, interestType: 'simple', status: 'active', createdAt: '2026-01-01', history: [] })
+    await db.transaction('rw', LendingService.TABLES, async () => {
+      await LendingService.record({ recordId: 'l2', kind: 'lent', contact: 'Ravi', event: 'initial', amount: 10_000, accountId: 'bank2' })
+      await LendingService.record({ recordId: 'l2', kind: 'lent', contact: 'Ravi', event: 'settlement', amount: 10_600, accountId: 'bank2' })
+    })
+    const { summarizeCashFlow, moneyFlow } = await import('./LedgerAccountingService')
+    const rows = (await db.transactions.toArray()).filter(t => t.accountId === 'bank2')
+    expect(summarizeCashFlow(rows).income).toBe(600)
+    expect(moneyFlow(rows).in.repaidToYou).toBe(10_000)
+    expect(moneyFlow(rows).out.lentOut).toBe(10_000)
+  })
+})

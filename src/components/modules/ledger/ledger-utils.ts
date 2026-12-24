@@ -1,8 +1,9 @@
 import type { Transaction, Account } from '@/db/schema'
+import { haptic } from '@/lib/haptics'
 import type { AppConfig } from '@/lib/app-config'
 import { getAppConfig } from '@/lib/app-config'
 import { formatCurrency, getActiveCurrencyCode } from '@/lib/utils'
-import { cashFlowEffect } from '@/services/LedgerAccountingService'
+import { cashFlowEffect, moneyFlow } from '@/services/LedgerAccountingService'
 
 /* ------------------------------------------------------------------ *
  * Shared helpers for the Transactions (ledger) screen.
@@ -155,22 +156,34 @@ export function sortRows(rows: LedgerRow[], mode: AppConfig['ledgerSort']) {
   })
 }
 
-/** `invested` = money moved into investments minus principal taken back (not spending). */
-export interface Totals { income: number; expense: number; transfer: number; invested: number; count: number }
+/**
+ * `invested` = money moved into investments minus principal taken back.
+ * `net` = real change in your money (Money in − Money out, same as Overview).
+ */
+export interface Totals { income: number; expense: number; transfer: number; invested: number; net: number; count: number }
 /** Income/expense exclude internal transfers (same rule as Home and Wallet). */
-export function summarize(rows: LedgerRow[]): Totals {
-  const totals: Totals = { income: 0, expense: 0, transfer: 0, invested: 0, count: rows.length }
+export function summarize(rows: LedgerRow[], investAsSpending: boolean = getAppConfig().investmentsAsSpending): Totals {
+  const totals: Totals = { income: 0, expense: 0, transfer: 0, invested: 0, net: 0, count: rows.length }
+  const txs: Transaction[] = []
   for (const row of rows) {
     if (row.kind === 'transfer' || row.tx.category === TRANSFER) {
       if (row.kind === 'transfer') totals.transfer += row.amount
       continue
     }
+    txs.push(row.tx)
     const effect = cashFlowEffect(row.tx)
     totals.income += effect.income
     totals.expense += effect.expenses
     totals.invested += effect.invested
   }
   totals.expense = Math.max(0, totals.expense)
+  const flow = moneyFlow(txs)
+  totals.net = flow.net
+  if (investAsSpending) {
+    // Settings: show money invested inside Expenses (display only; net unchanged).
+    totals.expense += flow.out.invested
+    totals.invested -= flow.out.invested
+  }
   return totals
 }
 
@@ -305,9 +318,7 @@ export function relativeDay(date: string) {
 }
 
 export function tap(ms = 8) {
-  try {
-    if (getAppConfig().hapticsEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(ms)
-  } catch {}
+  haptic(ms)
 }
 
 /* ---------- CSV export ---------- */

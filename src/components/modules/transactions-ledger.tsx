@@ -7,6 +7,7 @@ import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronLeft, Ch
 import { db, type Transaction } from '@/db/schema'
 import { getAppConfig } from '@/lib/app-config'
 import { cn, formatCurrency } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { Amount } from '@/components/ui/amount'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -51,7 +52,17 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   const colors = useMemo(() => flowColors(cfg.incomeExpenseColorStyle), [cfg.incomeExpenseColorStyle])
 
   const [period, setPeriod] = useState(() => periodContaining(todayISO(), startDay))
-  const [viewTab, setViewTab] = useState<ViewTab>(cfg.startScreen === 'calendar' ? 'calendar' : 'daily')
+  // More > Day / Calendar shortcuts leave a one-time hint of which tab to open.
+  const [viewTab, setViewTab] = useState<ViewTab>(() => {
+    try {
+      const hint = sessionStorage.getItem('pennyflow:ledger-view')
+      if (hint) {
+        sessionStorage.removeItem('pennyflow:ledger-view')
+        if (hint === 'daily' || hint === 'calendar') return hint
+      }
+    } catch {}
+    return cfg.startScreen === 'calendar' ? 'calendar' : 'daily'
+  })
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(() => {
@@ -99,10 +110,10 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   const carried = useMemo(() => {
     if (!cfg.carryOverEnabled) return 0
     const t = summarize(allRows.filter(r => r.date < period.start))
-    return t.income - t.expense - t.invested
+    return t.net
   }, [allRows, period.start, cfg.carryOverEnabled])
-  // Same rule as Overview: money moved into investments is no longer left over.
-  const net = totals.income - totals.expense - totals.invested + carried
+  // Same rule as Overview: Money in − Money out (investing and lending included).
+  const net = totals.net + carried
 
   const categories = useMemo(
     () => Array.from(new Set(allRows.filter(r => r.tx.category !== TRANSFER).map(r => r.tx.category))).sort((a, b) => a.localeCompare(b)),
@@ -179,9 +190,12 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
 
         <div className="relative flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] font-bold leading-tight">Transactions</h1>
-            <p className="text-[12px] text-white/70">Everything you earned and spent</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <BackButton variant="hero" />
+            <div className="min-w-0">
+              <h1 className="text-[22px] font-bold leading-tight">Transactions</h1>
+              <p className="text-[12px] text-white/70">Everything you earned and spent</p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button

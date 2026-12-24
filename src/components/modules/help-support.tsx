@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, SupportTicketCategory, SupportTicketAttachment } from '@/db/schema'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { submitSupportTicket, SubmitTicketData, syncPendingTickets, validateAttachment, readFileAsAttachment, formatFileSize } from '@/services/SupportService'
 import { useToast } from '@/components/ui/toast-notification'
 import { Input } from '@/components/ui/input'
@@ -40,8 +41,18 @@ const CATEGORIES: CategoryOption[] = [
 // ============================================================================
 
 export function HelpSupport({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void } = {}) {
-  const [view, setView] = useState<ViewState>('dashboard')
-  const [selectedCategory, setSelectedCategory] = useState<SupportTicketCategory | null>(null)
+  // Other screens (e.g. the rating sheet) can open the form straight away via a one-time preset.
+  const [preset] = useState<{ category: SupportTicketCategory; rating?: number } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('pennyflow:support-preset')
+      if (!raw) return null
+      sessionStorage.removeItem('pennyflow:support-preset')
+      const parsed = JSON.parse(raw)
+      return CATEGORIES.some(c => c.id === parsed?.category) ? parsed : null
+    } catch { return null }
+  })
+  const [view, setView] = useState<ViewState>(preset ? 'form' : 'dashboard')
+  const [selectedCategory, setSelectedCategory] = useState<SupportTicketCategory | null>(preset?.category ?? null)
   const [submittedTicketId, setSubmittedTicketId] = useState<string | null>(null)
   const { showToast } = useToast()
 
@@ -108,6 +119,7 @@ export function HelpSupport({ onNavigateToTab }: { onNavigateToTab?: (tab: strin
           >
             <ReportForm
               category={selectedCategory}
+              initialRating={preset?.rating}
               onBack={handleBack}
               onSuccess={handleSubmitSuccess}
             />
@@ -156,11 +168,14 @@ function SupportDashboard({ onCategorySelect, onViewHistory, onOpenFaq }: {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-foreground">Help & Support</h1>
-        <p className="text-xs text-muted-foreground mt-1">
-          How can we help you today?
-        </p>
+      <div className="flex items-center gap-3">
+        <BackButton />
+        <div>
+          <h1 className="text-xl font-bold text-foreground">Help & Support</h1>
+          <p className="text-xs text-muted-foreground mt-1">
+            How can we help you today?
+          </p>
+        </div>
       </div>
 
       {/* Quick Stats */}
@@ -251,15 +266,16 @@ function SupportDashboard({ onCategorySelect, onViewHistory, onOpenFaq }: {
 // REPORT FORM
 // ============================================================================
 
-function ReportForm({ category, onBack, onSuccess }: {
+function ReportForm({ category, initialRating, onBack, onSuccess }: {
   category: SupportTicketCategory
+  initialRating?: number
   onBack: () => void
   onSuccess: (ticketId: string) => void
 }) {
   const { showToast } = useToast()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [attachments, setAttachments] = useState<SupportTicketAttachment[]>([])
-  const [rating, setRating] = useState<number>(0)
+  const [rating, setRating] = useState<number>(initialRating ?? 0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [formData, setFormData] = useState({

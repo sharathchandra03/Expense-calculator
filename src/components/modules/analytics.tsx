@@ -12,7 +12,8 @@ import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { cashFlowTransactions, incomeAmount, isConsumption, summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { cashFlowTransactions, incomeAmount, isConsumption, isInvestmentBuy, moneyFlow, summarizeCashFlow, type MoneyFlow } from '@/services/LedgerAccountingService'
+import { getAppConfig } from '@/lib/app-config'
 
 /* ------------------------------------------------------------------ *
  * Types & constants
@@ -108,7 +109,7 @@ function PayModeGroup({ group, total }: { group: { type: string; value: number; 
 /* ------------------------------------------------------------------ *
  * Component
  * ------------------------------------------------------------------ */
-export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budgets' | 'statistics') => void } = {}) {
+export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budgets' | 'statistics' | 'lending' | 'investments' | 'goals' | 'debtplanner') => void } = {}) {
   const { displayName, avatar } = useProfileIdentity()
   const [period, setPeriod] = useState<Period>('month')
   const [selectedDay, setSelectedDay] = useState<number | null>(null)
@@ -203,16 +204,40 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     })
   }, [safeTx, range])
 
-  const spendingTx = React.useMemo(() => cashFlowTransactions(periodTx, 'expense'), [periodTx])
+  // Settings > "Count investments as spending" (display only; Net balance is the same either way).
+  const investAsSpending = React.useMemo(() => getAppConfig().investmentsAsSpending, [])
+  const counted = React.useCallback((t: Transaction) => isConsumption(t) || (investAsSpending && isInvestmentBuy(t)), [investAsSpending])
+  const spendingTx = React.useMemo(
+    () => investAsSpending ? periodTx.filter(counted) : cashFlowTransactions(periodTx, 'expense'),
+    [periodTx, investAsSpending, counted],
+  )
   const incomeTx = React.useMemo(() => cashFlowTransactions(periodTx, 'income'), [periodTx])
 
   /* ---- Summary: one canonical treatment for transfers, principal and refunds. ---- */
   const summary = React.useMemo(() => {
-    const flow = summarizeCashFlow(periodTx)
-    // Net balance = income − spending − money moved into investments (A1).
-    return { spending: flow.expenses, income: flow.income, invested: flow.invested, net: flow.leftover }
-  }, [periodTx])
+    const f = summarizeCashFlow(periodTx)
+    const buys = moneyFlow(periodTx).out.invested
+    // Net balance = real change in your money (Total in − Total out).
+    return {
+      spending: f.expenses + (investAsSpending ? buys : 0),
+      income: f.income,
+      invested: investAsSpending ? 0 : f.invested,
+      net: f.leftover,
+    }
+  }, [periodTx, investAsSpending])
 
+  /* ---- Money in / Money out (lending, borrowing, investing, goals) ---- */
+  const flow = React.useMemo(() => moneyFlow(periodTx), [periodTx])
+  const lending = useLiveQuery(() => db.lending.toArray()) ?? []
+  const outstanding = React.useMemo(() => {
+    let owedToYou = 0, youOwe = 0
+    for (const l of lending) {
+      if (l.status !== 'active') continue
+      if (l.type === 'lent') owedToYou += Number(l.amount) || 0
+      else youOwe += Number(l.amount) || 0
+    }
+    return { owedToYou, youOwe }
+  }, [lending])
   /* ---- Previous period (same length, directly before) for the % change and ghost bars ---- */
   const prevRange = React.useMemo(() => {
     if (period === 'all') return null
@@ -239,11 +264,11 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   const prevSpendingTx = React.useMemo(() => {
     if (!prevRange) return []
     return safeTx.filter(t => {
-      if (!isConsumption(t)) return false
+      if (!counted(t)) return false
       const d = new Date(t.date + 'T00:00:00')
       return d >= prevRange.start && d <= prevRange.end
     })
-  }, [safeTx, prevRange])
+  }, [safeTx, prevRange, counted])
 
   const changePct = React.useMemo(() => {
     if (!prevRange) return null
@@ -545,8 +570,16 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
             </div>
           )
         })()}
+
       </section>
 
+      {/* ===== Money in / Money out: every rupee, so lending etc. is never hidden ===== */}
+      <MoneyFlowPanel
+        flow={flow}
+        investAsSpending={investAsSpending}
+        outstanding={outstanding}
+        onOpen={onNavigateToTab}
+      />
       {/* ===== Budget ===== */}
       <div>
         <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Budget</h2>
@@ -733,6 +766,95 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
 }
 
 /* Raised round ‹ / › button that presses down when tapped. */
+type FlowTab = 'lending' | 'investments' | 'goals' | 'debtplanner'
+interface FlowRow { label: string; value: number; hint?: string; tab?: FlowTab; always?: boolean }
+
+function FlowSection({ title, rows, total, tone, onOpen }: { title: string; rows: FlowRow[]; total: number; tone: 'in' | 'out'; onOpen?: (tab: FlowTab) => void }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{title}</p>
+        <p className={cn('text-[14px] font-bold tabular-nums', tone === 'in' ? 'text-positive' : 'text-foreground')}>{formatCurrency(total)}</p>
+      </div>
+      <ul className="divide-y divide-border/60 rounded-2xl bg-secondary/50">
+        {rows.filter(r => r.always || r.value >= 0.005).map(r => {
+          const body = (
+            <>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-semibold text-foreground">{r.label}</span>
+                {r.hint && <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{r.hint}</span>}
+              </span>
+              <span className="flex-shrink-0 text-[13px] font-bold tabular-nums text-foreground">{formatCurrency(r.value)}</span>
+              {r.tab && onOpen && <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />}
+            </>
+          )
+          return (
+            <li key={r.label}>
+              {r.tab && onOpen ? (
+                <button type="button" onClick={() => onOpen(r.tab!)} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">{body}</button>
+              ) : (
+                <div className="flex items-center gap-2 px-3.5 py-2.5">{body}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+/**
+ * Money in / Money out. Income stays earned income (market standard), but every
+ * other rupee that moved is listed too, so someone who lends every month sees
+ * "repaid to you" and "lent out" without opening Lending.
+ */
+function MoneyFlowPanel({ flow, investAsSpending, outstanding, onOpen }: {
+  flow: MoneyFlow
+  investAsSpending: boolean
+  outstanding: { owedToYou: number; youOwe: number }
+  onOpen?: (tab: FlowTab) => void
+}) {
+  const spent = flow.out.spent + (investAsSpending ? flow.out.invested : 0)
+  const inRows: FlowRow[] = [
+    { label: 'Income', value: flow.in.income, always: true,
+      hint: flow.in.lendingInterest > 0 ? `Includes ${formatCurrency(flow.in.lendingInterest)} interest from money you lent` : 'Salary, payouts, profit and interest you earned' },
+    { label: 'Repaid to you', value: flow.in.repaidToYou, tab: 'lending',
+      hint: outstanding.owedToYou > 0 ? `Still owed to you: ${formatCurrency(outstanding.owedToYou)}` : 'Loans paid back to you' },
+    { label: 'Borrowed', value: flow.in.borrowed, tab: 'lending', hint: 'You have to pay this back' },
+    { label: 'Back from investments', value: flow.in.investmentsBack, tab: 'investments', hint: 'Your own money from sales (profit is in Income)' },
+    { label: 'From savings goals', value: flow.in.savingsBack, tab: 'goals' },
+    { label: 'Other money in', value: flow.in.other },
+  ]
+  const outRows: FlowRow[] = [
+    { label: 'Spent', value: spent, always: true,
+      hint: [investAsSpending && flow.out.invested > 0 ? `incl. ${formatCurrency(flow.out.invested)} invested` : '', flow.out.refunds > 0 ? `after ${formatCurrency(flow.out.refunds)} refunds` : ''].filter(Boolean).join(' · ') || undefined },
+    { label: 'Invested', value: investAsSpending ? 0 : flow.out.invested, tab: 'investments', hint: 'Still yours, now in your portfolio' },
+    { label: 'Lent out', value: flow.out.lentOut, tab: 'lending', hint: 'You will get this back' },
+    { label: 'Repaid by you', value: flow.out.repaidByYou, tab: 'debtplanner',
+      hint: outstanding.youOwe > 0 ? `You still owe: ${formatCurrency(outstanding.youOwe)}` : 'Loan and EMI principal' },
+    { label: 'Saved to goals', value: flow.out.savedToGoals, tab: 'goals' },
+    { label: 'Other money out', value: flow.out.other },
+  ]
+  const net = flow.net
+  return (
+    <section className="rounded-[24px] border border-border bg-card p-4 shadow-card" aria-label="Money in and money out">
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <h2 className="text-[17px] font-semibold tracking-tight text-foreground">Money in &amp; out</h2>
+        <span className={cn('text-[12px] font-semibold', net >= 0 ? 'text-positive' : 'text-negative')}>
+          {net >= 0 ? '+' : '−'}{formatCurrency(Math.abs(net))} net
+        </span>
+      </div>
+      <div className="space-y-4">
+        <FlowSection title="Money in" rows={inRows} total={flow.totalIn} tone="in" onOpen={onOpen} />
+        <FlowSection title="Money out" rows={outRows} total={flow.totalOut} tone="out" onOpen={onOpen} />
+      </div>
+      <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
+        Net balance = Money in − Money out. Transfers between your own accounts and card bill payments are left out.
+      </p>
+    </section>
+  )
+}
+
 function NavArrow({ dir, onClick }: { dir: -1 | 1; onClick: () => void }) {
   const Icon = dir < 0 ? ChevronLeft : ChevronRight
   return (

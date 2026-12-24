@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence } from 'framer-motion'
 import {
-  ArrowLeft, ArrowRight, Archive, Check, Handshake, Info, Plus, ReceiptText, Trash2, UserPlus, Users, Wallet, X,
+  ArrowRight, Archive, Check, Handshake, Info, Plus, ReceiptText, Trash2, UserPlus, Users, Wallet, X,
 } from 'lucide-react'
 import { db, type SharedWallet, type SharedWalletExpense, type SharedWalletMember } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -61,7 +61,7 @@ export function SharedWallets() {
     <div className="flex flex-col pb-6">
       <ScreenHero
         title="Shared Wallets"
-        subtitle="Group spending for trips, flatmates and events"
+        subtitle="Trips, flatmates and events"
         action={<HeroIconButton label="New wallet" onClick={() => setCreating(true)}><Plus className="h-5 w-5" /></HeroIconButton>}
       >
         <div className="grid grid-cols-2 gap-3">
@@ -200,12 +200,8 @@ function WalletDetail({ wallet, onBack }: { wallet: SharedWallet; onBack: () => 
       <ScreenHero
         title={wallet.name}
         subtitle={`${wallet.members.length} people${wallet.description ? ` · ${wallet.description}` : ''}`}
-        action={
-          <div className="flex gap-2">
-            <HeroIconButton label="Back to wallets" onClick={onBack}><ArrowLeft className="h-5 w-5" /></HeroIconButton>
-            <HeroIconButton label="Add expense" onClick={() => setAddingExpense(true)}><Plus className="h-5 w-5" /></HeroIconButton>
-          </div>
-        }
+        onBack={onBack}
+        action={<HeroIconButton label="Add expense" onClick={() => setAddingExpense(true)}><Plus className="h-5 w-5" /></HeroIconButton>}
       >
         <div className="grid grid-cols-2 gap-3">
           <HeroStat label="Total spent"><Amount value={totals.spent} size="lg" className="text-white" /></HeroStat>

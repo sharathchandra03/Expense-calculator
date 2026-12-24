@@ -8,7 +8,7 @@ import {
   StickyNote, Info, ChevronDown, Sparkles,
 } from 'lucide-react'
 import { db, type Lending, type LendingEntry, type LendingEntryKind } from '@/db/schema'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
 import { Amount } from '@/components/ui/amount'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
@@ -21,7 +21,8 @@ function entryTitle(kind: LendingEntryKind, type: Lending['type']): string {
     case 'increase': return type === 'lent' ? 'Lent more' : 'Borrowed more'
     case 'decrease': return 'Amount reduced'
     case 'repayment': return type === 'lent' ? 'Payment received' : 'Payment made'
-    case 'settlement': return 'Settled in full'
+    case 'settlement': return 'Settled'
+    case 'rate_change': return 'Interest terms changed'
   }
 }
 
@@ -72,6 +73,8 @@ export function LendingHistorySheet({
   // Newest first for display
   const entries = useMemo(() => (record ? [...LendingService.timeline(record)].reverse() : []), [record])
   const summary = useMemo(() => (record ? LendingService.summarize(record) : null), [record])
+  const parts = useMemo(() => (record ? LendingService.entryParts(record) : new Map<string, { principal: number; interest: number; forgiven: number }>()), [record])
+  const interestDue = useMemo(() => (record ? LendingService.accruedInterest(record) : 0), [record])
 
   // Right after saving a payment, the newest entry starts expanded until the user taps something.
   const expandedId = expandedState === undefined ? (justRecorded ? entries[0]?.id ?? null : null) : expandedState
@@ -197,10 +200,23 @@ export function LendingHistorySheet({
                       <Amount value={summary.total} size="md" className="mt-0.5 block text-foreground" />
                     </div>
                     <div className="min-w-0 rounded-2xl bg-card px-3 py-2.5">
-                      <p className="text-[11px] text-muted-foreground">{isLent ? 'Received so far' : 'Paid so far'}</p>
+                      <p className="text-[11px] text-muted-foreground">{isLent ? 'Principal received' : 'Principal paid'}</p>
                       <Amount value={summary.repaid} size="md" className="mt-0.5 block text-emerald-500" />
                     </div>
                   </div>
+                  {(summary.interestPaid > 0 || interestDue > 0 || summary.writtenOff > 0) && (
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <div className="min-w-0 rounded-2xl bg-card px-3 py-2.5">
+                        <p className="text-[11px] text-muted-foreground">{isLent ? 'Interest received' : 'Interest paid'}</p>
+                        <Amount value={summary.interestPaid} size="md" className="mt-0.5 block text-emerald-500" />
+                      </div>
+                      <div className="min-w-0 rounded-2xl bg-card px-3 py-2.5">
+                        <p className="text-[11px] text-muted-foreground">{summary.writtenOff > 0 && !isActive ? 'Written off' : 'Interest due now'}</p>
+                        <Amount value={summary.writtenOff > 0 && !isActive ? summary.writtenOff : interestDue} size="md" className="mt-0.5 block text-foreground" />
+                      </div>
+                    </div>
+                  )}
+                  <p className="mt-3 text-[12px] text-muted-foreground">{LendingService.rateLabel(record)}</p>
                   {summary.lastRepayment && (
                     <p className="mt-3 text-[12px] text-muted-foreground">
                       Last payment: <span className="font-semibold text-foreground">{formatWhen(summary.lastRepayment)}</span>
@@ -249,7 +265,16 @@ export function LendingHistorySheet({
                                 </span>
                                 <span className="min-w-0 flex-1">
                                   <span className="block truncate text-[14px] font-semibold text-foreground">{entryTitle(e.kind, record.type)}</span>
-                                  <span className="block truncate text-[12px] text-muted-foreground">{formatWhen(e) || 'Date unknown'}</span>
+                                  <span className="block truncate text-[12px] text-muted-foreground">
+                                    {formatWhen(e) || 'Date unknown'}
+                                    {(() => {
+                                      const p = parts.get(e.id)
+                                      if (e.kind === 'rate_change') return ` · ${e.toType === 'none' ? 'no interest' : `${+(e.toAnnualRate ?? 0).toFixed(2)}% a year (${+((e.toAnnualRate ?? 0) / 12).toFixed(2)}%/month)`}`
+                                      if (!p || (e.kind !== 'repayment' && e.kind !== 'settlement')) return ''
+                                      const bits = [p.principal > 0 ? `${formatCurrency(p.principal)} principal` : '', p.interest > 0 ? `${formatCurrency(p.interest)} interest` : '', p.forgiven > 0 ? `${formatCurrency(p.forgiven)} forgiven` : ''].filter(Boolean)
+                                      return bits.length ? ` · ${bits.join(' + ')}` : ''
+                                    })()}
+                                  </span>
                                 </span>
                                 <span className="flex flex-shrink-0 flex-col items-end">
                                   <span className="flex items-center gap-1">
@@ -292,6 +317,20 @@ export function LendingHistorySheet({
                                             : 'Not recorded in Transactions'}
                                         </span>
                                       </div>
+                                      {(() => {
+                                        const p = parts.get(e.id)
+                                        if (!p || (e.kind !== 'repayment' && e.kind !== 'settlement')) return null
+                                        return (
+                                          <div className="flex items-center gap-2 text-muted-foreground">
+                                            <Receipt className="h-3.5 w-3.5 flex-shrink-0" />
+                                            <span>
+                                              Principal <span className="font-semibold text-foreground">{formatCurrency(p.principal)}</span>
+                                              {' · '}Interest <span className="font-semibold text-foreground">{formatCurrency(p.interest)}</span>
+                                              {p.forgiven > 0 && <> · Forgiven <span className="font-semibold text-foreground">{formatCurrency(p.forgiven)}</span></>}
+                                            </span>
+                                          </div>
+                                        )
+                                      })()}
                                       {e.note && (
                                         <div className="flex items-start gap-2 text-muted-foreground">
                                           <StickyNote className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />

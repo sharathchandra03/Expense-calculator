@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import { getAppConfig } from '@/lib/app-config'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -81,10 +82,13 @@ export function getCurrencySymbol(currency?: string): string {
 export function formatCurrency(amount: number, currency?: string): string {
   const selectedCurrency = currency || getActiveCurrency()
   const symbol = CURRENCY_SYMBOLS[selectedCurrency] || '₹'
-  const locale = CURRENCY_LOCALES[selectedCurrency] || 'en-IN'
+  const style = getAppConfig().decimalFormat
+  // 'comma' = European separators (1.234,56); 'none' = whole units only.
+  const locale = style === 'comma' ? 'de-DE' : (CURRENCY_LOCALES[selectedCurrency] || 'en-IN')
+  const digits = style === 'none' ? 0 : 2
   const formatted = Math.abs(amount).toLocaleString(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   })
   return `${amount < 0 ? '-' : ''}${symbol}${formatted}`
 }

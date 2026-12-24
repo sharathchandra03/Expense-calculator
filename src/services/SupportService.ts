@@ -1,4 +1,5 @@
 import { db, SupportTicket, SupportTicketCategory, SupportTicketDiagnostics, SupportTicketAttachment, generateUUID } from '@/db/schema'
+import { APP_VERSION } from '@/lib/app-info'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 
 // ============================================================================
@@ -54,7 +55,7 @@ export function collectDiagnostics(): SupportTicketDiagnostics {
                 document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 
   return {
-    appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
+    appVersion: APP_VERSION,
     platform,
     deviceType,
     os: os.name,

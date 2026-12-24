@@ -12,7 +12,7 @@ import { CategoryIcon } from '@/components/ui/category-icon'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { CustomCategories } from '@/components/modules/custom-categories'
 import {
-  DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES, getDefaultCategory,
+  DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES, getDefaultCategory, isLoanCategory,
   getHiddenDefaults, isDefaultHidden,
 } from '@/lib/category-meta'
 
@@ -78,6 +78,7 @@ export function CategorySelect({ type, value, onChange, placeholder, className, 
       }
     })
     customCategories.forEach((c) => {
+      if (isLoanCategory(c.name)) return // tracked in Lending, not as a category
       result.push({ name: c.name, icon: c.icon, color: c.color, isCustom: true, createdAt: c.createdAt })
     })
     return sortCategories(result, effectiveType, usageCount)

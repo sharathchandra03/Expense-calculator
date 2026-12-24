@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, generateUUID } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Plus, X, Check, AlertTriangle, CalendarClock, Trash2, Zap, RotateCcw, Sparkles,
@@ -83,9 +84,12 @@ export function SubscriptionTracker() {
     <div className="flex flex-col space-y-5 pb-8">
       {/* ===== Header ===== */}
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Subscriptions</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">Track recurring payments</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <BackButton />
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">Subscriptions</h1>
+            <p className="text-[13px] text-muted-foreground mt-0.5">Track recurring payments</p>
+          </div>
         </div>
         <button
           onClick={() => setShowForm(true)}

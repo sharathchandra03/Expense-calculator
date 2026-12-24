@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
 import { useToast } from '@/components/ui/toast-notification'
+import { getAppConfig } from '@/lib/app-config'
 
 /**
  * Shared "reveal balances" state for every screen that hides money behind the
@@ -35,7 +36,8 @@ export function useBalanceVisibility() {
 
   const toggleBalance = useCallback(async () => {
     if (revealed) { setRevealed(false); return }
-    if (bioAvailable) {
+    // Settings > Account Balance Lock: only ask for the device lock when it is on.
+    if (bioAvailable && getAppConfig().accountBalanceLock) {
       setVerifying(true)
       const ok = await verifyWithBiometric()
       setVerifying(false)

@@ -175,14 +175,13 @@ export function AssetsTracker() {
   // Delete lending entry
   const handleDeleteLend = async (id: string) => {
     try {
-      await db.transaction('rw', [db.lending, db.systemLogs], async () => {
-        await db.lending.delete(id)
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'system',
-          description: `Removed lending record from ledger.`
-        })
+      // Same as the Lending screen: reverse every payment so balances stay right.
+      await LendingService.removeRecord(id)
+      await db.systemLogs.add({
+        id: generateUUID(),
+        timestamp: new Date().toISOString(),
+        type: 'system',
+        description: `Removed lending record and reversed its transactions.`
       })
     } catch (err) {
       console.error('Failed to delete lending entry:', err)
@@ -416,7 +415,7 @@ export function AssetsTracker() {
                           <p className="text-xs font-bold text-foreground">{formatCurrency(item.amount)}</p>
                           {item.interestType !== 'none' && (
                             <p className="text-[9px] text-muted-foreground">
-                              Rate: {item.interestRate}% ({item.interestType})
+                              Rate: {LendingService.rateLabel(item)}
                             </p>
                           )}
                         </div>

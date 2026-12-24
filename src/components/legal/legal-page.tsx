@@ -1,7 +1,9 @@
 import Link from 'next/link'
 
+import { SUPPORT_EMAIL } from '@/lib/app-info'
+import { LegalBackButton } from './legal-back-button'
 export const LEGAL_VERSION = '2026-12-24'
-export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'support@pennyflow.app'
+export { SUPPORT_EMAIL }
 
 export function LegalPage({
   title,
@@ -14,6 +16,7 @@ export function LegalPage({
 }) {
   return (
     <main className="mx-auto min-h-screen max-w-2xl bg-white px-5 py-10 text-[15px] leading-7 text-neutral-800">
+      <LegalBackButton />
       <nav aria-label="Legal pages" className="mb-8 flex flex-wrap gap-4 text-sm font-semibold text-[#4c3fd6]">
         <Link href="/">PennyFlow</Link>
         <Link href="/privacy">Privacy</Link>

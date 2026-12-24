@@ -9,6 +9,7 @@
  * and moves money), or delete it.
  * ------------------------------------------------------------------ */
 
+import { haptic } from '@/lib/haptics'
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
@@ -19,6 +20,7 @@ import { useCategoryItems } from '@/components/modules/custom-categories'
 import { CategoryIcon } from '@/components/ui/category-icon'
 import { Amount } from '@/components/ui/amount'
 import { formatCurrency, cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Plus, CalendarClock, Check, Pencil, Trash2, Repeat, ArrowDownRight,
@@ -133,7 +135,7 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
           ? `Added to Transactions, updated ${accountName}, and scheduled the next payment`
           : `Added to Transactions and updated ${accountName}`,
       )
-      try { navigator.vibrate?.(12) } catch {}
+      haptic(12)
     } catch (err) {
       console.error('Error completing planned payment:', err)
       showToast(err instanceof Error ? err.message : 'Could not complete planned payment')
@@ -169,9 +171,12 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
     <div className="flex flex-col space-y-5 pb-8">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Planned Payments</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">Future cash flow you expect</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <BackButton />
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">Planned Payments</h1>
+            <p className="text-[13px] text-muted-foreground mt-0.5">Future cash flow you expect</p>
+          </div>
         </div>
         <button
           onClick={openCreate}

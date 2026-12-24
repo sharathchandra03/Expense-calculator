@@ -5,6 +5,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Goal } from '@/db/schema'
 import { Input } from '@/components/ui/input'
 import { formatCurrency, getCurrencySymbol, cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { Plus, Target, Trash2, X, Edit2, History, Zap, TrendingUp, AlertTriangle, Check } from 'lucide-react'
 import { DatePicker } from '@/components/ui/date-picker'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -29,6 +30,16 @@ const STATUS_BADGE: Record<GoalPacing['status'], { label: string; cls: string; i
   no_date: null,
 }
 
+const GOAL_TYPES = [
+  { name: 'General', emoji: '🎯' }, { name: 'Travel', emoji: '✈️' }, { name: 'Emergency', emoji: '🛟' },
+  { name: 'Home', emoji: '🏠' }, { name: 'Vehicle', emoji: '🚗' }, { name: 'Education', emoji: '🎓' },
+  { name: 'Gadget', emoji: '📱' }, { name: 'Wedding', emoji: '💍' },
+]
+function dateInMonths(m: number): string {
+  const d = new Date(); d.setMonth(d.getMonth() + m)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 /** Round quick-add amounts to currency-appropriate "nice" steps. */
 function quickSteps(currency: string): { label: string; value: number }[] {
   if (currency === 'JPY' || currency === 'KRW') {
@@ -49,7 +60,7 @@ export function GoalsDashboard() {
   const [formData, setFormData] = useState({
     title: '', targetAmount: 0, targetDate: '', category: 'General',
     fundingAccountId: '', priority: 'medium' as Goal['priority'],
-    autoSave: false, autoSaveAmount: '', autoSaveDay: '1',
+    autoSave: false, autoSaveAmount: '', autoSaveDay: '1', initialAmount: '',
   })
 
   const { showUndo } = useUndo()
@@ -64,6 +75,15 @@ export function GoalsDashboard() {
   const currency = typeof window !== 'undefined' ? (localStorage.getItem('finance-os-currency') || 'INR') : 'INR'
   const steps = quickSteps(currency)
 
+  const plan = useMemo(() => {
+    if (!formData.targetDate || formData.targetAmount <= 0) return null
+    const now = new Date(); const end = new Date(formData.targetDate)
+    const months = Math.max(1, (end.getFullYear() - now.getFullYear()) * 12 + end.getMonth() - now.getMonth())
+    if (end <= now) return null
+    const left = Math.max(0, formData.targetAmount - (parseFloat(formData.initialAmount) || 0))
+    return left > 0 ? { months, perMonth: Math.ceil(left / months) } : null
+  }, [formData.targetDate, formData.targetAmount, formData.initialAmount])
+
   const handleSave = async () => {
     if (!formData.title || formData.targetAmount <= 0) {
       showToast('Enter a title and target amount')
@@ -77,11 +97,12 @@ export function GoalsDashboard() {
         category: formData.category,
         priority: formData.priority,
         fundingAccountId: formData.fundingAccountId || undefined,
+        initialAmount: Math.min(parseFloat(formData.initialAmount) || 0, formData.targetAmount) || undefined,
         autoSave: formData.autoSave,
         autoSaveAmount: formData.autoSave ? (parseFloat(formData.autoSaveAmount) || undefined) : undefined,
         autoSaveDay: formData.autoSave ? (parseInt(formData.autoSaveDay, 10) || 1) : undefined,
       })
-      setFormData({ title: '', targetAmount: 0, targetDate: '', category: 'General', fundingAccountId: '', priority: 'medium', autoSave: false, autoSaveAmount: '', autoSaveDay: '1' })
+      setFormData({ title: '', targetAmount: 0, targetDate: '', category: 'General', fundingAccountId: '', priority: 'medium', autoSave: false, autoSaveAmount: '', autoSaveDay: '1', initialAmount: '' })
       setIsAdding(false)
     } catch (err) {
       console.error('Error saving goal:', err)
@@ -121,12 +142,15 @@ export function GoalsDashboard() {
     <div className="flex flex-col space-y-5 pb-8">
       {/* ===== Header ===== */}
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Savings Goals</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            {summary.active} active • {summary.achieved} achieved
-            {summary.monthlyCommitment > 0 ? ` • ${formatCurrency(summary.monthlyCommitment)}/mo auto` : ''}
-          </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <BackButton />
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">Savings Goals</h1>
+            <p className="text-[13px] text-muted-foreground mt-0.5">
+              {summary.active} active • {summary.achieved} achieved
+              {summary.monthlyCommitment > 0 ? ` • ${formatCurrency(summary.monthlyCommitment)}/mo auto` : ''}
+            </p>
+          </div>
         </div>
         {!isAdding && (
           <button
@@ -140,34 +164,40 @@ export function GoalsDashboard() {
       </div>
 
       {/* ===== Overall summary ===== */}
-      <div className="relative rounded-[1.6rem] bg-card border border-border/70 p-5 shadow-card overflow-hidden">
-        <div className="pointer-events-none absolute -top-10 -right-10 w-40 h-40 rounded-full bg-primary/10 blur-3xl" />
-        <div className="relative flex items-start justify-between gap-4">
+      <div className="relative rounded-[1.8rem] p-5 overflow-hidden text-white shadow-lg bg-gradient-to-br from-[#7c6bff] via-[#6c5cff] to-[#4f3fe0]">
+        <div className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-16 -left-10 w-48 h-48 rounded-full bg-black/10 blur-2xl" />
+        <div className="relative flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Total saved</p>
-            <p className="text-[26px] font-bold tracking-tight text-foreground mt-1 tabular-nums truncate">{formatCurrency(summary.totalSaved)}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-white/70">Total saved</p>
+            <p className="text-[30px] font-extrabold tracking-tight mt-1 tabular-nums truncate">{formatCurrency(summary.totalSaved)}</p>
+            <p className="text-[12px] text-white/75 mt-1 truncate">of {formatCurrency(summary.totalTarget)} target</p>
           </div>
-          <div className="min-w-0 flex-1 text-right">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Target</p>
-            <p className="text-[26px] font-bold tracking-tight text-foreground mt-1 tabular-nums truncate">{formatCurrency(summary.totalTarget)}</p>
+          <div className="relative w-[84px] h-[84px] flex-shrink-0">
+            <svg viewBox="0 0 84 84" className="w-full h-full -rotate-90">
+              <circle cx="42" cy="42" r="35" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="8" />
+              <motion.circle cx="42" cy="42" r="35" fill="none" stroke="white" strokeWidth="8" strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 35}
+                initial={{ strokeDashoffset: 2 * Math.PI * 35 }}
+                animate={{ strokeDashoffset: 2 * Math.PI * 35 * (1 - Math.min(100, summary.overallProgress) / 100) }}
+                transition={{ duration: 0.8 }} />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-[17px] font-extrabold">{Math.round(summary.overallProgress)}%</span>
           </div>
         </div>
-        <div className="relative mt-5">
-          <div className="flex justify-between items-center mb-2">
-            <span className="text-[12px] font-semibold text-muted-foreground">Overall progress</span>
-            <span className="text-[13px] font-extrabold text-foreground">{Math.round(summary.overallProgress)}%</span>
-          </div>
-          <div className="h-2.5 rounded-full bg-secondary overflow-hidden">
-            <motion.div
-              className="h-full rounded-full bg-primary"
-              initial={{ width: 0 }}
-              animate={{ width: `${Math.min(100, summary.overallProgress)}%` }}
-              transition={{ duration: 0.6 }}
-            />
-          </div>
+        <div className="relative mt-4 grid grid-cols-3 gap-2">
+          {[
+            { l: 'Active', v: String(summary.active) },
+            { l: 'Achieved', v: String(summary.achieved) },
+            { l: 'To go', v: formatCurrency(Math.max(0, summary.totalTarget - summary.totalSaved)) },
+          ].map(x => (
+            <div key={x.l} className="rounded-2xl bg-white/15 backdrop-blur-sm px-3 py-2 min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-white/70">{x.l}</p>
+              <p className="text-[14px] font-extrabold tabular-nums truncate">{x.v}</p>
+            </div>
+          ))}
         </div>
       </div>
-
       {/* ===== Add goal form ===== */}
       <AnimatePresence>
         {isAdding && (
@@ -180,11 +210,66 @@ export function GoalsDashboard() {
                 </button>
               </div>
 
-              <Input placeholder="Goal title" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} />
-              <Input type="number" placeholder="Target amount" value={formData.targetAmount || ''} onChange={(e) => setFormData({ ...formData, targetAmount: parseFloat(e.target.value) || 0 })} />
-              <DatePicker value={formData.targetDate} onChange={(d) => setFormData({ ...formData, targetDate: d })} />
-              <Input placeholder="Category (e.g. Travel, Emergency)" value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })} />
-
+              {/* Goal type */}
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">What are you saving for?</label>
+                <div className="flex gap-2 mt-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-1">
+                  {GOAL_TYPES.map(t => (
+                    <button key={t.name} type="button"
+                      onClick={() => setFormData({ ...formData, category: t.name, title: formData.title || (t.name === 'General' ? '' : t.name) })}
+                      className={cn('flex-shrink-0 flex flex-col items-center gap-1 w-[64px] py-2 rounded-2xl border text-[11px] font-bold transition-all',
+                        formData.category === t.name ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-secondary/50 border-transparent text-muted-foreground')}>
+                      <span className="text-[20px] leading-none">{t.emoji}</span>{t.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Input placeholder="Goal title (e.g. Goa trip)" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} />
+              {/* Target amount */}
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Target amount</label>
+                <div className="mt-1.5 flex items-center gap-2 rounded-2xl bg-secondary/60 border border-border/60 px-4 h-14">
+                  <span className="text-[20px] font-bold text-muted-foreground">{getCurrencySymbol(currency)}</span>
+                  <input type="number" inputMode="decimal" placeholder="0" value={formData.targetAmount || ''}
+                    onChange={(e) => setFormData({ ...formData, targetAmount: parseFloat(e.target.value) || 0 })}
+                    className="flex-1 min-w-0 bg-transparent outline-none text-[24px] font-extrabold tabular-nums text-foreground placeholder:text-muted-foreground/40" />
+                </div>
+                <div className="flex gap-2 mt-2">
+                  {steps.map(st => (
+                    <button key={st.label} type="button" onClick={() => setFormData({ ...formData, targetAmount: (formData.targetAmount || 0) + st.value })}
+                      className="px-3 py-1.5 rounded-full bg-secondary/70 text-[12px] font-bold text-muted-foreground hover:text-foreground">{st.label}</button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Already saved (optional)</label>
+                <Input type="number" inputMode="decimal" placeholder="0" value={formData.initialAmount} onChange={(e) => setFormData({ ...formData, initialAmount: e.target.value })} className="mt-1.5" />
+              </div>
+              {/* Deadline */}
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Target date</label>
+                <div className="flex gap-2 mt-1.5 mb-2">
+                  {[{ l: '3 mo', m: 3 }, { l: '6 mo', m: 6 }, { l: '1 yr', m: 12 }, { l: '2 yr', m: 24 }].map(o => {
+                    const d = dateInMonths(o.m)
+                    return (
+                      <button key={o.l} type="button" onClick={() => setFormData({ ...formData, targetDate: d })}
+                        className={cn('flex-1 py-2 rounded-xl text-[12px] font-bold transition-all',
+                          formData.targetDate === d ? 'bg-primary/10 text-primary ring-1 ring-primary/30' : 'bg-secondary/60 text-muted-foreground')}>{o.l}</button>
+                    )
+                  })}
+                </div>
+                <DatePicker value={formData.targetDate} onChange={(d) => setFormData({ ...formData, targetDate: d })} />
+              </div>
+              {plan && (
+                <div className="rounded-2xl bg-primary/10 border border-primary/20 p-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary">Your plan</p>
+                    <p className="text-[13px] text-foreground mt-0.5">Save <span className="font-extrabold">{formatCurrency(plan.perMonth)}</span> / month for {plan.months} {plan.months === 1 ? 'month' : 'months'}</p>
+                  </div>
+                  <button type="button" onClick={() => setFormData({ ...formData, autoSave: true, autoSaveAmount: String(plan.perMonth) })}
+                    className="flex-shrink-0 px-3 py-1.5 rounded-full bg-primary text-primary-foreground text-[12px] font-bold">Auto-save</button>
+                </div>
+              )}
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Priority</label>
                 <div className="flex gap-2 mt-1.5">
@@ -417,10 +502,27 @@ export function GoalsDashboard() {
             )
           })
         ) : (
-          <div className="rounded-[1.6rem] bg-secondary/20 border border-dashed border-border/60 py-12 text-center">
-            <Target className="h-8 w-8 text-muted-foreground/40 mx-auto mb-2" />
-            <p className="text-[14px] font-bold text-foreground">No goals yet</p>
-            <p className="text-[12px] text-muted-foreground mt-1">Create a goal to start saving with purpose.</p>
+          <div className="rounded-[1.8rem] bg-card border border-border/70 shadow-card px-5 py-8 text-center">
+            <div className="relative mx-auto w-20 h-20 mb-4">
+              <div className="absolute inset-0 rounded-full bg-primary/10 animate-pulse" />
+              <div className="absolute inset-2 rounded-full bg-primary/15" />
+              <div className="absolute inset-0 flex items-center justify-center text-[34px]">🎯</div>
+            </div>
+            <p className="text-[17px] font-extrabold text-foreground">Start your first goal</p>
+            <p className="text-[13px] text-muted-foreground mt-1">Pick something to save for and we'll plan the monthly amount.</p>
+            <div className="flex flex-wrap justify-center gap-2 mt-5">
+              {GOAL_TYPES.slice(1, 7).map(t => (
+                <button key={t.name} type="button"
+                  onClick={() => { setFormData(f => ({ ...f, category: t.name, title: t.name })); setIsAdding(true) }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary/70 text-[13px] font-bold text-foreground active:scale-95 transition-transform">
+                  <span>{t.emoji}</span>{t.name}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => setIsAdding(true)}
+              className="mt-5 inline-flex items-center gap-2 px-5 h-11 rounded-2xl bg-primary text-primary-foreground text-[14px] font-bold">
+              <Plus className="w-4 h-4" strokeWidth={2.6} /> Create goal
+            </button>
           </div>
         )}
       </div>

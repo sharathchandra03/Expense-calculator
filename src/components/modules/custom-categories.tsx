@@ -5,6 +5,7 @@ import React, { useState, useMemo, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, CustomCategory, generateUUID } from '@/db/schema'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { motion, Reorder, useDragControls } from 'framer-motion'
 import {
   Plus, ArrowLeft, LayoutGrid, List, GripVertical, Check,
@@ -235,7 +236,19 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
     <div className="flex flex-col pb-24">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold tracking-tight">Categories</h1>
+        <div className="flex items-center gap-3">
+          <BackButton />
+          <h1 className="text-xl font-bold tracking-tight">Categories</h1>
+        </div>
+        <div className="flex items-center gap-2">
+        <motion.button
+          whileTap={{ scale: 0.92 }}
+          onClick={() => onNavigate({ kind: 'edit-form', type: tab })}
+          className="w-9 h-9 rounded-full bg-primary text-primary-foreground shadow-elevated flex items-center justify-center"
+          aria-label="Add category"
+        >
+          <Plus className="w-5 h-5" />
+        </motion.button>
         <button
           onClick={() => setEditingOrder((v) => !v)}
           className={cn(
@@ -246,6 +259,7 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
           <List className="w-3.5 h-3.5" />
           {editingOrder ? 'Done' : 'Edit order'}
         </button>
+        </div>
       </div>
 
       {/* Expense / Income tabs */}
@@ -351,15 +365,6 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
         </div>
       )}
 
-      {/* Floating add button */}
-      <motion.button
-        whileTap={{ scale: 0.92 }}
-        onClick={() => onNavigate({ kind: 'edit-form', type: tab })}
-        className="fixed bottom-24 right-6 md:right-[calc(50%-200px+1.5rem)] w-14 h-14 rounded-full bg-primary text-primary-foreground shadow-elevated flex items-center justify-center z-20"
-        aria-label="Add category"
-      >
-        <Plus className="w-6 h-6" />
-      </motion.button>
 
       <ConfirmDialog
         isOpen={confirmState.open}

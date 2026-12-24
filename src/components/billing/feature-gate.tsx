@@ -5,6 +5,7 @@ import { LockKeyhole, RefreshCw, Sparkles } from 'lucide-react'
 import { FEATURE_CATALOG, PLAN_CATALOG } from '@/lib/billing/catalog'
 import type { FeatureKey } from '@/lib/billing/types'
 import { useSubscription } from '@/providers/SubscriptionProvider'
+import { BackButton } from '@/components/ui/back-button'
 
 interface FeatureGateProps {
   feature: FeatureKey
@@ -27,10 +28,13 @@ export function FeatureGate({
   const access = entitlement(feature)
   if (loading) {
     return (
-      <div className="flex min-h-40 items-center justify-center rounded-[24px] border border-border bg-card" role="status">
-        <RefreshCw className="h-5 w-5 animate-spin text-primary" />
-        <span className="sr-only">Checking plan access</span>
-      </div>
+      <>
+        <BackButton className="mb-4" />
+        <div className="flex min-h-40 items-center justify-center rounded-[24px] border border-border bg-card" role="status">
+          <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+          <span className="sr-only">Checking plan access</span>
+        </div>
+      </>
     )
   }
   if (access.enabled) return <>{children}</>
@@ -42,6 +46,8 @@ export function FeatureGate({
     && access.used >= access.limit
 
   return (
+    <>
+    <BackButton className="mb-4" />
     <section className={`overflow-hidden rounded-[26px] border border-primary/15 bg-card shadow-card ${compact ? 'p-5' : 'p-6'}`} aria-labelledby={`gate-${feature}`}>
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
         <LockKeyhole className="h-5 w-5" aria-hidden="true" />
@@ -77,6 +83,7 @@ export function FeatureGate({
         Your existing financial data stays on this device if your plan changes.
       </p>
     </section>
+    </>
   )
 }
 

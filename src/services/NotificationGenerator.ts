@@ -22,6 +22,11 @@
 import { db, generateUUID } from '@/db/schema'
 import type { Notification } from '@/db/schema'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { LendingService } from '@/services/LendingService'
+import { formatCurrency } from '@/lib/utils'
+import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
+import { localDateKey } from '@/lib/planned-payment-schedule'
+import { getAppConfig } from '@/lib/app-config'
 
 const DISMISSED_KEY = 'pennyflow-dismissed-notifications'
 const DISMISSED_MAX = 500
@@ -32,6 +37,28 @@ function getDismissed(): Set<string> {
     const raw = localStorage.getItem(DISMISSED_KEY)
     return new Set(raw ? JSON.parse(raw) : [])
   } catch { return new Set() }
+}
+
+const MASTER_KEY = 'finance-os-notifications'
+
+/** Master switch for every generated alert (bills, budgets, goals, lending, SIP, reminder). */
+export function areAlertsEnabled(): boolean {
+  if (typeof window === 'undefined') return true
+  try { return localStorage.getItem(MASTER_KEY) !== 'false' } catch { return true }
+}
+
+export function setAlertsEnabled(enabled: boolean): void {
+  try { localStorage.setItem(MASTER_KEY, enabled ? 'true' : 'false') } catch {}
+}
+
+/** How many alerts the user deleted (those are never re-created). */
+export function getDismissedCount(): number {
+  return getDismissed().size
+}
+
+/** Let previously deleted alerts be generated again. */
+export function clearDismissed(): void {
+  try { localStorage.removeItem(DISMISSED_KEY) } catch {}
 }
 
 export function dismissNotification(id: string): void {
@@ -81,20 +108,46 @@ export class NotificationGenerator {
    */
   static async generateAll(): Promise<number> {
     try {
-      const notificationsEnabled = (typeof localStorage !== 'undefined'
-        ? localStorage.getItem('finance-os-notifications')
-        : 'true') !== 'false'
-      if (!notificationsEnabled) return 0
+      if (!areAlertsEnabled()) return 0
 
+      const cfg = getAppConfig()
       const results = await Promise.all([
         this.generateBillReminders(),
-        this.generateBudgetAlerts(),
+        cfg.budgetAlertsEnabled ? this.generateBudgetAlerts() : Promise.resolve(0),
+        cfg.dailyReminderEnabled ? this.generateDailyReminder() : Promise.resolve(0),
         this.generateGoalMilestones(),
+        this.generateLendingReminders(),
+        this.generateSipReminders(),
       ])
       return results.reduce((a, b) => a + b, 0)
     } catch {
       return 0
     }
+  }
+
+  /**
+   * Settings > Daily Reminder: once the chosen time has passed, nudge the user
+   * if nothing has been logged today. One reminder per day (stable id).
+   */
+  static async generateDailyReminder(): Promise<number> {
+    const { dailyReminderTime } = getAppConfig()
+    const [h, m] = dailyReminderTime.split(':').map(Number)
+    if (Number.isNaN(h) || Number.isNaN(m)) return 0
+    const now = new Date()
+    if (now.getHours() * 60 + now.getMinutes() < h * 60 + m) return 0
+    const today = localDateKey()
+    const logged = await db.transactions.where('date').equals(today).count()
+    if (logged > 0) return 0
+    const notification: Notification = {
+      id: stableId('daily_reminder', 'log', today),
+      type: 'system',
+      title: '📝 Log today\'s spending',
+      message: 'You have not added any transaction today. It takes a few seconds.',
+      read: false,
+      timestamp: new Date().toISOString(),
+      actionUrl: '/ledger',
+    }
+    return (await upsertNotification(notification)) ? 1 : 0
   }
 
   /**
@@ -140,6 +193,64 @@ export class NotificationGenerator {
       if (await upsertNotification(notification)) created++
     }
 
+    return created
+  }
+
+  /**
+   * Lent and borrowed money that is due within the reminder window or overdue.
+   * Mentions interest due so the person knows the full amount.
+   */
+  static async generateLendingReminders(): Promise<number> {
+    const bucket = todayBucket()
+    const now = new Date()
+    now.setHours(0, 0, 0, 0)
+    const records = await db.lending.filter(l => l.status === 'active' && !!l.expectedRepaymentDate).toArray()
+    let created = 0
+    for (const rec of records) {
+      const due = new Date(`${rec.expectedRepaymentDate!.slice(0, 10)}T00:00:00`)
+      if (isNaN(due.getTime())) continue
+      const days = Math.round((due.getTime() - now.getTime()) / 86_400_000)
+      if (days > BILL_REMINDER_WINDOW_DAYS) continue
+      const interest = LendingService.accruedInterest(rec)
+      const total = (Number(rec.amount) || 0) + interest
+      const what = rec.type === 'lent'
+        ? `${rec.contactName} owes you ${formatCurrency(total)}`
+        : `You owe ${rec.contactName} ${formatCurrency(total)}`
+      const extra = interest > 0 ? ` (incl. ${formatCurrency(interest)} interest)` : ''
+      const when = days < 0 ? `overdue by ${-days} day${days === -1 ? '' : 's'}` : days === 0 ? 'due today' : days === 1 ? 'due tomorrow' : `due in ${days} days`
+      const notification: Notification = {
+        id: stableId('lending_due', rec.id, bucket),
+        type: 'lending_due',
+        title: days < 0 ? '🚨 Repayment overdue' : '🤝 Repayment due soon',
+        message: `${what}${extra}, ${when}.`,
+        read: false,
+        timestamp: new Date().toISOString(),
+        actionUrl: '/lending',
+      }
+      if (await upsertNotification(notification)) created++
+    }
+    return created
+  }
+
+  /** Monthly SIP / RD instalments that are due and not recorded yet. */
+  static async generateSipReminders(): Promise<number> {
+    const today = localDateKey()
+    const list = await db.investments.filter(i => !!i.sip?.active && i.status !== 'closed').toArray()
+    let created = 0
+    for (const inv of list) {
+      const owned = await db.transactions.where('sourceEntityId').equals(inv.id).toArray()
+      if (!InvestmentLedgerService.sipDue(inv, owned, today)) continue
+      const notification: Notification = {
+        id: stableId('sip_due', inv.id, today.slice(0, 7)),
+        type: 'transaction',
+        title: inv.type === 'rd' ? '🏦 RD instalment due' : '📈 SIP due',
+        message: `${inv.name}: ${formatCurrency(inv.sip!.amount)} for this month. Open Investments to record it.`,
+        read: false,
+        timestamp: new Date().toISOString(),
+        actionUrl: '/investments',
+      }
+      if (await upsertNotification(notification)) created++
+    }
     return created
   }
 

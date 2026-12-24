@@ -20,6 +20,7 @@ import { useUndo } from '@/components/ui/undo-toast'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useCategoryItems } from '@/components/modules/custom-categories'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { goBack } from '@/lib/navigation'
 
 type Period = 'monthly' | 'yearly'
 type View = 'list' | 'add' | 'analysis'
@@ -601,6 +602,7 @@ export function BudgetManager({ onNavigateToTab }: { onNavigateToTab?: (tab: str
     <div className="relative flex min-h-[70vh] flex-col pb-24">
       <Header
         title="Budgets"
+        onBack={goBack}
         onNotifications={onNavigateToTab ? () => onNavigateToTab('notifications') : undefined}
         onAdd={() => { setSelectedBudgetId(null); setView('add') }}
       />

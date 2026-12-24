@@ -1,5 +1,6 @@
 'use client'
 
+import { haptic } from '@/lib/haptics'
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { cn } from '@/lib/utils'
@@ -126,9 +127,7 @@ export function SegmentedControl<T extends string>({
 
   const select = (opt: SegmentOption<T>) => {
     if (disabled || opt.disabled || opt.value === value) return
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      try { navigator.vibrate(8) } catch {}
-    }
+    haptic(8)
     onChange(opt.value)
   }
 

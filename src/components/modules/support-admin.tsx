@@ -14,6 +14,7 @@ import {
   adminListTickets, adminUpdateTicketStatus, adminSignAttachment, AdminTicket,
 } from '@/services/SupportService'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 
 const CATEGORY_META: Record<string, { label: string; icon: React.ElementType; color: string; bg: string }> = {
   bug: { label: 'Bug', icon: Bug, color: 'text-red-500', bg: 'bg-red-500/10' },
@@ -90,6 +91,7 @@ export function SupportAdmin() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
+          <BackButton />
           <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
             <ShieldCheck className="w-5 h-5 text-primary" />
           </div>

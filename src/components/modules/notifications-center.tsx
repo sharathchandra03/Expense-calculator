@@ -5,12 +5,16 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import { Bell, Trash2, CheckCircle2, Clock } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import { motion, AnimatePresence } from 'framer-motion'
 import { NotificationService } from '@/services/NotificationService'
 import { NotificationGenerator, dismissNotification } from '@/services/NotificationGenerator'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 
-export function NotificationsCenter() {
+// Notification actionUrl values look like '/bills'; they map 1:1 to app tabs.
+const tabFromActionUrl = (url?: string) => (url && /^\/[a-z]+$/.test(url) ? url.slice(1) : null)
+
+export function NotificationsCenter({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void } = {}) {
   const [clearConfirm, setClearConfirm] = useState(false)
 
   // Refresh alerts when the user opens this tab so bills/budgets/goals that
@@ -61,6 +65,7 @@ export function NotificationsCenter() {
   const getNotificationIcon = (type: string) => {
     switch (type) {
       case 'bill_due': return '📋'
+      case 'lending_due': return '🤝'
       case 'budget_warning': return '⚠️'
       case 'goal_progress': return '🎯'
       case 'transaction': return '💰'
@@ -77,11 +82,14 @@ export function NotificationsCenter() {
   return (
     <div className="flex flex-col space-y-5 pb-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Notifications</h1>
-          <p className="text-xs text-muted-foreground">
-            {unreadCount} unread • {safeNotifications.length} total
-          </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <BackButton />
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight">Notifications</h1>
+            <p className="text-xs text-muted-foreground">
+              {unreadCount} unread • {safeNotifications.length} total
+            </p>
+          </div>
         </div>
         {unreadCount > 0 && (
           <button
@@ -122,6 +130,14 @@ export function NotificationsCenter() {
                             <p className="text-sm font-bold">{stripLeadingEmoji(notif.title)}</p>
                           </div>
                           <p className="text-xs text-muted-foreground mt-1">{notif.message}</p>
+                          {onNavigateToTab && tabFromActionUrl(notif.actionUrl) && (
+                            <button
+                              onClick={() => { void handleMarkAsRead(notif.id); onNavigateToTab(tabFromActionUrl(notif.actionUrl)!) }}
+                              className="mt-2 text-[12px] font-semibold text-primary"
+                            >
+                              Open
+                            </button>
+                          )}
                           <p className="text-[10px] text-muted-foreground/60 mt-2">
                             <Clock className="w-3 h-3 inline mr-1" />
                             {new Date(notif.timestamp).toLocaleString()}
@@ -167,6 +183,11 @@ export function NotificationsCenter() {
           <Bell className="h-8 w-8 text-muted-foreground/40 mx-auto mb-2" />
           <p className="text-xs font-bold text-muted-foreground">No notifications</p>
           <p className="text-[10px] text-muted-foreground/75 mt-1">Your notifications will appear here</p>
+          {onNavigateToTab && (
+            <button onClick={() => onNavigateToTab('notifhelp')} className="mt-3 text-[12px] font-semibold text-primary">
+              Not getting alerts? Run a check
+            </button>
+          )}
         </div>
       )}
 

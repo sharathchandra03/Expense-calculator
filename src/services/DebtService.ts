@@ -21,6 +21,7 @@ import { db, DebtRecord, DebtPayment, generateUUID, type LendingEntry } from '@/
 import { MoneyMovementService } from '@/services/MoneyMovementService'
 import { formatCurrency } from '@/lib/utils'
 import { localDateKey } from '@/lib/planned-payment-schedule'
+import { LendingService } from '@/services/LendingService'
 
 export type DebtStrategy = 'avalanche' | 'snowball'
 
@@ -251,6 +252,9 @@ export class DebtService {
               kind: nowPaid ? 'settlement' : 'repayment',
               date: paymentDate,
               amount: principalPortion,
+              principalPart: principalPortion,
+              // Interest is tracked on the debt payment itself; the lending row mirrors principal.
+              interestPart: 0,
               balanceAfter: newBalance,
               accountId,
               transactionId,
@@ -303,7 +307,7 @@ export class DebtService {
         kind: 'personal_loan',
         balance: l.amount,
         originalBalance: l.amount,
-        interestRate: l.interestRate || 0,
+        interestRate: LendingService.annualRate(l),
         minimumPayment: Math.max(1, Math.round(l.amount / 12)),
         lendingId: l.id,
         payments: [],

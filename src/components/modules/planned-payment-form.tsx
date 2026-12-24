@@ -45,8 +45,8 @@ const plannedSchema = z.object({
   amount: z.union([z.number(), z.string()])
     .transform(value => Number(value))
     .pipe(z.number().finite('Enter a valid amount').positive('Amount must be positive')),
-  category: z.string().min(1, 'Category required'),
-  accountId: z.string().min(1, 'Account required'),
+  category: z.string({ error: 'Category required' }).min(1, 'Category required'),
+  accountId: z.string({ error: 'Account required' }).min(1, 'Account required'),
   description: z.string().optional().default(''),
   date: z.string().refine(isValidDateKey, 'Choose a valid date'),
   time: z.string().optional().default('').refine(value => !value || isValidTimeKey(value), 'Choose a valid time'),

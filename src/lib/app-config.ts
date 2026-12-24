@@ -1,136 +1,119 @@
 /**
  * App Configuration Store
  * Local-first settings service for PennyFlow app preferences.
- * All settings are stored in localStorage with sensible defaults.
+ * Only the values a user actually changed are stored (in localStorage), so a
+ * default changed in a later release reaches everyone who never touched it.
+ * Every key below is read by at least one screen; do not add a key without
+ * wiring it up and exposing it in Settings.
  */
-
 export interface AppConfig {
-  // Display & Start
+  // Transactions screen
   startScreen: 'daily' | 'calendar'
-  analyticsDefaultView: 'current-month' | 'overall'
-
-  // Ledger
   ledgerSort: 'time' | 'date' | 'amount'
-
-  // Input behavior
-  timeInputBehavior: 'auto' | 'manual'
-
-  // Toggles
-  widgetEnabled: boolean
-  notificationQuickAdd: boolean
-  passcodeEnabled: boolean
-  reminderEnabled: boolean
   swipeActionsEnabled: boolean
   descriptionVisible: boolean
-  autocompleteEnabled: boolean
-  noteButtonVisible: boolean
   carryOverEnabled: boolean
-
+  /** Show money put into investments inside Total spent (display only). */
+  investmentsAsSpending: boolean
   // Regional
   weekStartDay: 'sunday' | 'monday' | 'saturday'
   monthlyStartDate: number // 1–28
-
   // Visual
   incomeExpenseColorStyle: 'green-red' | 'blue-red' | 'green-orange'
-
-  // Appearance
-  appIcon: 'default' | 'dollar' | 'rupee' | 'rupee-gold'
   timeFormat: '12h' | '24h'
   decimalFormat: 'default' | 'comma' | 'none'
-
-  // Preferences
-  defaultPaymentMode: string
-  defaultExpenseCategory: string
-  defaultIncomeCategory: string
+  // Quick Add default ('' = none)
+  defaultAccountId: string
   homeBalanceView: 'net' | 'total' | 'available'
   hapticsEnabled: boolean
-
-  // Notifications
+  // Notifications (in-app inbox)
   dailyReminderEnabled: boolean
   dailyReminderTime: string // "HH:mm"
   budgetAlertsEnabled: boolean
-
-  // Backup
-  autoGDriveBackup: boolean
-
   // Security
+  /** Require fingerprint / face / screen lock before balances are revealed. */
   accountBalanceLock: boolean
-  biometricLoginEnabled: boolean
 }
 
-const STORAGE_KEY = 'pennyflow-app-config'
+export const STORAGE_KEY = 'pennyflow-app-config'
 
-const DEFAULT_CONFIG: AppConfig = {
+export const DEFAULT_CONFIG: AppConfig = {
   startScreen: 'daily',
-  analyticsDefaultView: 'current-month',
   ledgerSort: 'time',
-  timeInputBehavior: 'auto',
-  widgetEnabled: true,
-  notificationQuickAdd: false,
-  passcodeEnabled: false,
-  reminderEnabled: true,
   swipeActionsEnabled: true,
   descriptionVisible: true,
-  autocompleteEnabled: true,
-  noteButtonVisible: true,
   carryOverEnabled: false,
+  investmentsAsSpending: false,
   weekStartDay: 'monday',
   monthlyStartDate: 1,
   incomeExpenseColorStyle: 'green-red',
-
-  // Appearance
-  appIcon: 'default',
   timeFormat: '12h',
   decimalFormat: 'default',
-
-  // Preferences
-  defaultPaymentMode: 'Cash',
-  defaultExpenseCategory: 'Food',
-  defaultIncomeCategory: 'Salary',
+  defaultAccountId: '',
   homeBalanceView: 'net',
   hapticsEnabled: true,
-
-  // Notifications
   dailyReminderEnabled: false,
   dailyReminderTime: '19:00',
-  budgetAlertsEnabled: false,
-
-  // Backup
-  autoGDriveBackup: false,
-
-  // Security
-  accountBalanceLock: false,
-  biometricLoginEnabled: false,
+  budgetAlertsEnabled: true,
+  accountBalanceLock: true,
 }
 
-/** Load full config from localStorage, merged with defaults */
-export function getAppConfig(): AppConfig {
-  if (typeof window === 'undefined') return DEFAULT_CONFIG
+let cacheRaw: string | null | undefined
+let cache: AppConfig = DEFAULT_CONFIG
+
+function parseOverrides(raw: string | null): Partial<AppConfig> {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored) {
-      const parsed = JSON.parse(stored)
-      return { ...DEFAULT_CONFIG, ...parsed }
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') return migrateLegacy(parsed)
     }
   } catch {}
-  return DEFAULT_CONFIG
+  return {}
 }
 
-/** Save the full config object */
-export function saveAppConfig(config: AppConfig): void {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
-  } catch {}
+/**
+ * Older builds saved the whole config on every change, which froze their old
+ * defaults into storage. Drop those frozen defaults (and retired keys) so the
+ * current defaults apply unless the user really picked something else.
+ */
+function migrateLegacy(parsed: Record<string, unknown>): Partial<AppConfig> {
+  if (!('appIcon' in parsed)) return parsed as Partial<AppConfig>
+  const out = { ...parsed }
+  const frozen: Record<string, unknown> = {
+    budgetAlertsEnabled: false,
+    accountBalanceLock: false,
+  }
+  for (const [k, v] of Object.entries(frozen)) if (out[k] === v) delete out[k]
+  for (const k of ['appIcon', 'analyticsDefaultView', 'timeInputBehavior', 'widgetEnabled', 'notificationQuickAdd',
+    'passcodeEnabled', 'reminderEnabled', 'autocompleteEnabled', 'noteButtonVisible', 'autoGDriveBackup',
+    'biometricLoginEnabled', 'defaultPaymentMode', 'defaultExpenseCategory', 'defaultIncomeCategory']) delete out[k]
+  return out as Partial<AppConfig>
+}
+
+/**
+ * Load full config from localStorage, merged with defaults. The parsed result is
+ * cached against the raw stored string, so sync/restore/other-tab writes are
+ * picked up automatically and repeated calls stay cheap.
+ */
+export function getAppConfig(): AppConfig {
+  if (typeof window === 'undefined') return DEFAULT_CONFIG
+  let raw: string | null = null
+  try { raw = localStorage.getItem(STORAGE_KEY) } catch {}
+  if (raw !== cacheRaw) {
+    cacheRaw = raw
+    cache = { ...DEFAULT_CONFIG, ...parseOverrides(raw) }
+  }
+  return cache
 }
 
 /** Update a single setting without touching others */
 export function updateAppConfig<K extends keyof AppConfig>(key: K, value: AppConfig[K]): AppConfig {
-  const current = getAppConfig()
-  const updated = { ...current, [key]: value }
-  saveAppConfig(updated)
-  return updated
+  if (typeof window !== 'undefined') {
+    try {
+      let raw: string | null = null
+      try { raw = localStorage.getItem(STORAGE_KEY) } catch {}
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...parseOverrides(raw), [key]: value }))
+    } catch {}
+  }
+  return getAppConfig()
 }
-
-
-

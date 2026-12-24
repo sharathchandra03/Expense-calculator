@@ -7,6 +7,7 @@ import { AppLaunch } from '@/components/layout/app-launch'
 import { InstallBanner } from '@/components/layout/install-banner'
 import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { BottomNav, TabType } from '@/components/layout/bottom-nav'
+import { BACK_EVENT } from '@/lib/navigation'
 import { Dashboard } from '@/components/modules/dashboard'
 import { RecurringTransactionService } from '@/services/RecurringTransactionService'
 import { PlannedPaymentService } from '@/services/PlannedPaymentService'
@@ -68,13 +69,13 @@ const SubscriptionTracker = dynamic(() => import('@/components/modules/subscript
 const CSVImport = dynamic(() => import('@/components/modules/csv-import').then(m => ({ default: m.CSVImport })), { ssr: false, ...LOADING })
 const AboutApp = dynamic(() => import('@/components/modules/about-app').then(m => ({ default: m.AboutApp })), { ssr: false, ...LOADING })
 const HelpSupport = dynamic(() => import('@/components/modules/help-support').then(m => ({ default: m.HelpSupport })), { ssr: false, ...LOADING })
+const ContactUs = dynamic(() => import('@/components/modules/contact-us').then(m => ({ default: m.ContactUs })), { ssr: false, ...LOADING })
+const NotificationHelp = dynamic(() => import('@/components/modules/notification-help').then(m => ({ default: m.NotificationHelp })), { ssr: false, ...LOADING })
 const FAQ = dynamic(() => import('@/components/modules/faq').then(m => ({ default: m.FAQ })), { ssr: false, ...LOADING })
 const FinancialHealthDetail = dynamic(() => import('@/components/modules/financial-health').then(m => ({ default: m.FinancialHealthDetail })), { ssr: false, ...LOADING })
 const SupportAdmin = dynamic(() => import('@/components/modules/support-admin').then(m => ({ default: m.SupportAdmin })), { ssr: false, ...LOADING })
 const MorePage = dynamic(() => import('@/components/modules/more-page').then(m => ({ default: m.MorePage })), { ssr: false, ...LOADING })
 const BackupSheet = dynamic(() => import('@/components/modules/backup-sheet').then(m => ({ default: m.BackupSheet })), { ssr: false, ...LOADING })
-const DayView = dynamic(() => import('@/components/modules/day-view').then(m => ({ default: m.DayView })), { ssr: false, ...LOADING })
-const CalendarViewPage = dynamic(() => import('@/components/modules/calendar-view').then(m => ({ default: m.CalendarViewPage })), { ssr: false, ...LOADING })
 const CustomView = dynamic(() => import('@/components/modules/custom-view').then(m => ({ default: m.CustomView })), { ssr: false, ...LOADING })
 const PlannedPayments = dynamic(() => import('@/components/modules/planned-payments').then(m => ({ default: m.PlannedPayments })), { ssr: false, ...LOADING })
 const ConnectAccounts = dynamic(() => import('@/components/modules/connect-accounts').then(m => ({ default: m.ConnectAccounts })), { ssr: false, ...LOADING })
@@ -139,13 +140,32 @@ export default function Home() {
     }
   }, [])
 
-  // Browser history management for mobile back button
+  // Browser history management. Every in-app screen change pushes a history entry
+  // that carries its depth (`idx`), so the on-screen Back button, the phone's back
+  // gesture and the browser back button all return to the screen the user came from.
   const handleTabChange = React.useCallback((tab: TabType) => {
+    if (tab === activeTabRef.current) return
+    activeTabRef.current = tab
     setActiveTab(tab)
-    // Push a new history state so back button navigates within the app
-    if (tab !== 'dashboard') {
-      window.history.pushState({ tab }, '', `?tab=${tab}`)
+    const idx = (window.history.state?.idx ?? 0) + 1
+    window.history.pushState({ tab, idx }, '', tab === 'dashboard' ? window.location.pathname : `?tab=${tab}`)
+  }, [])
+
+  // On-screen Back button (see lib/navigation.ts): step back through history when
+  // the user navigated here inside the app, otherwise fall back to Home.
+  useEffect(() => {
+    const onBack = () => {
+      const idx = window.history.state?.idx ?? 0
+      if (idx > 0) {
+        window.history.back()
+      } else {
+        activeTabRef.current = 'dashboard'
+        setActiveTab('dashboard')
+        window.history.replaceState({ tab: 'dashboard', idx: 0 }, '', window.location.pathname)
+      }
     }
+    window.addEventListener(BACK_EVENT, onBack)
+    return () => window.removeEventListener(BACK_EVENT, onBack)
   }, [])
 
   useEffect(() => {
@@ -169,11 +189,11 @@ export default function Home() {
     const deepTab = initial.get('tab')
     if (deepTab && /^[a-z]+$/.test(deepTab)) {
       setActiveTab(deepTab as TabType)
-      window.history.replaceState({ tab: deepTab }, '', window.location.pathname + window.location.search)
+      window.history.replaceState({ tab: deepTab, idx: window.history.state?.idx ?? 0 }, '', window.location.pathname + window.location.search)
     } else if (initial.get('action')) {
-      window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname + window.location.search)
+      window.history.replaceState({ tab: 'dashboard', idx: 0 }, '', window.location.pathname + window.location.search)
     } else {
-      window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
+      window.history.replaceState({ tab: 'dashboard', idx: 0 }, '', window.location.pathname)
     }
 
     const handlePopState = (event: PopStateEvent) => {
@@ -183,7 +203,7 @@ export default function Home() {
         // No state means we're at the root - go to dashboard
         setActiveTab('dashboard')
         // Push state again to prevent closing app on next back press
-        window.history.pushState({ tab: 'dashboard' }, '', window.location.pathname)
+        window.history.pushState({ tab: 'dashboard', idx: 0 }, '', window.location.pathname)
       }
     }
 
@@ -240,6 +260,20 @@ export default function Home() {
     }
   }, [dbReady])
 
+  // Keep the inbox fresh while the app stays open (daily reminder time passing,
+  // a bill turning due, a budget crossing its limit). Ids are deduped per day.
+  useEffect(() => {
+    if (!dbReady) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible') NotificationGenerator.generateAll().catch(() => {})
+    }
+    const timer = window.setInterval(refresh, 10 * 60 * 1000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [dbReady])
   // Seed database on mount
   useEffect(() => {
     async function initDB() {
@@ -283,16 +317,16 @@ export default function Home() {
       window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
     } else if (action === 'ledger') {
       setActiveTab('ledger')
-      window.history.pushState({ tab: 'ledger' }, '', '?tab=ledger')
+      window.history.pushState({ tab: 'ledger', idx: 1 }, '', '?tab=ledger')
     } else if (action === 'dashboard') {
       // Already on dashboard by default, just clean URL
       window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
     } else if (action === 'analytics') {
       setActiveTab('analytics')
-      window.history.pushState({ tab: 'analytics' }, '', '?tab=analytics')
+      window.history.pushState({ tab: 'analytics', idx: 1 }, '', '?tab=analytics')
     } else if (action === 'view-balance') {
-      setActiveTab('accounts')
-      window.history.pushState({ tab: 'accounts' }, '', '?tab=accounts')
+      setActiveTab('wallet')
+      window.history.pushState({ tab: 'wallet', idx: 1 }, '', '?tab=wallet')
     }
 
     // Register Service Worker for PWA in production only.
@@ -391,7 +425,7 @@ export default function Home() {
         case 'sharedwallets':
           return <SharedWallets key="sharedwallets" />
         case 'investments':
-          return <InvestmentTracker key="investments" onAddNewInvestment={() => openQuickAdd('expense', 'investment')} />
+          return <InvestmentTracker key="investments" />
         case 'lending':
           return <LendingDashboard key="lending" />
         case 'assets':
@@ -404,7 +438,7 @@ export default function Home() {
             </FeatureGate>
           )
         case 'notifications':
-          return <NotificationsCenter key="notifications" />
+          return <NotificationsCenter key="notifications" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'csvimport':
           return <CSVImport key="csvimport" />
         case 'settings':
@@ -413,6 +447,10 @@ export default function Home() {
           return <AboutApp key="about" />
         case 'support':
           return <HelpSupport key="support" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
+        case 'contact':
+          return <ContactUs key="contact" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
+        case 'notifhelp':
+          return <NotificationHelp key="notifhelp" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'faq':
           return <FAQ key="faq" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'supportadmin':
@@ -421,10 +459,6 @@ export default function Home() {
           return <FinancialHealthDetail key="health" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'more':
           return <MorePage key="more" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onBackupClick={() => setIsBackupOpen(true)} backupVersion={backupVersion} />
-        case 'dayview':
-          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
-        case 'calendarview':
-          return <CalendarViewPage key="calendarview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'customview':
           return <CustomView key="customview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'plannedpayments':

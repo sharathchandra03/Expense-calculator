@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { cn } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 
 /* ------------------------------------------------------------------ *
  * Shared building blocks for the money-with-people screens (Lending,
@@ -18,20 +19,28 @@ export function ScreenHero({
   action,
   children,
   className,
+  showBack = true,
+  onBack,
 }: {
   title: string
   subtitle?: string
   action?: React.ReactNode
   children?: React.ReactNode
   className?: string
+  /** Top-left back button. On by default; `onBack` overrides "return to where I came from". */
+  showBack?: boolean
+  onBack?: () => void
 }) {
   return (
     <header className={cn('hero-gradient relative -mx-5 -mt-6 overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white', className)}>
       <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
       <div className="relative flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
-          {subtitle && <p className="mt-0.5 text-[12px] text-white/70">{subtitle}</p>}
+        <div className="flex min-w-0 items-center gap-3">
+          {showBack && <BackButton variant="hero" onClick={onBack} />}
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+            {subtitle && <p className="mt-0.5 text-[12px] text-white/70">{subtitle}</p>}
+          </div>
         </div>
         {action && <div className="flex-shrink-0">{action}</div>}
       </div>

@@ -5,6 +5,7 @@
    output is a number, so form values cross this boundary untyped. Validation
    still happens in the zod schemas above each form. */
 
+import { getAppConfig } from '@/lib/app-config'
 import React, { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -45,55 +46,59 @@ import { TransferService } from '@/services/TransferService'
 import { localDateKey } from '@/lib/planned-payment-schedule'
 import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
 import { accountingKind } from '@/services/LedgerAccountingService'
+import { isLoanCategory } from '@/lib/category-meta'
 
 // Validation schemas
 const transactionSchema = z.object({
-  amount: z.coerce.number().positive('Amount must be positive'),
-  category: z.string().min(1, 'Category required'),
-  accountId: z.string().min(1, 'Account required'),
+  amount: z.coerce.number({ error: 'Enter an amount' }).positive('Amount must be positive'),
+  category: z.string({ error: 'Category required' }).min(1, 'Category required'),
+  accountId: z.string({ error: 'Account required' }).min(1, 'Account required'),
   description: z.string().optional().default(''),
-  date: z.string().min(1, 'Date required'),
+  date: z.string({ error: 'Date required' }).min(1, 'Date required'),
   time: z.string().optional().default(''),
   isRecurring: z.boolean().default(false),
 })
 
 const transferSchema = z.object({
-  amount: z.coerce.number().positive('Amount must be positive'),
-  fromAccountId: z.string().min(1, 'From account required'),
-  toAccountId: z.string().min(1, 'To account required'),
+  amount: z.coerce.number({ error: 'Enter an amount' }).positive('Amount must be positive'),
+  fromAccountId: z.string({ error: 'From account required' }).min(1, 'From account required'),
+  toAccountId: z.string({ error: 'To account required' }).min(1, 'To account required'),
   description: z.string().optional().default(''),
-  date: z.string().min(1, 'Date required'),
+  date: z.string({ error: 'Date required' }).min(1, 'Date required'),
   time: z.string().optional().default(''),
 })
 
 const lendingSchema = z.object({
-  contactName: z.string().min(1, 'Name required'),
-  amount: z.coerce.number().positive('Amount required'),
+  type: z.enum(['lent', 'borrowed']).default('lent'),
+  contactName: z.string({ error: 'Name required' }).min(1, 'Name required'),
+  amount: z.coerce.number({ error: 'Enter an amount' }).positive('Amount required'),
   interestRate: z.coerce.number().min(0),
   interestType: z.enum(['none', 'simple', 'compound']),
+  ratePeriod: z.enum(['month', 'year']).default('month'),
+  startDate: z.string().optional(),
   expectedRepaymentDate: z.string().optional(),
   description: z.string().optional(),
-  // Account the lent money is paid from (falls back to the last-used account)
+  // Account the money moves through (falls back to the last-used account)
   accountId: z.string().optional(),
-})
+}).refine(d => d.interestType === 'none' || d.interestRate > 0, { message: 'Enter the interest rate', path: ['interestRate'] })
 
 const assetSchema = z.object({
-  name: z.string().min(1, 'Name required'),
+  name: z.string({ error: 'Name required' }).min(1, 'Name required'),
   type: z.enum(['cash', 'bank', 'stock', 'crypto', 'real_estate', 'gold']),
   balance: z.coerce.number().nonnegative(),
 })
 
 const billSchema = z.object({
-  title: z.string().min(1, 'Title required'),
-  amount: z.coerce.number().positive(),
+  title: z.string({ error: 'Title required' }).min(1, 'Title required'),
+  amount: z.coerce.number({ error: 'Enter an amount' }).positive('Enter an amount greater than zero'),
   dueDate: z.string().min(1),
   category: z.string().min(1),
   isRecurring: z.boolean().default(false),
 })
 
 const goalSchema = z.object({
-  title: z.string().min(1, 'Title required'),
-  targetAmount: z.coerce.number().positive(),
+  title: z.string({ error: 'Title required' }).min(1, 'Title required'),
+  targetAmount: z.coerce.number({ error: 'Enter an amount' }).positive('Enter an amount greater than zero'),
   currentAmount: z.coerce.number().nonnegative(),
   targetDate: z.string().min(1),
   category: z.string().min(1),
@@ -163,37 +168,37 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   }
 
-  const expenseForm = useForm<z.infer<typeof transactionSchema>>({
+  const expenseForm = useForm<z.input<typeof transactionSchema>, unknown, z.output<typeof transactionSchema>>({
     resolver: zodResolver(transactionSchema),
     defaultValues: { date: localDateKey(), time: getCurrentTime(), isRecurring: false }
   })
 
-  const incomeForm = useForm<z.infer<typeof transactionSchema>>({
+  const incomeForm = useForm<z.input<typeof transactionSchema>, unknown, z.output<typeof transactionSchema>>({
     resolver: zodResolver(transactionSchema),
     defaultValues: { date: localDateKey(), time: getCurrentTime(), isRecurring: false }
   })
 
-  const transferForm = useForm<z.infer<typeof transferSchema>>({
+  const transferForm = useForm<z.input<typeof transferSchema>, unknown, z.output<typeof transferSchema>>({
     resolver: zodResolver(transferSchema),
     defaultValues: { date: localDateKey(), time: getCurrentTime() }
   })
 
-  const lendingForm = useForm<z.infer<typeof lendingSchema>>({
+  const lendingForm = useForm<z.input<typeof lendingSchema>, unknown, z.output<typeof lendingSchema>>({
     resolver: zodResolver(lendingSchema),
-    defaultValues: { interestType: 'none', interestRate: '' as any, amount: '' as any }
+    defaultValues: { type: 'lent', interestType: 'none', ratePeriod: 'month', interestRate: '' as any, amount: '' as any }
   })
 
-  const assetForm = useForm<z.infer<typeof assetSchema>>({
+  const assetForm = useForm<z.input<typeof assetSchema>, unknown, z.output<typeof assetSchema>>({
     resolver: zodResolver(assetSchema),
     defaultValues: { type: 'bank', balance: '' as any }
   })
 
-  const billForm = useForm<z.infer<typeof billSchema>>({
+  const billForm = useForm<z.input<typeof billSchema>, unknown, z.output<typeof billSchema>>({
     resolver: zodResolver(billSchema),
     defaultValues: { dueDate: localDateKey(), isRecurring: false }
   })
 
-  const goalForm = useForm<z.infer<typeof goalSchema>>({
+  const goalForm = useForm<z.input<typeof goalSchema>, unknown, z.output<typeof goalSchema>>({
     resolver: zodResolver(goalSchema),
     defaultValues: { targetAmount: 0, currentAmount: 0 }
   })
@@ -203,6 +208,20 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     expenseForm.setValue('category', 'Investments')
     expenseForm.setValue('isRecurring', false)
   }, [isOpen, purpose, expenseForm])
+  // Settings > Default account: pre-select it when a fresh form opens.
+  useEffect(() => {
+    if (!isOpen) return
+    const id = getAppConfig().defaultAccountId
+    if (!id) return
+    let alive = true
+    db.accounts.get(id).then(acc => {
+      if (!alive || !acc) return
+      if (!expenseForm.getValues('accountId')) expenseForm.setValue('accountId', acc.id)
+      if (!incomeForm.getValues('accountId')) incomeForm.setValue('accountId', acc.id)
+      if (!transferForm.getValues('fromAccountId')) transferForm.setValue('fromAccountId', acc.id)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [isOpen, expenseForm, incomeForm, transferForm])
 
   const handleModeSelect = (selectedMode: ModeType) => {
     setMode(selectedMode)
@@ -218,7 +237,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     expenseForm.reset({ date: today, time: getCurrentTime(), isRecurring: false, amount: '' as any, category: '', accountId: '', description: '' })
     incomeForm.reset({ date: today, time: getCurrentTime(), isRecurring: false, amount: '' as any, category: '', accountId: '', description: '' })
     transferForm.reset({ date: today, time: getCurrentTime(), amount: '' as any, fromAccountId: '', toAccountId: '', description: '' })
-    lendingForm.reset({ interestType: 'none', interestRate: '' as any, amount: '' as any, contactName: '', description: '', expectedRepaymentDate: '' })
+    lendingForm.reset({ type: 'lent', interestType: 'none', ratePeriod: 'month', interestRate: '' as any, amount: '' as any, contactName: '', description: '', expectedRepaymentDate: '', startDate: '' })
     assetForm.reset({ type: 'bank', balance: '' as any, name: '' })
     billForm.reset({ dueDate: today, isRecurring: false, title: '', amount: '' as any, category: '' })
     goalForm.reset({ targetAmount: 0, currentAmount: 0, title: '', targetDate: '', category: '' })
@@ -391,17 +410,20 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
         allAccounts[0]?.id ||
         ''
 
+      const kind: 'lent' | 'borrowed' = data.type === 'borrowed' ? 'borrowed' : 'lent'
+      const startDate = data.startDate || localDateKey()
       await db.transaction('rw', LendingService.TABLES, async () => {
         const lendingId = generateUUID()
         await db.lending.add({
-          id: lendingId, contactName: data.contactName, type: 'lent', amount: data.amount,
-          interestRate: data.interestRate, interestType: data.interestType,
-          expectedRepaymentDate: data.expectedRepaymentDate || '', status: 'active',
+          id: lendingId, contactName: data.contactName, type: kind, amount: data.amount,
+          interestRate: data.interestType === 'none' ? 0 : data.interestRate, interestType: data.interestType,
+          ratePeriod: data.ratePeriod === 'year' ? 'year' : 'month', startDate,
+          expectedRepaymentDate: data.expectedRepaymentDate || undefined, status: 'active',
           createdAt: new Date().toISOString(), description: data.description, history: [],
-        } as any)
+        })
         await LendingService.record({
-          recordId: lendingId, kind: 'lent', contact: data.contactName,
-          event: 'initial', amount: data.amount, accountId: accountId || undefined,
+          recordId: lendingId, kind, contact: data.contactName,
+          event: 'initial', amount: data.amount, date: startDate, accountId: accountId || undefined,
         })
       })
       flashSaved()
@@ -511,6 +533,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
               accounts={accounts}
               onBack={handleClose}
               onMore={() => setStep('select')}
+              onLending={() => handleModeSelect('lending')}
               onNavigateToTab={onNavigateToTab}
               purpose={purpose}
               holdings={holdings}
@@ -628,7 +651,8 @@ async function syncAssetBalance(accountName: string, newBalance: number) {
  * Matches the reference UI: header, segmented tabs, date/time row,
  * big amount field, row-style selects, "Other details", floating save.
  * ------------------------------------------------------------------ */
-function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onNavigateToTab, purpose = 'standard', holdings = [], holdingChoice = '', setHoldingChoice }: {
+function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onLending, onNavigateToTab, purpose = 'standard', holdings = [], holdingChoice = '', setHoldingChoice }: {
+  onLending?: () => void
   primary: PrimaryMode
   setPrimary: (m: PrimaryMode) => void
   form: any
@@ -1104,6 +1128,7 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         value={form.watch('category') || ''}
         onClose={() => setCategorySheetOpen(false)}
         onSelect={(v) => { form.setValue('category', v, { shouldValidate: true }); setCategorySheetOpen(false) }}
+        onUseLending={onLending}
       />
 
       {/* Payment mode picker — full bottom sheet */}
@@ -1542,18 +1567,19 @@ function FullSheet({ open, title, onClose, headerAction, children }: {
 /* ------------------------------------------------------------------ *
  * Category picker — full bottom sheet with search + grid
  * ------------------------------------------------------------------ */
-export function CategorySheet({ open, type, value, onClose, onSelect }: {
+export function CategorySheet({ open, type, value, onClose, onSelect, onUseLending }: {
   open: boolean
   type: 'expense' | 'income'
   value: string
   onClose: () => void
   onSelect: (name: string) => void
+  /** Opens the Lending form (lent/borrowed money is not a category). */
+  onUseLending?: () => void
 }) {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'select' | 'create'>('select')
   const { expenseItems, incomeItems } = useCategoryItems()
-  const categories = type === 'income' ? incomeItems : expenseItems
-
+  const categories = (type === 'income' ? incomeItems : expenseItems).filter(c => !isLoanCategory(c.name))
   const filtered = query.trim()
     ? categories.filter(c => c.name.toLowerCase().includes(query.toLowerCase()))
     : categories
@@ -1616,6 +1642,19 @@ export function CategorySheet({ open, type, value, onClose, onSelect }: {
             <span>
               <span className="block text-[14px] font-bold">Add a new category</span>
               <span className="block text-[11px] text-muted-foreground">Create it here without losing this transaction.</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { closeSheet(); onUseLending?.() }}
+            className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-secondary/70 p-3 text-left"
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-pink-500/12 text-pink-500">
+              <Heart className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-bold text-foreground">Lent or borrowed money?</span>
+              <span className="block text-[11px] text-muted-foreground">Use Lending so it tracks who owes what, with interest. It still updates your account.</span>
             </span>
           </button>
           <div className="grid grid-cols-4 gap-2">
@@ -1910,8 +1949,16 @@ export function PaymentModeSheet({ open, title = 'Select payment mode', accounts
  * Secondary record forms (lending / asset / bill / goal)
  * ------------------------------------------------------------------ */
 function LendingForm({ form, onSubmit }: any) {
+  const kind = form.watch('type') === 'borrowed' ? 'borrowed' : 'lent'
+  const interestType = form.watch('interestType')
+  const period = form.watch('ratePeriod') === 'year' ? 'year' : 'month'
+  const rate = Number(form.watch('interestRate')) || 0
+  const amt = Number(form.watch('amount')) || 0
+  const monthly = LendingService.monthlyInterest(amt, period === 'month' ? rate * 12 : rate, interestType)
   return (
     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+      <SegmentedControl ariaLabel="Lent or borrowed" value={kind} onChange={(v: string) => form.setValue('type', v)}
+        options={[{ value: 'lent', label: 'I lent', color: '#10b981' }, { value: 'borrowed', label: 'I borrowed', color: '#f59e0b' }]} />
       <div>
         <label className="text-xs font-semibold text-muted-foreground uppercase">Name</label>
         <Input placeholder="Friend's name" {...form.register('contactName')} className="mt-1" />
@@ -1921,7 +1968,7 @@ function LendingForm({ form, onSubmit }: any) {
         <AmountInput value={form.watch('amount') || ''} onChange={(val) => form.setValue('amount', val, { shouldValidate: true })} placeholder="0" className="mt-1 text-lg" />
       </div>
       <div>
-        <label className="text-xs font-semibold text-muted-foreground uppercase">Paid from account</label>
+        <label className="text-xs font-semibold text-muted-foreground uppercase">{kind === 'lent' ? 'Paid from account' : 'Received in account'}</label>
         <div className="mt-1">
           <AccountSelect
             value={form.watch('accountId') || ''}
@@ -1929,19 +1976,33 @@ function LendingForm({ form, onSubmit }: any) {
             placeholder="Last used account"
           />
         </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">Recorded as a &quot;Lending&quot; expense and deducted from this account.</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {kind === 'lent' ? 'Taken out of this account. Not counted as spending.' : 'Added to this account. Not counted as income.'}
+        </p>
       </div>
       <div>
-        <label className="text-xs font-semibold text-muted-foreground uppercase">Interest Rate (%)</label>
-        <Input type="number" placeholder="0" {...form.register('interestRate')} className="mt-1" step="0.1" />
+        <label className="text-xs font-semibold text-muted-foreground uppercase">{kind === 'lent' ? 'Date lent' : 'Date borrowed'}</label>
+        <DatePicker value={form.watch('startDate') || localDateKey()} onChange={(d) => form.setValue('startDate', d)} className="mt-1" />
       </div>
       <div>
-        <label className="text-xs font-semibold text-muted-foreground uppercase">Interest Type</label>
-        <Select value={form.watch('interestType')} onChange={(e) => form.setValue('interestType', e.target.value, { shouldValidate: true })}>
-          <option value="none">None</option>
-          <option value="simple">Simple</option>
-          <option value="compound">Compound</option>
-        </Select>
+        <label className="text-xs font-semibold text-muted-foreground uppercase">Interest</label>
+        <div className="mt-1">
+          <SegmentedControl ariaLabel="Interest type" value={interestType} onChange={(v: string) => form.setValue('interestType', v, { shouldValidate: true })}
+            options={[{ value: 'none', label: 'None' }, { value: 'simple', label: 'Simple' }, { value: 'compound', label: 'Compound' }]} />
+        </div>
+        {interestType !== 'none' && (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex gap-2">
+              <Input type="number" placeholder="Rate %" {...form.register('interestRate')} className="flex-1" step="0.01" />
+              <SegmentedControl ariaLabel="Rate period" fill={false} value={period} onChange={(v: string) => form.setValue('ratePeriod', v)}
+                options={[{ value: 'month', label: 'a month' }, { value: 'year', label: 'a year' }]} />
+            </div>
+            {form.formState.errors.interestRate && <p className="text-xs text-destructive">{form.formState.errors.interestRate.message}</p>}
+            <p className="text-[11px] text-muted-foreground">
+              {rate > 0 ? `${period === 'month' ? `${rate}% a month = ${+(rate * 12).toFixed(2)}% a year` : `${rate}% a year`}${monthly > 0 ? ` · about ${formatCurrency(monthly)} a month` : ''}. Interest is ${kind === 'lent' ? 'income' : 'spending'}; the loan itself is not.` : 'e.g. 2 rupees per 100 a month = 2% a month.'}
+            </p>
+          </div>
+        )}
       </div>
       <div>
         <label className="text-xs font-semibold text-muted-foreground uppercase">Expected Repayment</label>

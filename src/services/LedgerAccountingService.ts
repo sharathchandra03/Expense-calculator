@@ -130,9 +130,14 @@ export function cashFlowEffect(transaction: Transaction): CashFlowEffect {
   if (isRefund(transaction) && transaction.type === 'income') {
     return { ...none, expenses: -amount, refund: amount }
   }
-  if (kind === 'debt_principal' && transaction.type === 'expense') {
-    const interest = Math.max(0, Math.min(amount, Number(transaction.interestAmount) || 0))
+  const interest = Math.max(0, Math.min(amount, Number(transaction.interestAmount) || 0))
+  // Loans/debts: principal is your own (or borrowed) money moving. Only the
+  // interest part is real income (you lent) or a real cost (you borrowed).
+  if ((kind === 'debt_principal' || kind === 'borrowing_principal') && transaction.type === 'expense') {
     return { ...none, expenses: interest }
+  }
+  if (kind === 'lending_principal' && transaction.type === 'income') {
+    return { ...none, income: interest }
   }
   return none
 }
@@ -159,7 +164,95 @@ export function summarizeCashFlow(transactions: Transaction[]): CashFlowSummary 
   // Refunds can reduce tracked spending to zero, never below it.
   expenses = Math.max(0, expenses)
   const net = income - expenses
-  return { income, expenses, net, invested, leftover: net - invested, incomeCount, expenseCount, refundTotal }
+  return { income, expenses, net, invested, leftover: moneyFlow(transactions).net, incomeCount, expenseCount, refundTotal }
+}
+
+// ---------------------------------------------------------------------------
+// Money in / Money out
+// ---------------------------------------------------------------------------
+
+export interface MoneyFlow {
+  in: {
+    /** Earned income: salary, payouts, sale profit, interest on money you lent. */
+    income: number
+    /** Of `income`: interest received on money you lent. */
+    lendingInterest: number
+    /** Principal friends/family paid back to you. */
+    repaidToYou: number
+    /** Loans you took (money you must pay back). */
+    borrowed: number
+    /** Your own money back from investments (sale principal, redemptions). */
+    investmentsBack: number
+    /** Money taken back out of savings goals. */
+    savingsBack: number
+    other: number
+  }
+  out: {
+    /** Spending after refunds (same as Total spent). Includes loan/EMI interest. */
+    spent: number
+    /** Refunds already taken off `spent`. */
+    refunds: number
+    invested: number
+    lentOut: number
+    /** Principal you paid back on money you borrowed and on loans/EMIs. */
+    repaidByYou: number
+    savedToGoals: number
+    other: number
+  }
+  totalIn: number
+  totalOut: number
+  /** Real change in your money (own transfers and card bill payments excluded). */
+  net: number
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * Every rupee that came in or went out, by type. `net` is the real change in
+ * your accounts, so lending, borrowing and investing are never "lost".
+ */
+export function moneyFlow(transactions: Transaction[]): MoneyFlow {
+  const i = { income: 0, lendingInterest: 0, repaidToYou: 0, borrowed: 0, investmentsBack: 0, savingsBack: 0, other: 0 }
+  const o = { spent: 0, refunds: 0, invested: 0, lentOut: 0, repaidByYou: 0, savedToGoals: 0, other: 0 }
+  for (const t of transactions) {
+    const kind = accountingKind(t)
+    if (kind === 'transfer_own' || kind === 'card_bill_payment') continue
+    const amount = Math.abs(Number(t.amount) || 0)
+    const effect = cashFlowEffect(t)
+    i.income += effect.income
+    o.spent += effect.expenses
+    o.refunds += effect.refund
+    if (effect.invested > 0) o.invested += effect.invested
+    else if (effect.invested < 0) i.investmentsBack -= effect.invested
+    const principal = amount - effect.income - Math.max(0, effect.expenses)
+    switch (kind) {
+      case 'lending_principal':
+        if (t.type === 'income') { i.repaidToYou += principal; i.lendingInterest += effect.income } else o.lentOut += amount
+        break
+      case 'borrowing_principal':
+        if (t.type === 'income') i.borrowed += amount; else o.repaidByYou += principal
+        break
+      case 'debt_principal':
+        if (t.type === 'expense') o.repaidByYou += principal; else i.borrowed += amount
+        break
+      case 'savings_transfer':
+        if (t.type === 'income') i.savingsBack += amount; else o.savedToGoals += amount
+        break
+      case 'adjustment':
+      case 'unknown':
+        if (t.type === 'income') i.other += amount; else o.other += amount
+        break
+      default:
+        break
+    }
+  }
+  // Refunds larger than spending: the extra is still money that came in.
+  if (o.spent < 0) { i.other += -o.spent; o.spent = 0 }
+  const inn = Object.fromEntries(Object.entries(i).map(([k, v]) => [k, r2(v)])) as MoneyFlow['in']
+  const out = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, r2(v)])) as MoneyFlow['out']
+  const totalIn = r2(inn.income + inn.repaidToYou + inn.borrowed + inn.investmentsBack + inn.savingsBack + inn.other)
+  const totalOut = r2(out.spent + out.invested + out.lentOut + out.repaidByYou + out.savedToGoals + out.other)
+  return { in: inn, out, totalIn, totalOut, net: r2(totalIn - totalOut) }
 }
 
 export interface CashBasisSummary {
@@ -172,41 +265,48 @@ export interface CashBasisSummary {
   skippedCardSpend: number
   /** Net money moved into investments (same rule as Overview). */
   invested: number
-  /** income − spent − invested */
+  /** Full money in / out for the same rows (lending, borrowing, goals...). */
+  flow: MoneyFlow
+  /** Real change in your money: total in − total out, card bills as the card spend. */
   net: number
 }
 /**
- * Cash-basis view used by the Home hero. Income and investing follow the same
- * rules as Overview; spending skips purchases/refunds made on credit cards and
- * instead counts money paid INTO a card (the bill payment).
+ * Cash-basis view used by the Home hero. Same rules as Overview, except card
+ * purchases/refunds are skipped and money paid INTO a card (the bill) counts
+ * as the spending instead.
  */
 export function summarizeCashBasis(transactions: Transaction[], cardAccountIds: ReadonlySet<string>): CashBasisSummary {
-  let income = 0
-  let spent = 0
   let cardBills = 0
   let skippedCardSpend = 0
-  let invested = 0
+  const kept: Transaction[] = []
   for (const transaction of transactions) {
-    const amount = Math.abs(Number(transaction.amount) || 0)
     const kind = accountingKind(transaction)
     const onCard = cardAccountIds.has(transaction.accountId)
-    if (onCard && transaction.type === 'income' && (kind === 'transfer_own' || kind === 'card_bill_payment')) {
-      cardBills += amount
-      continue
-    }
-    const effect = cashFlowEffect(transaction)
-    income += effect.income
     if (onCard) {
-      // Investing with a card shows up later as the card bill payment.
-      if (effect.expenses > 0) skippedCardSpend += effect.expenses
-      continue
+      if (transaction.type === 'income' && (kind === 'transfer_own' || kind === 'card_bill_payment')) {
+        cardBills += Math.abs(Number(transaction.amount) || 0)
+        continue
+      }
+      const effect = cashFlowEffect(transaction)
+      // Card purchases, refunds and investing on a card show up as the bill payment.
+      if (effect.expenses !== 0 || effect.invested !== 0) {
+        if (effect.expenses > 0) skippedCardSpend += effect.expenses
+        continue
+      }
     }
-    spent += effect.expenses
-    invested += effect.invested
+    kept.push(transaction)
   }
-  spent = Math.max(0, spent)
-  const totalOut = spent + cardBills
-  return { income, spent: totalOut, cardBills, skippedCardSpend, invested, net: income - totalOut - invested }
+  const flow = moneyFlow(kept)
+  cardBills = r2(cardBills)
+  return {
+    income: flow.in.income,
+    spent: r2(flow.out.spent + cardBills),
+    cardBills,
+    skippedCardSpend: r2(skippedCardSpend),
+    invested: r2(flow.out.invested - flow.in.investmentsBack),
+    flow,
+    net: r2(flow.net - cardBills),
+  }
 }
 
 /** Rows that add to income (earnings, payouts, profitable sales) or to spending. */
@@ -222,3 +322,4 @@ export function cashFlowTransactions(transactions: Transaction[], side: 'income'
 export function currentMonthPrefix(now: Date = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 }
+

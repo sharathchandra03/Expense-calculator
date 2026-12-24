@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Account, PaymentMode, PaymentModeKind, generateUUID, syncAccountToAsset } from '@/db/schema'
 import { formatCurrency, cn, getCurrencySymbol } from '@/lib/utils'
+import { BackButton } from '@/components/ui/back-button'
 import {
   Plus, X, Info, ChevronRight, Banknote, Landmark, Wallet, CreditCard,
   Link2, Trash2, ArrowLeftRight, Fingerprint, Type as TypeIcon,
@@ -162,11 +163,14 @@ export function AccountManager() {
         <div className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-white/12 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-[#b9a8ff]/25 blur-3xl" />
         <div className="relative flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-[22px] font-bold leading-tight tracking-tight">All Accounts</h1>
-            <p className="text-[12px] text-white/70">
-              {safeAccounts.length} {safeAccounts.length === 1 ? 'account' : 'accounts'} · balances follow your transactions
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <BackButton variant="hero" />
+            <div className="min-w-0">
+              <h1 className="text-[22px] font-bold leading-tight tracking-tight">All Accounts</h1>
+              <p className="text-[12px] text-white/70">
+                {safeAccounts.length} {safeAccounts.length === 1 ? 'account' : 'accounts'}
+              </p>
+            </div>
           </div>
           <div className="flex flex-shrink-0 items-center gap-2">
             <button

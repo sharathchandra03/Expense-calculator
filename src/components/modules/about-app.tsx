@@ -1,7 +1,9 @@
 'use client'
 
+import { APP_VERSION } from '@/lib/app-info'
 import { motion } from 'framer-motion'
 import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import { BackButton } from '@/components/ui/back-button'
 import { Heart, Shield, Smartphone, Database, Zap, Wallet, BarChart3, Receipt, Users, Lock, Cloud, Lightbulb, PieChart, Tag, ArrowLeftRight, Github, Linkedin, Globe } from 'lucide-react'
 
 export function AboutApp() {
@@ -11,8 +13,9 @@ export function AboutApp() {
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="flex flex-col items-center text-center pt-4"
+        className="relative flex flex-col items-center text-center pt-4"
       >
+        <BackButton className="absolute left-0 top-0" />
         <div className="relative mb-4">
           <img
             src="/Favicon assets/android-chrome-192x192.png"
@@ -26,7 +29,7 @@ export function AboutApp() {
         <h1 className="text-2xl font-bold text-foreground">PennyFlow</h1>
         <p className="text-[13px] text-muted-foreground mt-1">Smart Personal Finance Tracker</p>
         <div className="flex items-center gap-2 mt-2">
-          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-[10px] font-semibold text-emerald-600">v1.0.0</span>
+          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-[10px] font-semibold text-emerald-600">v{APP_VERSION}</span>
           <span className="px-2.5 py-1 rounded-full bg-purple-500/10 text-[10px] font-semibold text-purple-600">PWA</span>
           <span className="px-2.5 py-1 rounded-full bg-blue-500/10 text-[10px] font-semibold text-blue-600">Offline</span>
         </div>

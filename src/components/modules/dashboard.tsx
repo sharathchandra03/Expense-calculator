@@ -1,5 +1,6 @@
 'use client'
 
+import { haptic } from '@/lib/haptics'
 import React from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Transaction } from '@/db/schema'
@@ -26,7 +27,8 @@ import { QuickActions } from '@/components/modules/quick-actions'
 import { BudgetPulse } from '@/components/modules/budget-pulse'
 import { MonthSpendChart } from '@/components/modules/month-spend-chart'
 import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
-import { currentMonthPrefix, isConsumption, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { currentMonthPrefix, isConsumption, moneyFlow, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { getAppConfig } from '@/lib/app-config'
 
 interface DashboardProps {
   onNavigateToTab: (tab: string) => void;
@@ -120,10 +122,14 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   // Internal transfers (category 'Transfer') are excluded so moving money
   // between your own accounts doesn't count as spending.
   // Same figure as Overview's "Total spent" (refunds reduce it, principal moves don't count).
+  const investAsSpending = React.useMemo(() => getAppConfig().investmentsAsSpending, [])
   const monthActualSpent = React.useMemo(() => {
     const prefix = currentMonthPrefix()
-    return summarizeCashFlow(safeAllTransactions.filter(tx => tx.date?.startsWith(prefix))).expenses
-  }, [safeAllTransactions])
+    const rows = safeAllTransactions.filter(tx => tx.date?.startsWith(prefix))
+    const spent = summarizeCashFlow(rows).expenses
+    // Settings > "Count investments as spending" adds money invested to Spent.
+    return investAsSpending ? spent + moneyFlow(rows).out.invested : spent
+  }, [safeAllTransactions, investAsSpending])
 
   // Phase 2.7: Smart Insights
   // AI insights: full on-device analysis; Home shows the highest-priority few.
@@ -165,10 +171,15 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
   // Net worth: same shared definition used by Assets, Investments and Statistics,
   // so every screen shows the same figure.
-  const netWorth = React.useMemo(
-    () => NetWorthService.compute(safeAccounts, safeAssets, safeInvestments, safeLending, safeGoals, safeDebts).netWorth,
+  const netWorthBreakdown = React.useMemo(
+    () => NetWorthService.compute(safeAccounts, safeAssets, safeInvestments, safeLending, safeGoals, safeDebts),
     [safeAccounts, safeAssets, safeInvestments, safeLending, safeGoals, safeDebts]
   )
+  const netWorth = netWorthBreakdown.netWorth
+  // Settings > Home Page Balance View: what the big hero number shows.
+  const balanceView = React.useMemo(() => getAppConfig().homeBalanceView, [])
+  const accountMoney = netWorthBreakdown.accounts
+  const heroBalance = balanceView === 'total' ? accountMoney : balanceView === 'available' ? accountMoney - netWorthBreakdown.cardDues : null
 
   // Spending trend
   const spendingTrend = React.useMemo(() => {
@@ -292,7 +303,9 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     const inPeriod = (d: string) => heroPeriod === 'all' || d.startsWith(heroPeriod === 'year' ? `${y}-` : ym)
     const flow = summarizeCashBasis(safeAllTransactions.filter(tx => tx.date && inPeriod(tx.date)), cardIds)
     const { income, spent: totalOut, cardBills, skippedCardSpend, invested, net } = flow
-    return { income, spent: totalOut, cardBills, skippedCardSpend, invested, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
+    const lendingIn = flow.flow.in.repaidToYou + flow.flow.in.borrowed
+    const lendingOut = flow.flow.out.lentOut + flow.flow.out.repaidByYou
+    return { income, spent: totalOut, cardBills, skippedCardSpend, invested, lendingIn, lendingOut, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
   }, [safeAllTransactions, safeAccounts, heroPeriod])
   const heroLabel = heroPeriod === 'all' ? 'overall' : HERO_PERIODS.find(p => p.value === heroPeriod)!.label.toLowerCase()
 
@@ -335,7 +348,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           <div className="flex h-8 items-center justify-between gap-2 mb-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-white/75" strokeWidth={2} />
-              <span className="truncate text-[13px] font-medium text-white/75">Balance after Spend</span>
+              <span className="truncate text-[13px] font-medium text-white/75">{balanceView === 'total' ? 'Total balance' : balanceView === 'available' ? 'Available balance' : 'Balance after Spend'}</span>
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
             <div className="-translate-x-[7px]"><PeriodDropdown value={heroPeriod} onChange={setHeroPeriod} /></div>
@@ -352,7 +365,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
           {/* Balance after expenses (income this month − expenses this month) */}
           {(() => {
-            const full = formatCurrency(heroStats.net)
+            const full = formatCurrency(heroBalance ?? heroStats.net)
             const dot = full.lastIndexOf('.')
             const main = dot > -1 ? full.slice(0, dot) : full
             const dec = dot > -1 ? full.slice(dot) : ''
@@ -374,9 +387,19 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           })()}
 
           {/* Trend line */}
+          {heroBalance !== null ? (
+            <p className="mt-3 text-left text-[12px] font-medium text-white/75">
+              {balanceView === 'total'
+                ? `Across ${safeAccounts.filter(a => a.type !== 'card').length} accounts, excluding credit cards.`
+                : netWorthBreakdown.cardDues > 0
+                  ? `After ${formatCurrency(netWorthBreakdown.cardDues)} of credit card dues.`
+                  : 'No credit card dues to pay.'}
+            </p>
+          ) : (
           <p className={cn("text-left text-[12px] font-medium mt-3", heroStats.net >= 0 ? "text-emerald-300" : "text-rose-300")}>
             {heroStats.net >= 0 ? '+' : ''}{heroStats.pct}% · {heroStats.net >= 0 ? `You crushed it ${heroLabel}. Keep going!` : `Spending outpaced income ${heroLabel}.`}
           </p>
+          )}
           {heroStats.hasCards && (heroStats.cardBills > 0 || heroStats.skippedCardSpend > 0) && (
             <p className="mt-1 text-[11px] leading-snug text-white/65">
               {heroStats.cardBills > 0 ? `Includes ${formatCurrency(heroStats.cardBills)} paid on card bills. ` : ''}
@@ -386,8 +409,17 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           {Math.abs(heroStats.invested) >= 0.005 && (
             <p className="mt-1 text-[11px] leading-snug text-white/65">
               {heroStats.invested > 0
-                ? `${formatCurrency(heroStats.invested)} moved into investments is taken out here (not counted as spending).`
+                ? investAsSpending
+                  ? `Includes ${formatCurrency(heroStats.invested)} invested (counted as spending in Settings).`
+                  : `${formatCurrency(heroStats.invested)} moved into investments is taken out here (not counted as spending).`
                 : `${formatCurrency(-heroStats.invested)} taken out of investments is added back here.`}
+            </p>
+          )}
+          {(heroStats.lendingIn >= 0.005 || heroStats.lendingOut >= 0.005) && (
+            <p className="mt-1 text-[11px] leading-snug text-white/65">
+              Lending: {heroStats.lendingIn >= 0.005 ? `+${formatCurrency(heroStats.lendingIn)} received` : ''}
+              {heroStats.lendingIn >= 0.005 && heroStats.lendingOut >= 0.005 ? ', ' : ''}
+              {heroStats.lendingOut >= 0.005 ? `−${formatCurrency(heroStats.lendingOut)} paid out` : ''}. Not income or spending, but included here.
             </p>
           )}
 
@@ -1263,7 +1295,7 @@ function CustomizeCardRow({
       dragControls={controls}
       onDragStart={() => {
         setDragging(true)
-        if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15)
+        haptic(15)
       }}
       onDragEnd={() => setDragging(false)}
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 28px rgba(76,63,214,0.18)', zIndex: 10 }}

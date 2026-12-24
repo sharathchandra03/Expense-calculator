@@ -6,6 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, Search, SlidersHorizontal, X } from 'lucide-react'
 import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
+import { goBack } from '@/lib/navigation'
 import { getCategoryConfig } from '@/lib/category-icons'
 import type { TabType } from '@/components/layout/bottom-nav'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -112,7 +113,7 @@ export function CustomView({ onNavigateToTab }: CustomViewProps) {
       {/* Header */}
       <div className="flex items-center gap-3 px-5 py-4">
         <button
-          onClick={() => onNavigateToTab?.('more')}
+          onClick={goBack}
           className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary text-foreground hover:bg-accent transition-colors"
           aria-label="Back"
         >
