@@ -45,6 +45,7 @@ export const EXPENSE_CATEGORIES: CategoryConfig[] = [
   { id: 'kids', emoji: '👶', label: 'Kids', color: 'text-pink-400', bg: 'bg-pink-400/10', type: 'expense' },
   { id: 'party', emoji: '🎉', label: 'Party', color: 'text-yellow-500', bg: 'bg-yellow-500/10', type: 'expense' },
   { id: 'laundry', emoji: '👔', label: 'Laundry', color: 'text-blue-300', bg: 'bg-blue-300/10', type: 'expense' },
+  { id: 'investments', emoji: '📈', label: 'Investments', color: 'text-green-600', bg: 'bg-green-600/10', type: 'expense' },
   { id: 'other', emoji: '📌', label: 'Other', color: 'text-gray-400', bg: 'bg-gray-400/10', type: 'expense' },
 ]
 
@@ -52,7 +53,8 @@ export const INCOME_CATEGORIES: CategoryConfig[] = [
   { id: 'salary', emoji: '💰', label: 'Salary', color: 'text-emerald-500', bg: 'bg-emerald-500/10', type: 'income' },
   { id: 'freelance', emoji: '💼', label: 'Freelance', color: 'text-blue-500', bg: 'bg-blue-500/10', type: 'income' },
   { id: 'business', emoji: '🏢', label: 'Business', color: 'text-indigo-500', bg: 'bg-indigo-500/10', type: 'income' },
-  { id: 'investment', emoji: '📈', label: 'Investment', color: 'text-green-600', bg: 'bg-green-600/10', type: 'income' },
+  { id: 'investment_returns', emoji: '📈', label: 'Investment returns', color: 'text-green-600', bg: 'bg-green-600/10', type: 'income' },
+  { id: 'investment_sale', emoji: '💹', label: 'Investment sale', color: 'text-emerald-600', bg: 'bg-emerald-600/10', type: 'income' },
   { id: 'interest', emoji: '🏦', label: 'Interest', color: 'text-teal-500', bg: 'bg-teal-500/10', type: 'income' },
   { id: 'dividend', emoji: '💎', label: 'Dividend', color: 'text-purple-500', bg: 'bg-purple-500/10', type: 'income' },
   { id: 'rental', emoji: '🏘️', label: 'Rental Income', color: 'text-amber-600', bg: 'bg-amber-600/10', type: 'income' },

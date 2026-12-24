@@ -26,7 +26,7 @@ import { QuickActions } from '@/components/modules/quick-actions'
 import { BudgetPulse } from '@/components/modules/budget-pulse'
 import { MonthSpendChart } from '@/components/modules/month-spend-chart'
 import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
-import { isConsumption } from '@/services/LedgerAccountingService'
+import { currentMonthPrefix, isConsumption, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 interface DashboardProps {
   onNavigateToTab: (tab: string) => void;
@@ -119,15 +119,10 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   // whether the user has set up budgets (budgets only drive the budget bar).
   // Internal transfers (category 'Transfer') are excluded so moving money
   // between your own accounts doesn't count as spending.
+  // Same figure as Overview's "Total spent" (refunds reduce it, principal moves don't count).
   const monthActualSpent = React.useMemo(() => {
-    const now = new Date()
-    return safeAllTransactions
-      .filter(tx => {
-        if (!isConsumption(tx)) return false
-        const d = new Date(`${tx.date}T00:00:00`)
-        return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
-      })
-      .reduce((sum, tx) => sum + tx.amount, 0)
+    const prefix = currentMonthPrefix()
+    return summarizeCashFlow(safeAllTransactions.filter(tx => tx.date?.startsWith(prefix))).expenses
   }, [safeAllTransactions])
 
   // Phase 2.7: Smart Insights
@@ -267,11 +262,10 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
   // Month income / net for hero trend line. Exclude internal transfers so the
   // income figure reflects real money coming in, mirroring the spend logic.
-  const monthIncomeTotal = safeAllTransactions.filter(tx => {
-    if (tx.type !== 'income' || tx.category === 'Transfer') return false
-    const d = new Date(tx.date)
-    return d.getMonth() === new Date().getMonth() && d.getFullYear() === new Date().getFullYear()
-  }).reduce((sum, tx) => sum + tx.amount, 0)
+  const monthIncomeTotal = React.useMemo(() => {
+    const prefix = currentMonthPrefix()
+    return summarizeCashFlow(safeAllTransactions.filter(tx => tx.date?.startsWith(prefix))).income
+  }, [safeAllTransactions])
   const monthNet = monthIncomeTotal - monthActualSpent
 
   // Hero card period (This month / This year / All time), remembered between visits.
@@ -296,21 +290,9 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     const y = String(now.getFullYear())
     const ym = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`
     const inPeriod = (d: string) => heroPeriod === 'all' || d.startsWith(heroPeriod === 'year' ? `${y}-` : ym)
-    let income = 0, spent = 0, cardBills = 0, skippedCardSpend = 0
-    for (const tx of safeAllTransactions) {
-      if (!tx.date || !inPeriod(tx.date)) continue
-      const onCard = cardIds.has(tx.accountId)
-      if (tx.category === 'Transfer') {
-        if (tx.type === 'income' && onCard) cardBills += tx.amount
-        continue
-      }
-      if (onCard) { if (tx.type === 'expense') skippedCardSpend += tx.amount; continue }
-      if (tx.type === 'income') income += tx.amount
-      else spent += tx.amount
-    }
-    const totalOut = spent + cardBills
-    const net = income - totalOut
-    return { income, spent: totalOut, cardBills, skippedCardSpend, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
+    const flow = summarizeCashBasis(safeAllTransactions.filter(tx => tx.date && inPeriod(tx.date)), cardIds)
+    const { income, spent: totalOut, cardBills, skippedCardSpend, invested, net } = flow
+    return { income, spent: totalOut, cardBills, skippedCardSpend, invested, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
   }, [safeAllTransactions, safeAccounts, heroPeriod])
   const heroLabel = heroPeriod === 'all' ? 'overall' : HERO_PERIODS.find(p => p.value === heroPeriod)!.label.toLowerCase()
 
@@ -401,6 +383,13 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
               Card purchases count here once you pay the bill.
             </p>
           )}
+          {Math.abs(heroStats.invested) >= 0.005 && (
+            <p className="mt-1 text-[11px] leading-snug text-white/65">
+              {heroStats.invested > 0
+                ? `${formatCurrency(heroStats.invested)} moved into investments is taken out here (not counted as spending).`
+                : `${formatCurrency(-heroStats.invested)} taken out of investments is added back here.`}
+            </p>
+          )}
 
           {/* Income this month */}
           <div className="mt-4 flex h-11 items-center justify-between gap-3 rounded-full bg-gradient-to-r from-white/[0.16] to-white/[0.06] pl-1.5 pr-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/15 backdrop-blur-md">
@@ -442,7 +431,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           const now = new Date()
           const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
           const onCards = safeAllTransactions
-            .filter(t => t.type === 'expense' && t.category !== 'Transfer' && cardIds.has(t.accountId) && t.date.startsWith(prefix))
+            .filter(t => isConsumption(t) && cardIds.has(t.accountId) && t.date.startsWith(prefix))
             .reduce((sum, t) => sum + t.amount, 0)
           const dues = totalCardDues(safeAccounts)
           const share = monthActualSpent > 0 ? Math.round((onCards / monthActualSpent) * 100) : 0
@@ -805,10 +794,8 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
             case 'topcat':
               {
                 const now = new Date()
-                const monthExpenses = safeAllTransactions.filter(tx => {
-                  const d = new Date(tx.date)
-                  return tx.type === 'expense' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
-                })
+                const prefix = currentMonthPrefix(now)
+                const monthExpenses = safeAllTransactions.filter(tx => isConsumption(tx) && tx.date?.startsWith(prefix))
                 const catMap: Record<string, number> = {}
                 monthExpenses.forEach(tx => { catMap[tx.category] = (catMap[tx.category] || 0) + tx.amount })
                 const topCats = Object.entries(catMap).sort(([,a], [,b]) => b - a).slice(0, 5)
@@ -1163,10 +1150,8 @@ function MonthCardInteractive({ metrics, spendingTrend, transactions, onNavigate
 
   // Top 3 spending categories this month
   const now = new Date()
-  const monthTx = transactions.filter((tx) => {
-    const d = new Date(tx.date)
-    return tx.type === 'expense' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
-  })
+  const prefix = currentMonthPrefix(now)
+  const monthTx = transactions.filter((tx) => isConsumption(tx) && tx.date?.startsWith(prefix))
   const byCat: Record<string, number> = {}
   monthTx.forEach((tx) => { byCat[tx.category] = (byCat[tx.category] || 0) + tx.amount })
   const topCategories = Object.entries(byCat).sort(([,a], [,b]) => (b as number) - (a as number)).slice(0, 3)

@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, ArrowLeft } from 'lucide-react'
 import { db } from '@/db/schema'
 import { getCurrencySymbol, cn } from '@/lib/utils'
 import type { TabType } from '@/components/layout/bottom-nav'
+import { cashFlowEffect } from '@/services/LedgerAccountingService'
 
 interface CalendarViewPageProps {
   onNavigateToTab?: (tab: TabType) => void
@@ -52,8 +53,9 @@ export function CalendarViewPage({ onNavigateToTab }: CalendarViewPageProps) {
     monthTransactions.forEach((tx) => {
       const day = new Date(tx.date + 'T00:00:00').getDate()
       if (!map[day]) map[day] = { income: 0, expense: 0 }
-      if (tx.type === 'income') map[day].income += tx.amount
-      else map[day].expense += tx.amount
+      const effect = cashFlowEffect(tx)
+      map[day].income += effect.income
+      map[day].expense += effect.expenses
     })
     return map
   }, [monthTransactions])

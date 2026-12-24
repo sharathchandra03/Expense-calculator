@@ -11,6 +11,7 @@ import { CategoryBreakdown } from '@/components/ui/category-breakdown'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { cn } from '@/lib/utils'
+import { incomeAmount, isConsumption } from '@/services/LedgerAccountingService'
 import { EmptyBlock, Panel, SectionTitle } from './ledger-ui'
 import {
   buildCSV, daysBetween, downloadFile, inRange, isTransferRow, longDate, periodLabel, shiftPeriod, summarize, todayISO, type FlowColors, type LedgerRow, type Period,
@@ -38,8 +39,8 @@ export function LedgerTotal({
   const [catType, setCatType] = useState<'expense' | 'income'>('expense')
   const accountsById = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts])
   const totals = useMemo(() => summarize(rows), [rows])
-  const net = totals.income - totals.expense
-
+  // Net matches Overview (investing lowers what is left); savings rate counts investing as saving.
+  const net = totals.income - totals.expense - totals.invested
   // Previous period, for the comparison chip.
   const prev = useMemo(() => {
     const p = shiftPeriod(period, -1, startDay)
@@ -52,16 +53,19 @@ export function LedgerTotal({
   const daysInPeriod = daysBetween(period.start, period.end) + 1
   const elapsed = today < period.start ? 0 : today > period.end ? daysInPeriod : daysBetween(period.start, today) + 1
   const avgPerDay = elapsed > 0 ? totals.expense / elapsed : 0
-  const savingsRate = totals.income > 0 ? (net / totals.income) * 100 : null
+  const savingsRate = totals.income > 0 ? ((totals.income - totals.expense) / totals.income) * 100 : null
 
   const real = useMemo(() => rows.filter(r => !isTransferRow(r)), [rows])
-  const biggest = real.filter(r => r.tx.type === 'expense').sort((a, b) => b.amount - a.amount)[0]
-  const spendDays = new Set(real.filter(r => r.tx.type === 'expense' && r.date <= today).map(r => r.date)).size
+  const biggest = real.filter(r => isConsumption(r.tx)).sort((a, b) => b.amount - a.amount)[0]
+  const spendDays = new Set(real.filter(r => isConsumption(r.tx) && r.date <= today).map(r => r.date)).size
   const noSpend = Math.max(0, elapsed - spendDays)
 
   const categoryItems = useMemo(() => {
     const m = new Map<string, number>()
-    for (const r of real) if (r.tx.type === catType) m.set(r.tx.category, (m.get(r.tx.category) ?? 0) + r.amount)
+    for (const r of real) {
+      const value = catType === 'income' ? incomeAmount(r.tx) : isConsumption(r.tx) ? r.amount : 0
+      if (value > 0) m.set(r.tx.category, (m.get(r.tx.category) ?? 0) + value)
+    }
     return Array.from(m, ([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value)
   }, [real, catType])
 

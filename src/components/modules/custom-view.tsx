@@ -9,6 +9,7 @@ import { formatCurrency, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
 import type { TabType } from '@/components/layout/bottom-nav'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 interface CustomViewProps {
   onNavigateToTab?: (tab: TabType) => void
@@ -97,8 +98,7 @@ export function CustomView({ onNavigateToTab }: CustomViewProps) {
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
   }, [safeTransactions, search, filters])
 
-  const income = filtered.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-  const expense = filtered.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
+  const { income, expenses: expense } = summarizeCashFlow(filtered)
 
   // Count of active filters for the badge
   const activeFilterCount =

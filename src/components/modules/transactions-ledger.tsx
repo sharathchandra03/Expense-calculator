@@ -99,9 +99,10 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   const carried = useMemo(() => {
     if (!cfg.carryOverEnabled) return 0
     const t = summarize(allRows.filter(r => r.date < period.start))
-    return t.income - t.expense
+    return t.income - t.expense - t.invested
   }, [allRows, period.start, cfg.carryOverEnabled])
-  const net = totals.income - totals.expense + carried
+  // Same rule as Overview: money moved into investments is no longer left over.
+  const net = totals.income - totals.expense - totals.invested + carried
 
   const categories = useMemo(
     () => Array.from(new Set(allRows.filter(r => r.tx.category !== TRANSFER).map(r => r.tx.category))).sort((a, b) => a.localeCompare(b)),

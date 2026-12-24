@@ -6,6 +6,7 @@
  */
 
 import { Transaction, Lending, Asset, Bill } from '@/db/schema'
+import { currentMonthPrefix, isConsumption, summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 export interface HealthScoreBreakdown {
   score: number // 0-100
@@ -107,18 +108,12 @@ export class HealthScoreService {
     let monthlyIncome = 0
     let monthlyExpenses = 0
 
-    transactions.forEach(tx => {
-      const txDate = new Date(tx.date)
-      const isThisMonth = txDate.getMonth() === thisMonth && txDate.getFullYear() === thisYear
-
-      if (isThisMonth) {
-        if (tx.type === 'income') {
-          monthlyIncome += tx.amount
-        } else if (tx.type === 'expense') {
-          monthlyExpenses += tx.amount
-        }
-      }
-    })
+    {
+      const prefix = currentMonthPrefix(now)
+      const flow = summarizeCashFlow(transactions.filter(tx => tx.date?.startsWith(prefix)))
+      monthlyIncome = flow.income
+      monthlyExpenses = flow.expenses
+    }
 
     // Calculate net worth
     const totalAssets = assets.reduce((sum, a) => sum + a.balance, 0)
@@ -281,11 +276,10 @@ export class HealthScoreService {
     let lastMonthSpending = 0
 
     transactions.forEach(tx => {
-      const txDate = new Date(tx.date)
+      const txDate = new Date(`${tx.date}T00:00:00`)
       const isThisMonth = txDate.getMonth() === thisMonth && txDate.getFullYear() === thisYear
       const isLastMonth = txDate.getMonth() === lastMonth && txDate.getFullYear() === lastMonthYear
-
-      if (tx.type === 'expense') {
+      if (isConsumption(tx)) {
         if (isThisMonth) thisMonthSpending += tx.amount
         if (isLastMonth) lastMonthSpending += tx.amount
       }
@@ -316,10 +310,9 @@ export class HealthScoreService {
     let totalExpenses = 0
 
     transactions.forEach(tx => {
-      const txDate = new Date(tx.date)
+      const txDate = new Date(`${tx.date}T00:00:00`)
       const isThisMonth = txDate.getMonth() === thisMonth && txDate.getFullYear() === thisYear
-
-      if (isThisMonth && tx.type === 'expense') {
+      if (isThisMonth && isConsumption(tx)) {
         categorySpending[tx.category] = (categorySpending[tx.category] || 0) + tx.amount
         totalExpenses += tx.amount
       }

@@ -42,6 +42,15 @@ export interface Transaction {
   /** Optional split for debt/loan payments. */
   principalAmount?: number;
   interestAmount?: number;
+  /**
+   * Investment sale only: profit (+) or loss (−) realised by this sale.
+   * `principalAmount` holds the cost basis released; only a positive gain is income.
+   */
+  gainAmount?: number;
+  /** Investment sale only: holding value just before the sale (restored if the sale is deleted). */
+  investmentValueBefore?: number;
+  /** Category the row had before it was linked to a feature (restored on unlink). */
+  originalCategory?: string;
   /** True when a manually entered row was matched to its bank record (kept, not duplicated). */
   reconciledWithImport?: boolean;
 }
@@ -237,6 +246,13 @@ export interface Investment {
   /** Expense transaction that funded this holding, when linked through Investments. */
   transactionId?: string;
   notes?: string;
+  /** 'closed' once fully sold. Missing means open. */
+  status?: 'open' | 'closed';
+  /**
+   * Cost of the holding that is NOT backed by a linked ledger entry (holdings
+   * created before ledger linking). Linked buys/sales are added on top.
+   */
+  openingCost?: number;
 }
 
 // NEW: Notification structure

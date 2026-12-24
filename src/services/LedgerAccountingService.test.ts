@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Transaction } from '@/db/schema'
-import { accountingKind, summarizeCashFlow } from './LedgerAccountingService'
+import { accountingKind, summarizeCashBasis, summarizeCashFlow } from './LedgerAccountingService'
 
 const tx = (patch: Partial<Transaction>): Transaction => ({
   id: Math.random().toString(36), date: '2026-12-01', type: 'expense', category: 'Food',
@@ -48,5 +48,31 @@ describe('cash-flow accounting', () => {
   it('prefers a persisted classification over the category', () => {
     expect(accountingKind(tx({ category: 'Food', accounting: 'investment' }))).toBe('investment')
     expect(accountingKind(tx({ category: 'Transfer' }))).toBe('transfer_own')
+  })
+  it('counts the built-in Investment income category (returns) as income', () => {
+    const flow = summarizeCashFlow([
+      tx({ type: 'income', category: 'Investment', amount: 7_000 }),
+      tx({ type: 'expense', category: 'Investments', amount: 3_000 }),
+    ])
+    expect(flow).toMatchObject({ income: 7_000, expenses: 0 })
+  })
+  it('re-derives a stale generic accounting after the type or category was edited', () => {
+    expect(accountingKind(tx({ type: 'income', category: 'Salary', accounting: 'expense' }))).toBe('income')
+    expect(accountingKind(tx({ type: 'expense', category: 'Transfer', accounting: 'expense' }))).toBe('transfer_own')
+    expect(accountingKind(tx({ type: 'income', category: 'Salary', accounting: 'lending_principal' }))).toBe('lending_principal')
+  })
+  it('gives Home the same income as Overview, with card spend counted at bill payment', () => {
+    const rows = [
+      tx({ type: 'income', category: 'Salary', amount: 40_000, accountId: 'bank' }),
+      tx({ type: 'income', category: 'Investment', amount: 8_000, accountId: 'bank' }),
+      tx({ type: 'income', category: 'Lending', amount: 2_000, accountId: 'bank' }),
+      tx({ type: 'expense', category: 'Food', amount: 1_000, accountId: 'bank' }),
+      tx({ type: 'expense', category: 'Shopping', amount: 500, accountId: 'card' }),
+      tx({ type: 'expense', category: 'Transfer', amount: 300, accountId: 'bank' }),
+      tx({ type: 'income', category: 'Transfer', amount: 300, accountId: 'card' }),
+    ]
+    const home = summarizeCashBasis(rows, new Set(['card']))
+    expect(home.income).toBe(summarizeCashFlow(rows).income)
+    expect(home).toMatchObject({ income: 48_000, spent: 1_300, cardBills: 300, skippedCardSpend: 500, net: 46_700 })
   })
 })

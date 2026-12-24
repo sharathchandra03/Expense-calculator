@@ -5,6 +5,7 @@ import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, Responsive
 import type { Transaction } from '@/db/schema'
 import { formatCurrency } from '@/lib/utils'
 import { localDateKey } from '@/lib/planned-payment-schedule'
+import { isConsumption } from '@/services/LedgerAccountingService'
 
 type Point = { day: number; key: string; label: string; spent: number | null }
 
@@ -28,7 +29,7 @@ export function MonthSpendChart({ transactions }: { transactions: Transaction[] 
     const daysInMonth = new Date(y, m + 1, 0).getDate()
     const byDay = new Map<string, number>()
     for (const t of transactions) {
-      if (t.type !== 'expense' || t.category === 'Transfer') continue
+      if (!isConsumption(t)) continue
       byDay.set(t.date, (byDay.get(t.date) ?? 0) + t.amount)
     }
     const pts: Point[] = []

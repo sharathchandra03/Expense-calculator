@@ -651,6 +651,6 @@ function autoDetectCategory(desc: string): string {
   if (d.includes('rent') || d.includes('landlord')) return 'Rent'
   if (d.includes('hospital') || d.includes('doctor') || d.includes('pharmacy') || d.includes('medical')) return 'Healthcare'
   if (d.includes('school') || d.includes('college') || d.includes('course') || d.includes('tuition')) return 'Education'
-  if (d.includes('interest') || d.includes('dividend') || d.includes('mutual fund')) return 'Investment'
+  if (d.includes('interest') || d.includes('dividend') || d.includes('mutual fund')) return 'Investment returns'
   return 'Other'
 }

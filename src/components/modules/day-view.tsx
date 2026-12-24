@@ -8,6 +8,7 @@ import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
 import type { TabType } from '@/components/layout/bottom-nav'
+import { summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 interface DayViewProps {
   onNavigateToTab?: (tab: TabType) => void
@@ -44,8 +45,7 @@ export function DayView({ onNavigateToTab }: DayViewProps) {
       })
   }, [safeTransactions, dateKey])
 
-  const dayIncome = dayTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
-  const dayExpense = dayTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
+  const { income: dayIncome, expenses: dayExpense } = summarizeCashFlow(dayTransactions)
 
   const goToPrevDay = () => setSelected(prev => {
     const d = new Date(prev)

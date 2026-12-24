@@ -2,6 +2,7 @@ import type { Transaction } from '@/db/schema'
 import {
   cashFlowEffect,
   cashFlowTransactions,
+  incomeAmount,
   isConsumption,
   summarizeCashFlow,
 } from '@/services/LedgerAccountingService'
@@ -224,7 +225,7 @@ export function categoryRows(
     const map = new Map<string, number>()
     let total = 0
     for (const t of cashFlowTransactions(list, side)) {
-      const amt = Math.abs(t.amount)
+      const amt = side === 'income' ? incomeAmount(t) : Math.abs(t.amount)
       map.set(t.category, (map.get(t.category) ?? 0) + amt)
       total += amt
     }

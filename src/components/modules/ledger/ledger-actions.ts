@@ -90,6 +90,9 @@ export async function duplicateRow(row: LedgerRow, showUndo: ShowUndo) {
     sourceEntityId: undefined,
     principalAmount: undefined,
     interestAmount: undefined,
+    gainAmount: undefined,
+    investmentValueBefore: undefined,
+    originalCategory: undefined,
   }))
 
   await db.transaction('rw', TABLES, async () => {

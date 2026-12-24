@@ -46,6 +46,10 @@ export interface MoneyMovement {
   sourceEntityId?: string
   principalAmount?: number
   interestAmount?: number
+  /** Optional time (HH:mm). */
+  time?: string
+  /** Extra feature fields stored on the ledger row (e.g. gainAmount for an investment sale). */
+  extra?: Pick<Partial<Transaction>, 'gainAmount' | 'investmentValueBefore' | 'notes'>
 }
 
 export interface MoneyMovementResult {
@@ -82,6 +86,7 @@ export class MoneyMovementService {
       const txn: Transaction = {
         id: transactionId,
         date: movement.date || localDateKey(),
+        time: movement.time,
         type: movement.type,
         category: movement.category,
         accounting: movement.accounting ?? (movement.type === 'income' ? 'income' : 'expense'),
@@ -95,6 +100,7 @@ export class MoneyMovementService {
         description: movement.description,
         isRecurring: false,
         tags: movement.tags,
+        ...movement.extra,
       }
       await db.transactions.add(txn)
 

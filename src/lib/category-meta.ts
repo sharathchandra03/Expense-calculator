@@ -44,7 +44,7 @@ export const DEFAULT_EXPENSE_CATEGORIES = [
 ]
 
 export const DEFAULT_INCOME_CATEGORIES = [
-  'Salary', 'Freelance', 'Investment', 'Bonus', 'Gift',
+  'Salary', 'Freelance', 'Investment returns', 'Bonus', 'Gift',
   'Rental Income', 'Interest', 'Other',
 ]
 
@@ -97,6 +97,8 @@ const BUILTIN_META: Record<string, Required<CategoryMeta>> = {
   salary: { icon: 'bill.cash', color: '#22c55e' },
   freelance: { icon: 'edu.briefcase', color: '#38bdf8' },
   investment: { icon: 'bill.trendup', color: '#34d399' },
+  'investment returns': { icon: 'bill.trendup', color: '#34d399' },
+  'investment sale': { icon: 'bill.trendup', color: '#10b981' },
   bonus: { icon: 'misc.trophy', color: '#eab308' },
   gift: { icon: 'shop.gift', color: '#f472b6' },
   'rental income': { icon: 'family.home', color: '#fb923c' },

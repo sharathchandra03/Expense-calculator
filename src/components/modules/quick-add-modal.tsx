@@ -10,7 +10,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID, syncAccountToAsset, type Account, type Transaction } from '@/db/schema'
+import { db, generateUUID, syncAccountToAsset, type Account, type Investment, type Transaction } from '@/db/schema'
 import { Dialog, DialogContent, DialogHeader, DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { AmountInput } from '@/components/ui/amount-input'
@@ -43,6 +43,8 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { InvestmentTrackingService } from '@/services/InvestmentTrackingService'
 import { TransferService } from '@/services/TransferService'
 import { localDateKey } from '@/lib/planned-payment-schedule'
+import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
+import { accountingKind } from '@/services/LedgerAccountingService'
 
 // Validation schemas
 const transactionSchema = z.object({
@@ -148,6 +150,9 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
   const [step, setStep] = useState<'transaction' | 'select' | 'form' | 'planned'>('transaction')
   const [submitted, setSubmitted] = useState(false)
   const accounts = useLiveQuery(() => db.accounts.toArray()) || []
+  const holdings = (useLiveQuery(() => db.investments.toArray()) || []).filter(h => h.status !== 'closed')
+  // '' = new holding (expense) / not linked (income); otherwise a holding id.
+  const [holdingChoice, setHoldingChoice] = useState('')
   // Open on the requested tab (Home's Transfer / Add Funds buttons pre-select one).
   useEffect(() => {
     if (isOpen) setPrimary(initialMode)
@@ -217,6 +222,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     assetForm.reset({ type: 'bank', balance: '' as any, name: '' })
     billForm.reset({ dueDate: today, isRecurring: false, title: '', amount: '' as any, category: '' })
     goalForm.reset({ targetAmount: 0, currentAmount: 0, title: '', targetDate: '', category: '' })
+    setHoldingChoice('')
     onClose()
   }
 
@@ -228,10 +234,24 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
   const onExpenseSubmit = async (data: any) => {
     try {
       const currentTime = data.time || getCurrentTime()
+      // Investing from your pocket: one service creates the expense AND keeps the
+      // holding in sync (new holding or a top-up of an existing one).
       const isInvestmentExpense = purpose === 'investment'
+        || accountingKind({ type: 'expense', category: data.category, accounting: undefined }) === 'investment'
       const category = isInvestmentExpense ? 'Investments' : data.category
       const description = String(data.description || '').trim() || (isInvestmentExpense ? 'Investment purchase' : '')
-
+      if (isInvestmentExpense) {
+        await InvestmentLedgerService.buy({
+          target: holdingChoice ? { investmentId: holdingChoice } : { newHolding: { name: description } },
+          amount: Number(data.amount),
+          accountId: data.accountId,
+          date: data.date,
+          time: currentTime,
+          description,
+        })
+        flashSaved()
+        return
+      }
       await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs, db.investments], async () => {
         const transaction: Transaction = {
           id: generateUUID(),
@@ -285,6 +305,19 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
   const onIncomeSubmit = async (data: any) => {
     try {
       const currentTime = data.time || getCurrentTime()
+      // A payout from a holding: link it so the portfolio shows what it earned.
+      if (holdingChoice && accountingKind({ type: 'income', category: data.category, accounting: undefined }) === 'investment_return') {
+        await InvestmentLedgerService.recordReturn({
+          investmentId: holdingChoice,
+          amount: Number(data.amount),
+          accountId: data.accountId,
+          date: data.date,
+          time: currentTime,
+          note: String(data.description || '').trim() || undefined,
+        })
+        flashSaved()
+        return
+      }
       await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
         const txId = generateUUID()
         await db.transactions.add({
@@ -480,6 +513,9 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
               onMore={() => setStep('select')}
               onNavigateToTab={onNavigateToTab}
               purpose={purpose}
+              holdings={holdings}
+              holdingChoice={holdingChoice}
+              setHoldingChoice={setHoldingChoice}
             />
           ) : step === 'select' ? (
             <motion.div
@@ -592,7 +628,7 @@ async function syncAssetBalance(accountName: string, newBalance: number) {
  * Matches the reference UI: header, segmented tabs, date/time row,
  * big amount field, row-style selects, "Other details", floating save.
  * ------------------------------------------------------------------ */
-function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onNavigateToTab, purpose = 'standard' }: {
+function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBack, onMore, onNavigateToTab, purpose = 'standard', holdings = [], holdingChoice = '', setHoldingChoice }: {
   primary: PrimaryMode
   setPrimary: (m: PrimaryMode) => void
   form: any
@@ -602,6 +638,9 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   onMore: () => void
   onNavigateToTab?: (tab: string) => void
   purpose?: QuickAddPurpose
+  holdings?: Investment[]
+  holdingChoice?: string
+  setHoldingChoice?: (id: string) => void
 }) {
   const isInvestment = purpose === 'investment'
   const accent = PRIMARY_ACCENTS[primary]
@@ -867,6 +906,27 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
                 />
               </FieldRow>
             )}
+            {(() => {
+              // Investing (expense) or a payout (income): choose which holding it belongs to.
+              const kind = accountingKind({ type: primary === 'income' ? 'income' : 'expense', category: form.watch('category') || '', accounting: undefined })
+              const show = setHoldingChoice && (isInvestment || (primary === 'expense' && kind === 'investment') || (primary === 'income' && kind === 'investment_return' && holdings.length > 0))
+              if (!show) return null
+              return (
+                <FieldRow icon={TrendingUp} accent={accent.color} label={primary === 'income' ? 'From holding' : 'Holding'}>
+                  <select
+                    value={holdingChoice}
+                    onChange={e => setHoldingChoice(e.target.value)}
+                    className="w-full bg-transparent text-[14px] font-semibold text-foreground focus:outline-none"
+                    aria-label={primary === 'income' ? 'Holding this payout came from' : 'Holding this money goes into'}
+                  >
+                    <option value="">{primary === 'income' ? 'Not linked to a holding' : 'New holding (uses the note as its name)'}</option>
+                    {holdings.map(h => (
+                      <option key={h.id} value={h.id}>{primary === 'income' ? h.name : `Add to ${h.name}`}</option>
+                    ))}
+                  </select>
+                </FieldRow>
+              )
+            })()}
             <FieldRow icon={Wallet} accent={accent.color} label="Payment mode" error={form.formState.errors.accountId?.message as string}>
               <SheetTrigger
                 placeholder="Select account"

@@ -348,7 +348,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
               value={config.defaultIncomeCategory}
               onClick={() => setPicker({
                 title: 'Default Income Category',
-                options: INCOME_CATEGORIES.map(c => ({ value: c.label, label: `${c.emoji}  ${c.label}` })),
+                options: INCOME_CATEGORIES.filter(c => c.id !== 'investment_sale').map(c => ({ value: c.label, label: `${c.emoji}  ${c.label}` })),
                 selected: config.defaultIncomeCategory,
                 onSelect: (v) => setCfg('defaultIncomeCategory', v),
               })}

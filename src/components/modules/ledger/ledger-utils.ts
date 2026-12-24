@@ -155,10 +155,11 @@ export function sortRows(rows: LedgerRow[], mode: AppConfig['ledgerSort']) {
   })
 }
 
-export interface Totals { income: number; expense: number; transfer: number; count: number }
+/** `invested` = money moved into investments minus principal taken back (not spending). */
+export interface Totals { income: number; expense: number; transfer: number; invested: number; count: number }
 /** Income/expense exclude internal transfers (same rule as Home and Wallet). */
 export function summarize(rows: LedgerRow[]): Totals {
-  const totals: Totals = { income: 0, expense: 0, transfer: 0, count: rows.length }
+  const totals: Totals = { income: 0, expense: 0, transfer: 0, invested: 0, count: rows.length }
   for (const row of rows) {
     if (row.kind === 'transfer' || row.tx.category === TRANSFER) {
       if (row.kind === 'transfer') totals.transfer += row.amount
@@ -167,6 +168,7 @@ export function summarize(rows: LedgerRow[]): Totals {
     const effect = cashFlowEffect(row.tx)
     totals.income += effect.income
     totals.expense += effect.expenses
+    totals.invested += effect.invested
   }
   totals.expense = Math.max(0, totals.expense)
   return totals

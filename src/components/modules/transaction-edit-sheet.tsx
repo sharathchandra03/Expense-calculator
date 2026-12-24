@@ -20,6 +20,7 @@ import { CategorySheet } from '@/components/modules/quick-add-modal'
 import { ImportService } from '@/services/ImportService'
 import { TransferService } from '@/services/TransferService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { accountingKind } from '@/services/LedgerAccountingService'
 
 type TxType = 'income' | 'expense'
 
@@ -154,7 +155,9 @@ export function TransactionEditSheet({
         return
       }
       if (tx.sourceEntityType || tx.plannedPaymentId) {
-        showToast('This transaction belongs to another feature. Edit it from that feature so balances and history stay connected.', 'error')
+        showToast(tx.sourceEntityType === 'investment'
+          ? 'This entry belongs to an investment. Open Investments to change, unlink or delete it so the holding stays in sync.'
+          : 'This transaction belongs to another feature. Edit it from that feature so balances and history stay connected.', 'error')
         setSaving(false)
         return
       }
@@ -173,6 +176,9 @@ export function TransactionEditSheet({
       await db.transaction('rw', [db.transactions, db.accounts, db.assets], async () => {
         await db.transactions.update(tx.id, {
           type,
+          // Re-derive the cash-flow meaning so a changed type/category is
+          // counted the same way on Home, Overview and every other screen.
+          accounting: accountingKind({ type, category, accounting: undefined }),
           amount: amountNum,
           category,
           accountId,

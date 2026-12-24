@@ -20,6 +20,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { ModuleSkeleton } from '@/components/ui/module-skeleton'
 import { FeatureGate } from '@/components/billing/feature-gate'
 import type { QuickAddPurpose } from '@/components/modules/quick-add-modal'
+import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
 
 const LOADING = { loading: () => <ModuleSkeleton /> }
 
@@ -204,6 +205,13 @@ export default function Home() {
   useEffect(() => {
     if (!dbReady) return
     return AccountBalanceService.watch()
+  }, [dbReady])
+
+  // Link legacy investment rows to their holdings and rename the old
+  // "Investment" income category. Idempotent, so restored backups are fixed too.
+  useEffect(() => {
+    if (!dbReady) return
+    void InvestmentLedgerService.normalize().catch(err => console.error('[investments]', err))
   }, [dbReady])
 
   // Keep auto-log accurate while the app remains open. The processor honours

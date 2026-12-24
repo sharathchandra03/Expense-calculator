@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '@/db/schema'
+import { db, type Transaction } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin } from 'lucide-react'
@@ -12,7 +12,7 @@ import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { cashFlowTransactions, isConsumption, isEarnedIncome, summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { cashFlowTransactions, incomeAmount, isConsumption, summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 /* ------------------------------------------------------------------ *
  * Types & constants
@@ -209,7 +209,8 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   /* ---- Summary: one canonical treatment for transfers, principal and refunds. ---- */
   const summary = React.useMemo(() => {
     const flow = summarizeCashFlow(periodTx)
-    return { spending: flow.expenses, income: flow.income, net: flow.net }
+    // Net balance = income − spending − money moved into investments (A1).
+    return { spending: flow.expenses, income: flow.income, invested: flow.invested, net: flow.leftover }
   }, [periodTx])
 
   /* ---- Previous period (same length, directly before) for the % change and ghost bars ---- */
@@ -320,9 +321,11 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   /* ---- Categories (donut + ranked list) ---- */
   const categoryData = React.useMemo(() => {
     const src = catMode === 'income' ? incomeTx : spendingTx
-    const total = src.reduce((s, t) => s + t.amount, 0)
+    // Income uses the counted part (a sale only adds its profit).
+    const value = (t: Transaction) => (catMode === 'income' ? incomeAmount(t) : t.amount)
+    const total = src.reduce((s, t) => s + value(t), 0)
     const map: Record<string, number> = {}
-    src.forEach(t => { map[t.category] = (map[t.category] || 0) + t.amount })
+    src.forEach(t => { map[t.category] = (map[t.category] || 0) + value(t) })
     const list = Object.entries(map)
       .map(([name, value]) => ({ name, value, pct: total > 0 ? (value / total) * 100 : 0 }))
       .sort((a, b) => b.value - a.value)
@@ -333,7 +336,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   const paymentData = React.useMemo(() => {
     let src = periodTx
     if (payMode === 'spending') src = periodTx.filter(isConsumption)
-    else if (payMode === 'income') src = periodTx.filter(isEarnedIncome)
+    else if (payMode === 'income') src = periodTx.filter(t => incomeAmount(t) > 0)
     else src = periodTx.filter(t => t.category === 'Transfer')
 
     const map: Record<string, { value: number; type: string }> = {}
@@ -341,7 +344,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
       const acct = safeAccounts.find(a => a.id === t.accountId)
       const name = acct?.name || 'Cash'
       map[name] = map[name] || { value: 0, type: acct?.type || 'cash' }
-      map[name].value += t.amount
+      map[name].value += payMode === 'income' ? incomeAmount(t) : t.amount
     })
     const groups: Record<string, { type: string; value: number; items: { name: string; value: number }[] }> = {}
     Object.entries(map).forEach(([name, m]) => {
@@ -499,22 +502,35 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
           )}
         </div>
 
-        {/* Income | Net balance: open two-column split, no boxes */}
+        {/* Income | (Invested) | Net balance: open split, no boxes */}
         {(() => {
           const income = formatCurrency(summary.income)
           const net = `${summary.net < 0 ? '-' : ''}${formatCurrency(Math.abs(summary.net))}`
-          const longest = Math.max(income.length, net.length)
-          const size = longest <= 11 ? 'text-[19px]' : longest <= 13 ? 'text-[17px]' : longest <= 15 ? 'text-[15px]' : 'text-[13px]'
+          const showInvested = Math.abs(summary.invested) >= 0.005
+          const invested = `${summary.invested < 0 ? '-' : ''}${formatCurrency(Math.abs(summary.invested))}`
+          const longest = Math.max(income.length, net.length, showInvested ? invested.length : 0)
+          const size = showInvested
+            ? (longest <= 10 ? 'text-[16px]' : longest <= 12 ? 'text-[14px]' : 'text-[12.5px]')
+            : (longest <= 11 ? 'text-[19px]' : longest <= 13 ? 'text-[17px]' : longest <= 15 ? 'text-[15px]' : 'text-[13px]')
           const netPos = summary.net >= 0
           const cols = [
             { label: 'Income', value: income, icon: ArrowDownRight, dot: 'bg-positive/12 text-positive', fg: 'text-positive' },
+            ...(showInvested
+              ? [{ label: summary.invested >= 0 ? 'Invested' : 'Cashed out', value: invested, icon: TrendingUp, dot: 'bg-sky-500/12 text-sky-600', fg: 'text-sky-600 dark:text-sky-400' }]
+              : []),
             { label: 'Net balance', value: net, icon: Wallet, dot: netPos ? 'bg-primary/12 text-primary' : 'bg-negative/12 text-negative', fg: netPos ? 'text-primary' : 'text-negative' },
           ]
           return (
-            <div className="relative mt-6 grid grid-cols-2 border-t border-border pt-5">
-              <div className="pointer-events-none absolute bottom-1 left-1/2 top-5 w-px -translate-x-1/2 bg-border" />
+            <div className={cn('relative mt-6 grid border-t border-border pt-5', cols.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
+              {cols.slice(1).map((_, i) => (
+                <div
+                  key={i}
+                  className="pointer-events-none absolute bottom-1 top-5 w-px bg-border"
+                  style={{ left: `${((i + 1) / cols.length) * 100}%` }}
+                />
+              ))}
               {cols.map(c => (
-                <div key={c.label} className="flex min-w-0 flex-col items-center px-2 text-center">
+                <div key={c.label} className="flex min-w-0 flex-col items-center px-1.5 text-center">
                   <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
                     <span className={cn('flex h-5 w-5 items-center justify-center rounded-full', c.dot)}>
                       <c.icon className="h-3 w-3" strokeWidth={2.6} />
