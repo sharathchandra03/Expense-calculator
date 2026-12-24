@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.pennyflow.app",
+      "sha256_cert_fingerprints": [
+        "8C:E2:C4:BE:50:DD:51:18:0C:DC:A9:BB:5B:F2:B5:AA:4D:5D:81:E8:8B:06:BB:9A:93:75:E3:2F:5A:36:14:E6"
+      ]
+    }
+  }
+]
