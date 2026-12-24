@@ -7,11 +7,12 @@ import { Amount } from '@/components/ui/amount'
 import { cn } from '@/lib/utils'
 import { formatCurrency } from '@/lib/utils'
 
-type Tone = 'good' | 'watch' | 'over'
+type Tone = 'good' | 'watch' | 'high' | 'over'
 
 const TONES: Record<Tone, { hex: string; text: string; chip: string; label: string; Icon: typeof ShieldCheck }> = {
   good: { hex: '#10b981', text: 'text-emerald-500', chip: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400', label: 'On track', Icon: ShieldCheck },
   watch: { hex: '#f59e0b', text: 'text-amber-500', chip: 'bg-amber-500/12 text-amber-600 dark:text-amber-400', label: 'Slow down', Icon: Flame },
+  high: { hex: '#f43f5e', text: 'text-rose-500', chip: 'bg-rose-500/12 text-rose-600 dark:text-rose-400', label: 'Almost used', Icon: TriangleAlert },
   over: { hex: '#f43f5e', text: 'text-rose-500', chip: 'bg-rose-500/12 text-rose-600 dark:text-rose-400', label: 'Over budget', Icon: TriangleAlert },
 }
 
@@ -27,7 +28,8 @@ export function BudgetPulse({ spent, limit, onClick }: { spent: number; limit: n
     const used = limit > 0 ? (spent / limit) * 100 : 0
     const expected = (now.getDate() / daysInMonth) * 100
     const rem = limit - spent
-    const t: Tone = rem < 0 ? 'over' : used > Math.max(expected + 10, 85) ? 'watch' : 'good'
+    // Colour follows how much of the budget is used: up to 50% green, above 50% orange, above 70% red.
+    const t: Tone = rem < 0 ? 'over' : used > 70 ? 'high' : used > 50 ? 'watch' : 'good'
     return { pct: used, remaining: rem, pace: expected, daysLeft: left, perDay: rem > 0 ? rem / left : 0, tone: t }
   }, [spent, limit])
 

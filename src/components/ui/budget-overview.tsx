@@ -24,12 +24,13 @@ export interface BudgetOverviewItem {
 /** Identity colour per budget (avatar + share bar). */
 const BUDGET_COLORS = ['#6d5efc', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#8b5cf6', '#f97316', '#3b82f6']
 
-/** Green under 80%, amber from 80%, red when over the limit. */
+/** Same rule as Home: up to 50% green, above 50% orange, above 70% red. */
 function toneFor(spent: number, limit: number, upcoming = false) {
   if (upcoming) return { color: 'var(--muted-foreground)', label: 'Upcoming' }
   const pct = limit > 0 ? (spent / limit) * 100 : 0
   if (spent > limit) return { color: 'var(--negative)', label: 'Over budget' }
-  if (pct >= 80) return { color: '#f59e0b', label: 'Almost used' }
+  if (pct > 70) return { color: 'var(--negative)', label: 'Almost used' }
+  if (pct > 50) return { color: '#f59e0b', label: 'Slow down' }
   return { color: 'var(--positive)', label: 'On track' }
 }
 

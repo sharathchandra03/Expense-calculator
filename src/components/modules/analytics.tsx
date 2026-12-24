@@ -4,8 +4,8 @@ import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Transaction } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
-import { motion, AnimatePresence } from 'framer-motion'
-import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin } from 'lucide-react'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin, Handshake, PiggyBank, ShoppingBag } from 'lucide-react'
 import { ProfileAvatar, SectionHeader, useProfileIdentity } from '@/components/ui/fintech'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
 import { ExportSheet } from '@/components/modules/export-sheet'
@@ -571,15 +571,10 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
           )
         })()}
 
+        {/* Money in / Money out breakdown, folded away under the totals */}
+        <MoneyFlowBreakdown flow={flow} investAsSpending={investAsSpending} outstanding={outstanding} onOpen={onNavigateToTab} />
       </section>
 
-      {/* ===== Money in / Money out: every rupee, so lending etc. is never hidden ===== */}
-      <MoneyFlowPanel
-        flow={flow}
-        investAsSpending={investAsSpending}
-        outstanding={outstanding}
-        onOpen={onNavigateToTab}
-      />
       {/* ===== Budget ===== */}
       <div>
         <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Budget</h2>
@@ -767,91 +762,226 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
 
 /* Raised round ‹ / › button that presses down when tapped. */
 type FlowTab = 'lending' | 'investments' | 'goals' | 'debtplanner'
-interface FlowRow { label: string; value: number; hint?: string; tab?: FlowTab; always?: boolean }
+interface FlowRow { key: string; label: string; value: number; hint: string; color: string; Icon: React.ElementType; tab?: FlowTab; always?: boolean }
 
-function FlowSection({ title, rows, total, tone, onOpen }: { title: string; rows: FlowRow[]; total: number; tone: 'in' | 'out'; onOpen?: (tab: FlowTab) => void }) {
+const EASE_OUT = [0.22, 1, 0.36, 1] as const
+const pctOf = (v: number, total: number) => (total > 0 ? Math.max(0, Math.min(100, (v / total) * 100)) : 0)
+const fmtPct = (v: number) => (v > 0 && v < 1 ? '<1%' : `${Math.round(v)}%`)
+
+/** One coloured bar split into the rows' shares. */
+function StackBar({ rows, total }: { rows: FlowRow[]; total: number }) {
   return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{title}</p>
-        <p className={cn('text-[14px] font-bold tabular-nums', tone === 'in' ? 'text-positive' : 'text-foreground')}>{formatCurrency(total)}</p>
-      </div>
-      <ul className="divide-y divide-border/60 rounded-2xl bg-secondary/50">
-        {rows.filter(r => r.always || r.value >= 0.005).map(r => {
-          const body = (
-            <>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-semibold text-foreground">{r.label}</span>
-                {r.hint && <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{r.hint}</span>}
-              </span>
-              <span className="flex-shrink-0 text-[13px] font-bold tabular-nums text-foreground">{formatCurrency(r.value)}</span>
-              {r.tab && onOpen && <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />}
-            </>
-          )
-          return (
-            <li key={r.label}>
-              {r.tab && onOpen ? (
-                <button type="button" onClick={() => onOpen(r.tab!)} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">{body}</button>
-              ) : (
-                <div className="flex items-center gap-2 px-3.5 py-2.5">{body}</div>
-              )}
-            </li>
-          )
-        })}
-      </ul>
+    <div className="flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-secondary">
+      {rows.filter(r => r.value > 0).map((r, i) => (
+        <motion.span
+          key={r.key}
+          className="h-full rounded-full"
+          style={{ background: r.color }}
+          initial={{ width: 0 }}
+          animate={{ width: `${pctOf(r.value, total)}%` }}
+          transition={{ duration: 0.6, delay: 0.08 + i * 0.06, ease: EASE_OUT }}
+        />
+      ))}
     </div>
   )
 }
 
+function FlowGroup({ title, tone, rows, total, onOpen }: { title: string; tone: 'in' | 'out'; rows: FlowRow[]; total: number; onOpen?: (tab: FlowTab) => void }) {
+  const visible = rows.filter(r => r.always || r.value >= 0.005)
+  const accent = tone === 'in' ? 'var(--positive)' : 'var(--negative)'
+  const Arrow = tone === 'in' ? ArrowDownRight : ArrowUpRight
+  return (
+    <motion.section
+      variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }}
+      className="rounded-[20px] border border-border/70 bg-secondary/40 p-3.5"
+    >
+      <div className="flex items-center gap-3">
+        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl" style={{ background: `color-mix(in srgb, ${accent} 15%, transparent)`, color: accent }}>
+          <Arrow className="h-[18px] w-[18px]" strokeWidth={2.4} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{title}</p>
+          <p className="truncate text-[18px] font-bold leading-tight tabular-nums" style={{ color: accent }}>
+            {tone === 'in' ? '+' : '−'}{formatCurrency(total)}
+          </p>
+        </div>
+        <span className="flex-shrink-0 rounded-full bg-card px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
+          {visible.length} {tone === 'in' ? (visible.length === 1 ? 'source' : 'sources') : (visible.length === 1 ? 'item' : 'items')}
+        </span>
+      </div>
+      <div className="mt-3"><StackBar rows={visible} total={total} /></div>
+      <ul className="mt-2">
+        {visible.map(r => {
+          const share = pctOf(r.value, total)
+          const tappable = !!(r.tab && onOpen)
+          const body = (
+            <>
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl" style={{ background: `color-mix(in srgb, ${r.color} 14%, transparent)`, color: r.color }}>
+                <r.Icon className="h-[17px] w-[17px]" strokeWidth={2.2} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="truncate text-[13.5px] font-semibold text-foreground">{r.label}</span>
+                  <span className="flex-shrink-0 text-[13.5px] font-semibold tabular-nums text-foreground">{formatCurrency(r.value)}</span>
+                </span>
+                <span className="mt-0.5 flex items-baseline justify-between gap-3">
+                  <span className="truncate text-[11.5px] text-muted-foreground">{r.hint}</span>
+                  <span className="flex-shrink-0 text-[11.5px] font-medium tabular-nums text-muted-foreground">{fmtPct(share)}</span>
+                </span>
+              </span>
+              <span className="flex w-4 flex-shrink-0 justify-end">
+                {tappable && <ChevronRight className="h-4 w-4 text-muted-foreground/70" />}
+              </span>
+            </>
+          )
+          const cls = 'flex w-full items-center gap-3 rounded-2xl px-1.5 py-2.5 text-left'
+          return (
+            <li key={r.key}>
+              {tappable
+                ? <button type="button" onClick={() => onOpen!(r.tab!)} className={cn(cls, 'transition-colors active:bg-card')}>{body}</button>
+                : <div className={cls}>{body}</div>}
+            </li>
+          )
+        })}
+      </ul>
+    </motion.section>
+  )
+}
+
 /**
- * Money in / Money out. Income stays earned income (market standard), but every
- * other rupee that moved is listed too, so someone who lends every month sees
- * "repaid to you" and "lent out" without opening Lending.
+ * Money in / Money out, folded under the summary totals. Income stays earned
+ * income (market standard); lending, borrowing, investing and goals are
+ * listed too so nothing that moved through your accounts is hidden.
  */
-function MoneyFlowPanel({ flow, investAsSpending, outstanding, onOpen }: {
+function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
   flow: MoneyFlow
   investAsSpending: boolean
   outstanding: { owedToYou: number; youOwe: number }
   onOpen?: (tab: FlowTab) => void
 }) {
+  const [open, setOpen] = useState(false)
+  const reduce = useReducedMotion()
   const spent = flow.out.spent + (investAsSpending ? flow.out.invested : 0)
   const inRows: FlowRow[] = [
-    { label: 'Income', value: flow.in.income, always: true,
-      hint: flow.in.lendingInterest > 0 ? `Includes ${formatCurrency(flow.in.lendingInterest)} interest from money you lent` : 'Salary, payouts, profit and interest you earned' },
-    { label: 'Repaid to you', value: flow.in.repaidToYou, tab: 'lending',
-      hint: outstanding.owedToYou > 0 ? `Still owed to you: ${formatCurrency(outstanding.owedToYou)}` : 'Loans paid back to you' },
-    { label: 'Borrowed', value: flow.in.borrowed, tab: 'lending', hint: 'You have to pay this back' },
-    { label: 'Back from investments', value: flow.in.investmentsBack, tab: 'investments', hint: 'Your own money from sales (profit is in Income)' },
-    { label: 'From savings goals', value: flow.in.savingsBack, tab: 'goals' },
-    { label: 'Other money in', value: flow.in.other },
+    { key: 'income', label: 'Income', value: flow.in.income, always: true, color: '#22c55e', Icon: Banknote,
+      hint: flow.in.lendingInterest > 0 ? `Incl. ${formatCurrency(flow.in.lendingInterest)} lending interest` : 'Salary, payouts, profit, interest' },
+    { key: 'repaid', label: 'Repaid to you', value: flow.in.repaidToYou, tab: 'lending', color: '#14b8a6', Icon: Handshake,
+      hint: outstanding.owedToYou > 0 ? `${formatCurrency(outstanding.owedToYou)} still owed` : 'Loans paid back' },
+    { key: 'borrowed', label: 'Borrowed', value: flow.in.borrowed, tab: 'lending', color: '#f59e0b', Icon: Landmark, hint: 'To be paid back' },
+    { key: 'invback', label: 'From investments', value: flow.in.investmentsBack, tab: 'investments', color: '#0ea5e9', Icon: TrendingUp, hint: 'Your money from sales' },
+    { key: 'goalsback', label: 'From goals', value: flow.in.savingsBack, tab: 'goals', color: '#a855f7', Icon: PiggyBank, hint: 'Taken out of savings' },
+    { key: 'otherin', label: 'Other', value: flow.in.other, color: '#94a3b8', Icon: Wallet, hint: 'Adjustments' },
   ]
   const outRows: FlowRow[] = [
-    { label: 'Spent', value: spent, always: true,
-      hint: [investAsSpending && flow.out.invested > 0 ? `incl. ${formatCurrency(flow.out.invested)} invested` : '', flow.out.refunds > 0 ? `after ${formatCurrency(flow.out.refunds)} refunds` : ''].filter(Boolean).join(' · ') || undefined },
-    { label: 'Invested', value: investAsSpending ? 0 : flow.out.invested, tab: 'investments', hint: 'Still yours, now in your portfolio' },
-    { label: 'Lent out', value: flow.out.lentOut, tab: 'lending', hint: 'You will get this back' },
-    { label: 'Repaid by you', value: flow.out.repaidByYou, tab: 'debtplanner',
-      hint: outstanding.youOwe > 0 ? `You still owe: ${formatCurrency(outstanding.youOwe)}` : 'Loan and EMI principal' },
-    { label: 'Saved to goals', value: flow.out.savedToGoals, tab: 'goals' },
-    { label: 'Other money out', value: flow.out.other },
+    { key: 'spent', label: 'Spent', value: spent, always: true, color: '#f43f5e', Icon: ShoppingBag,
+      hint: [investAsSpending && flow.out.invested > 0 ? `Incl. ${formatCurrency(flow.out.invested)} invested` : '', flow.out.refunds > 0 ? `After ${formatCurrency(flow.out.refunds)} refunds` : ''].filter(Boolean).join(' · ') || 'Everyday spending' },
+    { key: 'invested', label: 'Invested', value: investAsSpending ? 0 : flow.out.invested, tab: 'investments', color: '#0ea5e9', Icon: TrendingUp, hint: 'Still yours, in your portfolio' },
+    { key: 'lent', label: 'Lent out', value: flow.out.lentOut, tab: 'lending', color: '#14b8a6', Icon: Handshake, hint: 'You will get this back' },
+    { key: 'repaidby', label: 'Repaid by you', value: flow.out.repaidByYou, tab: 'debtplanner', color: '#f59e0b', Icon: Landmark,
+      hint: outstanding.youOwe > 0 ? `${formatCurrency(outstanding.youOwe)} still to pay` : 'Loan and EMI principal' },
+    { key: 'goals', label: 'To goals', value: flow.out.savedToGoals, tab: 'goals', color: '#a855f7', Icon: PiggyBank, hint: 'Moved to savings' },
+    { key: 'otherout', label: 'Other', value: flow.out.other, color: '#94a3b8', Icon: Wallet, hint: 'Adjustments' },
   ]
   const net = flow.net
+  const kept = pctOf(Math.max(0, net), flow.totalIn)
+  const inShare = flow.totalIn + flow.totalOut > 0 ? (flow.totalIn / (flow.totalIn + flow.totalOut)) * 100 : 50
+
   return (
-    <section className="rounded-[24px] border border-border bg-card p-4 shadow-card" aria-label="Money in and money out">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h2 className="text-[17px] font-semibold tracking-tight text-foreground">Money in &amp; out</h2>
-        <span className={cn('text-[12px] font-semibold', net >= 0 ? 'text-positive' : 'text-negative')}>
-          {net >= 0 ? '+' : '−'}{formatCurrency(Math.abs(net))} net
-        </span>
-      </div>
-      <div className="space-y-4">
-        <FlowSection title="Money in" rows={inRows} total={flow.totalIn} tone="in" onOpen={onOpen} />
-        <FlowSection title="Money out" rows={outRows} total={flow.totalOut} tone="out" onOpen={onOpen} />
-      </div>
-      <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
-        Net balance = Money in − Money out. Transfers between your own accounts and card bill payments are left out.
-      </p>
-    </section>
+    <div className="relative mt-5 border-t border-border pt-4">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        className="group w-full rounded-2xl text-left"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] font-semibold text-foreground">Money in &amp; out</span>
+          <span className="flex items-center gap-1 rounded-full bg-primary/12 px-3 py-1.5 text-[12px] font-semibold text-primary transition-colors group-active:bg-primary/20">
+            {open ? 'Hide' : 'Breakdown'}
+            <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: reduce ? 0 : 0.3, ease: EASE_OUT }} className="flex">
+              <ChevronDown className="h-3.5 w-3.5" strokeWidth={2.6} />
+            </motion.span>
+          </span>
+        </div>
+        {/* In vs out at a glance */}
+        <div className="mt-3 flex h-1.5 w-full gap-1 overflow-hidden rounded-full">
+          <motion.span className="h-full rounded-full bg-positive" initial={false} animate={{ width: `${inShare}%` }} transition={{ duration: 0.5, ease: EASE_OUT }} />
+          <span className="h-full flex-1 rounded-full bg-negative" />
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[12px] tabular-nums">
+          <span className="flex items-center gap-1.5 font-semibold text-positive"><span className="h-1.5 w-1.5 rounded-full bg-positive" />In {formatCurrency(flow.totalIn)}</span>
+          <span className="flex items-center gap-1.5 font-semibold text-negative">Out {formatCurrency(flow.totalOut)}<span className="h-1.5 w-1.5 rounded-full bg-negative" /></span>
+        </div>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="flow"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: reduce ? 0 : 0.38, ease: EASE_OUT }}
+            className="overflow-hidden"
+          >
+            <motion.div
+              className="space-y-3 pt-4"
+              initial="hidden"
+              animate="show"
+              variants={{ hidden: {}, show: { transition: { staggerChildren: reduce ? 0 : 0.07 } } }}
+            >
+              <FlowGroup title="Money in" tone="in" rows={inRows} total={flow.totalIn} onOpen={onOpen} />
+              <FlowGroup title="Money out" tone="out" rows={outRows} total={flow.totalOut} onOpen={onOpen} />
+
+              <motion.div
+                variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }}
+                className="relative overflow-hidden rounded-[20px] border p-4"
+                style={{
+                  borderColor: `color-mix(in srgb, ${net >= 0 ? 'var(--primary)' : 'var(--negative)'} 30%, transparent)`,
+                  background: `linear-gradient(135deg, color-mix(in srgb, ${net >= 0 ? 'var(--primary)' : 'var(--negative)'} 18%, transparent), transparent 70%)`,
+                }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Net balance</p>
+                    <p className={cn('mt-0.5 truncate text-[22px] font-bold leading-tight tabular-nums', net >= 0 ? 'text-primary' : 'text-negative')}>
+                      {net < 0 ? '−' : ''}{formatCurrency(Math.abs(net))}
+                    </p>
+                  </div>
+                  {flow.totalIn > 0 && (
+                    <div className="relative h-14 w-14 flex-shrink-0">
+                      <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
+                        <circle cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" strokeWidth="3.5" className="text-secondary" />
+                        <motion.circle
+                          cx="18" cy="18" r="15.5" fill="none" strokeWidth="3.5" strokeLinecap="round"
+                          stroke={net >= 0 ? 'var(--primary)' : 'var(--negative)'}
+                          strokeDasharray={2 * Math.PI * 15.5}
+                          initial={{ strokeDashoffset: 2 * Math.PI * 15.5 }}
+                          animate={{ strokeDashoffset: 2 * Math.PI * 15.5 * (1 - (net >= 0 ? kept : 100) / 100) }}
+                          transition={{ duration: 0.8, delay: 0.2, ease: EASE_OUT }}
+                        />
+                      </svg>
+                      <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+                        <span className="text-[11px] font-bold tabular-nums text-foreground">
+                          {net >= 0 ? fmtPct(kept) : `${Math.round((flow.totalOut / flow.totalIn) * 100)}%`}
+                        </span>
+                        <span className="mt-0.5 text-[8px] font-semibold uppercase text-muted-foreground">{net >= 0 ? 'kept' : 'out'}</span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
+                  {net >= 0
+                    ? <>You kept <span className="font-semibold text-foreground">{fmtPct(kept)}</span> of the money that came in.</>
+                    : <>Money out was <span className="font-semibold text-foreground">{Math.round((flow.totalOut / Math.max(1, flow.totalIn)) * 100)}%</span> of money in, {formatCurrency(Math.abs(net))} more than came in.</>}
+                  {' '}Transfers between your accounts and card bill payments are left out.
+                </p>
+              </motion.div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   )
 }
 
