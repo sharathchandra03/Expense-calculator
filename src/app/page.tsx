@@ -411,30 +411,25 @@ export default function Home() {
       <div className="w-full h-[100dvh] md:h-[860px] md:max-w-[400px] md:rounded-[2.25rem] bg-background text-foreground md:shadow-elevated overflow-hidden relative flex flex-col">
 
         {/* Scrollable content area */}
-        {/* layoutScroll: lets framer-motion `layout` items inside account for this
-            container's scroll offset (without it, lists jump while scrolling).
-            overscroll-y-contain: stops iOS from bouncing the whole page at the ends. */}
-        <motion.div
+        {/* Plain native scroll container. Keep it free of framer-motion layout
+            tracking, popLayout exits and overscroll tricks: those interrupted
+            touch scrolling on phones after the first swipe. */}
+        <div
           ref={scrollRef}
-          layoutScroll
-          className="app-scroll no-scrollbar flex-1 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain pb-24 bg-background safe-top"
+          className="app-scroll no-scrollbar flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden pb-24 bg-background safe-top"
         >
-          <AnimatePresence mode="popLayout">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15, ease: 'easeOut' }}
-              className={cn("w-full", !isDashboard && "px-5 pt-6")}
-            >
-              <ErrorBoundary key={activeTab} onReset={() => handleTabChange('dashboard')}>
-                {dbReady ? renderModule() : null}
-              </ErrorBoundary>
-            </motion.div>
-          </AnimatePresence>
-        </motion.div>
-
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
+            className={cn("w-full", !isDashboard && "px-5 pt-6")}
+          >
+            <ErrorBoundary key={activeTab} onReset={() => handleTabChange('dashboard')}>
+              {dbReady ? renderModule() : null}
+            </ErrorBoundary>
+          </motion.div>
+        </div>
         {/* Navigation */}
         <BottomNav
           activeTab={activeTab}
