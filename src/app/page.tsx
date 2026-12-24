@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import { seedDatabaseIfEmpty } from '@/db/schema'
 import { AppLaunch } from '@/components/layout/app-launch'
+import { InstallBanner } from '@/components/layout/install-banner'
 import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { BottomNav, TabType } from '@/components/layout/bottom-nav'
 import { Dashboard } from '@/components/modules/dashboard'
@@ -502,6 +503,8 @@ export default function Home() {
           onBackupComplete={() => setBackupVersion(v => v + 1)}
         />
 
+
+        {launchDone && <InstallBanner />}
 
         {/* Branded cold-launch overlay; stays up until the DB is ready and the intro has played */}
         <AnimatePresence>

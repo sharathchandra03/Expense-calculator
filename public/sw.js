@@ -1,7 +1,7 @@
 // PennyFlow Service Worker v6 — Production-safe, no authenticated API caching
 // IndexedDB and localStorage are NEVER touched by the service worker.
 
-const CACHE_NAME = 'pennyflow-app-v7';
+const CACHE_NAME = 'pennyflow-app-v8';
 const STATIC_ASSETS = [
   '/',
   '/offline',
@@ -64,7 +64,7 @@ self.addEventListener('fetch', (event) => {
   // Only cache same-origin public app assets. Authenticated and billing/financial
   // APIs must never enter Cache Storage because cache keys do not isolate users.
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || event.request.headers.has('authorization')) return;
+  if (url.pathname.startsWith('/downloads/') || url.pathname.startsWith('/api/') || event.request.headers.has('authorization')) return;
 
   // HTML navigations: network-only, no caching.
   // Caching the HTML document causes stale markup pointing at deleted /_next/

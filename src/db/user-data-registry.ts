@@ -106,6 +106,7 @@ export const CLEANUP_ONLY_PREFERENCE_KEYS = [
   'pennyflow-lock-enabled',
   'pennyflow-lock-pin-hash',
   'pennyflow-support-session-id',
+  'pennyflow-session-snapshot',
 ] as const
 
 export const USER_LOCAL_STORAGE_KEYS: readonly string[] = [
