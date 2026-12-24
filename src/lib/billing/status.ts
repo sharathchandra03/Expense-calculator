@@ -43,6 +43,20 @@ export function chooseEffectiveSubscription(
     })[0] ?? null
 }
 
+/**
+ * The provider-managed (cancellable) subscription, chosen independently of
+ * whichever row currently grants access. A manual/legacy grant must never hide
+ * a live Razorpay renewal from cancellation or checkout de-duplication.
+ */
+export function chooseManagedSubscription(
+  subscriptions: BillingSubscriptionRecord[],
+): BillingSubscriptionRecord | null {
+  const live = new Set(['incomplete', 'authenticated', 'trialing', 'active', 'past_due', 'paused'])
+  return subscriptions
+    .filter((s) => s.provider === 'razorpay' && Boolean(s.providerSubscriptionId) && live.has(s.status))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? null
+}
+
 export function usagePeriodKey(period: UsagePeriod, now = new Date()): { key: string; resetAt?: string } {
   const year = now.getUTCFullYear()
   if (period === 'lifetime') return { key: 'lifetime' }

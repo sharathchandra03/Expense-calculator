@@ -3,7 +3,7 @@ import { getBillingProvider } from '@/lib/billing/providers'
 import { getBillingRequestUser } from '@/lib/billing/server/auth'
 import { billingFail, billingJson, billingRateLimited, billingServerError, unauthenticated } from '@/lib/billing/server/http'
 import { getBillingStore } from '@/lib/billing/server/store'
-import { chooseEffectiveSubscription } from '@/lib/billing/status'
+import { chooseManagedSubscription } from '@/lib/billing/status'
 import { providerStatusToInternal } from '@/lib/billing/webhook'
 
 export const dynamic = 'force-dynamic'
@@ -21,9 +21,9 @@ export async function POST(req: Request) {
 
   try {
     const store = getBillingStore()
-    const effective = chooseEffectiveSubscription(await store.subscriptions(user.id))
-    if (!effective?.providerSubscriptionId || effective.provider !== 'razorpay') {
-      return billingFail(409, 'not_provider_managed', 'This access grant is not a cancellable provider subscription.')
+    const effective = chooseManagedSubscription(await store.subscriptions(user.id))
+    if (!effective?.providerSubscriptionId) {
+      return billingFail(409, 'not_provider_managed', 'There is no active provider subscription to cancel.')
     }
     const remote = await getBillingProvider().cancelSubscription(effective.providerSubscriptionId, parsed.data.atPeriodEnd)
     await store.updateSubscription(user.id, effective.id, {

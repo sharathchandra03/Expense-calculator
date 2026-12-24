@@ -1,9 +1,10 @@
 // PennyFlow Service Worker v6 — Production-safe, no authenticated API caching
 // IndexedDB and localStorage are NEVER touched by the service worker.
 
-const CACHE_NAME = 'pennyflow-app-v6';
+const CACHE_NAME = 'pennyflow-app-v7';
 const STATIC_ASSETS = [
   '/',
+  '/offline',
   '/manifest.json',
 ];
 
@@ -71,7 +72,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).catch(() =>
-        caches.match(event.request).then((cached) => cached || caches.match('/'))
+        caches.match(event.request).then((cached) => cached || caches.match('/') || caches.match('/offline'))
       )
     );
     return;

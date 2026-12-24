@@ -8,6 +8,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { PageHeader } from '@/components/ui/page-header'
 import { formatCurrency, getCurrencySymbol } from '@/lib/utils'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
@@ -146,27 +147,8 @@ export function AssetsTracker() {
     }
   }
 
-  // Calculate accrued interest for lending entries
-  // Accrues since createdAt up to today
-  const calculateAccruedInterest = (item: Lending) => {
-    if (item.interestType === 'none' || item.interestRate === 0) return 0
-
-    const dateStart = new Date(item.createdAt)
-    const dateEnd = new Date()
-    const diffTime = Math.abs(dateEnd.getTime() - dateStart.getTime())
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
-    const yearsElapsed = diffDays / 365.25
-
-    if (item.interestType === 'simple') {
-      return item.amount * (item.interestRate / 100) * yearsElapsed
-    } else if (item.interestType === 'compound') {
-      // Monthly compounding
-      const monthsElapsed = diffDays / 30.43
-      return item.amount * (Math.pow(1 + (item.interestRate / 100) / 12, monthsElapsed) - 1)
-    }
-    return 0
-  }
-
+  // Same shared calculation as the Lending screen.
+  const calculateAccruedInterest = (item: Lending) => LendingService.accruedInterest(item)
   // Handle Debt Settlement (Mark as paid)
   const handleSettleDebt = async (item: Lending) => {
     try {
@@ -214,30 +196,15 @@ export function AssetsTracker() {
       <PageHeader title="Assets & Lending" subtitle="Manage your properties, investments, and loan ledger." />
 
       {/* Switch Sub-tabs */}
-      <div className="flex p-1 bg-secondary rounded-2xl w-full max-w-xs mx-auto">
-        <button
-          onClick={() => setSubTab('assets')}
-          className={cn(
-            "flex-1 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider text-center transition-all",
-            subTab === 'assets'
-              ? "bg-card text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          Assets & Equity
-        </button>
-        <button
-          onClick={() => setSubTab('lending')}
-          className={cn(
-            "flex-1 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider text-center transition-all",
-            subTab === 'lending'
-              ? "bg-card text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          Lending Ledger
-        </button>
-      </div>
+      <SegmentedControl
+        ariaLabel="Assets or lending"
+        value={subTab}
+        onChange={setSubTab}
+        options={[
+          { value: 'assets', label: 'Assets & Equity' },
+          { value: 'lending', label: 'Lending Ledger' },
+        ]}
+      />
 
       {subTab === 'assets' ? (
         <div className="space-y-5">

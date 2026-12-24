@@ -82,6 +82,7 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
   const goals = useLiveQuery(() => db.goals.toArray())
   const investments = useLiveQuery(() => db.investments.toArray())
   const accounts = useLiveQuery(() => db.accounts.toArray())
+  const debts = useLiveQuery(() => db.debts.toArray())
 
   const health: FinancialHealthResult = useMemo(() => {
     return FinancialHealthService.calculate({
@@ -93,8 +94,9 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
       goals: Array.isArray(goals) ? goals : [],
       investments: Array.isArray(investments) ? investments : [],
       accounts: Array.isArray(accounts) ? accounts : [],
+      debts: Array.isArray(debts) ? debts : [],
     })
-  }, [transactions, lending, assets, bills, budgets, goals, investments, accounts])
+  }, [transactions, lending, assets, bills, budgets, goals, investments, accounts, debts])
 
   const prefersReducedMotion = useReducedMotion()
   const [selectedMetricId, setSelectedMetricId] = useState<string | null>(null)

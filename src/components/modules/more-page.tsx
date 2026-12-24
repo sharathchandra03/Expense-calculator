@@ -53,7 +53,7 @@ const MONEY_GRID: GridItem[] = [
   { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet },
   { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag },
   { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw },
-  { id: 'billing', label: 'Upgrade to Pro', hint: 'Get full access', icon: Crown, iconTone: 'pro' },
+  { id: 'billing', label: 'Upgrade to Plus', hint: 'Get full access', icon: Crown, iconTone: 'pro' },
 ]
 
 // Views & insights — different ways to look at the same data.
@@ -80,6 +80,25 @@ const MANAGE_GRID: GridItem[] = [
   { id: 'csvimport', label: 'Import / Export', hint: 'CSV & files', icon: Upload },
 ]
 
+// Money & Manage cards — per-item gradient icon + soft corner glow.
+const MANAGE_STYLE: Record<string, { grad: string; glow: string; shadow: string }> = {
+  ledger: { grad: 'from-blue-400 to-indigo-600', glow: 'from-blue-500/15', shadow: 'shadow-blue-500/30' },
+  plannedpayments: { grad: 'from-purple-400 to-violet-600', glow: 'from-purple-500/15', shadow: 'shadow-purple-500/30' },
+  budgets: { grad: 'from-emerald-400 to-teal-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
+  categories: { grad: 'from-fuchsia-400 to-pink-600', glow: 'from-fuchsia-500/15', shadow: 'shadow-fuchsia-500/30' },
+  subscriptions: { grad: 'from-sky-400 to-cyan-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
+  billing: { grad: 'from-yellow-300 to-amber-500', glow: 'from-amber-400/25', shadow: 'shadow-amber-500/40' },
+  accounts: { grad: 'from-sky-400 to-blue-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
+  connect: { grad: 'from-teal-400 to-emerald-600', glow: 'from-teal-500/15', shadow: 'shadow-teal-500/30' },
+  investments: { grad: 'from-emerald-400 to-green-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
+  lending: { grad: 'from-rose-400 to-red-600', glow: 'from-rose-500/15', shadow: 'shadow-rose-500/30' },
+  assets: { grad: 'from-amber-400 to-orange-600', glow: 'from-amber-500/15', shadow: 'shadow-amber-500/30' },
+  splits: { grad: 'from-violet-400 to-purple-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
+  sharedwallets: { grad: 'from-indigo-400 to-blue-700', glow: 'from-indigo-500/15', shadow: 'shadow-indigo-500/30' },
+  receipts: { grad: 'from-orange-400 to-rose-600', glow: 'from-orange-500/15', shadow: 'shadow-orange-500/30' },
+  debtplanner: { grad: 'from-pink-400 to-fuchsia-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
+  csvimport: { grad: 'from-cyan-400 to-sky-600', glow: 'from-cyan-500/15', shadow: 'shadow-cyan-500/30' },
+}
 export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: MorePageProps) {
   const { user, signOut } = useAuth()
   const { showToast } = useToast()
@@ -310,7 +329,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
             <Crown className="h-5 w-5" strokeWidth={1.9} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-semibold text-foreground">Unlock Everything with Pro</span>
+            <span className="block text-[14px] font-semibold text-foreground">Get more with Plus</span>
             <span className="mt-1 block max-w-[250px] text-[11.5px] leading-[1.45] text-muted-foreground">
               Get bank sync, advanced insights and richer exports.
             </span>
@@ -319,11 +338,11 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         </motion.button>
 
         <MoreSection title="Money">
-          <CellGrid cols={2}>
+          <div className="grid grid-cols-2 gap-2.5">
             {MONEY_GRID.map((item) => (
-              <FeatureCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+              <ManageCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
             ))}
-          </CellGrid>
+          </div>
         </MoreSection>
 
         <MoreSection title="Views & insights">
@@ -335,11 +354,11 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         </MoreSection>
 
         <MoreSection title="Manage">
-          <CellGrid cols={2}>
+          <div className="grid grid-cols-2 gap-2.5">
             {MANAGE_GRID.map((item) => (
-              <FeatureCell key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
+              <ManageCard key={item.id} item={item} onClick={() => onNavigateToTab(item.id)} />
             ))}
-          </CellGrid>
+          </div>
         </MoreSection>
 
         <MoreSection title="Help & app">
@@ -649,6 +668,28 @@ function FeatureCell({ item, onClick }: { item: GridItem; onClick: () => void })
   )
 }
 
+function ManageCard({ item, onClick }: { item: GridItem; onClick: () => void }) {
+  const st = MANAGE_STYLE[item.id]
+  const Icon = item.icon
+  return (
+    <button
+      onClick={onClick}
+      className="group relative flex min-h-[60px] items-center gap-2.5 overflow-hidden rounded-2xl border border-border bg-card px-2.5 py-2 text-left shadow-card transition-transform duration-200 active:scale-[0.97]"
+    >
+      <span className={cn('pointer-events-none absolute -right-6 -top-6 h-16 w-16 rounded-full bg-gradient-to-br to-transparent blur-xl', st.glow)} />
+      <span className={cn('relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-md ring-1 ring-inset ring-white/25', st.grad, st.shadow)}>
+        <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
+      </span>
+      <span className="relative block min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">{item.label}</span>
+          {item.feature && <PlanLock feature={item.feature} />}
+        </span>
+        <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground">{item.hint}</span>
+      </span>
+    </button>
+  )
+}
 function ViewCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
   return (
     <button

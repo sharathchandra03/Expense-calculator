@@ -32,6 +32,7 @@ function freeSummary(enforcementEnabled = true): BillingSummary {
     planCode: 'free',
     planName: PLAN_CATALOG.free.name,
     subscription: null,
+    managedSubscription: null,
     entitlements,
     payments: [],
     trialEligible: false,

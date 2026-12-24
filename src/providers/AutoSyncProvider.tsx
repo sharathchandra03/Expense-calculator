@@ -74,6 +74,20 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
   const lastPushTime = useRef(0)
   const MIN_PUSH_INTERVAL = 60_000  // never push more than once per minute
 
+  const lastUserId = useRef<string | null>(null)
+
+  // A provider instance survives auth changes. Reset first-run sync state when
+  // the authenticated identity changes so one user's initialization can never
+  // suppress another user's ownership/restore checks.
+  useEffect(() => {
+    const next = user?.id ?? null
+    if (lastUserId.current !== next) {
+      hasInitialized.current = false
+      isSyncing.current = false
+      lastUserId.current = next
+    }
+  }, [user?.id])
+
   // Patch localStorage once so same-tab preference writes can be detected.
   useEffect(() => {
     patchLocalStorageForPrefSync()
@@ -100,24 +114,23 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
         const isLinked = SyncService.isAccountLinked(user.id)
 
         if (localHasData && !isLinked) {
-          // CASE 1: Guest had data, now logging in for first time
-          // Merge: push local data to cloud (local wins), restore cloud-only tables
-          await SyncService.mergeLocalIntoCloud(user.id)
-          SyncService.markAccountLinked(user.id)
+          // CASE 1: Guest data is merged by record key with any existing cloud
+          // backup. Ownership is marked linked only after the atomic save wins.
+          const result = await SyncService.mergeLocalIntoCloud(user.id)
+          if (!result.success) hasInitialized.current = false
         } else if (localHasData && isLinked) {
-          // CASE 3: Already linked user, local has data → just backup to cloud
-          await SyncService.pushToCloud(user.id)
+          // CASE 3: Optimistic generation checks prevent a stale device from
+          // overwriting a newer backup.
+          const result = await SyncService.pushToCloud(user.id)
+          if (!result.success && result.code !== 'conflict') hasInitialized.current = false
         } else if (!localHasData) {
-          // CASE 2: Local is empty → restore from cloud
+          // CASE 2: Local is empty → restore from cloud.
           const result = await SyncService.pullFromCloud(user.id)
-          if (result.success && !result.isEmpty) {
+          if (result.success) {
             SyncService.markAccountLinked(user.id)
-            // All Dexie tables were just repopulated from cloud. useLiveQuery
-            // hooks across the app will fire and re-render automatically, so a
-            // full page reload is NOT needed — and avoids a mid-session flash.
             return
           }
-          SyncService.markAccountLinked(user.id)
+          hasInitialized.current = false
         }
       } catch {
         // Sync failed silently — local data is safe regardless

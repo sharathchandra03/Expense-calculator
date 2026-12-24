@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/toast-notification'
 import { useCategoryItems } from '@/components/modules/custom-categories'
 import { CategorySheet } from '@/components/modules/quick-add-modal'
 import { ImportService } from '@/services/ImportService'
+import { TransferService } from '@/services/TransferService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
 type TxType = 'income' | 'expense'
@@ -152,6 +153,23 @@ export function TransactionEditSheet({
         onClose()
         return
       }
+      if (tx.sourceEntityType || tx.plannedPaymentId) {
+        showToast('This transaction belongs to another feature. Edit it from that feature so balances and history stay connected.', 'error')
+        setSaving(false)
+        return
+      }
+      if (isTransfer) {
+        await TransferService.updateFromLeg(tx.id, {
+          amount: amountNum,
+          accountId,
+          date: date || tx.date,
+          time: time || undefined,
+          description: description.trim() || tx.description || 'Transfer',
+        })
+        showToast('Both transfer legs were updated', 'success')
+        onClose()
+        return
+      }
       await db.transaction('rw', [db.transactions, db.accounts, db.assets], async () => {
         await db.transactions.update(tx.id, {
           type,
@@ -168,14 +186,14 @@ export function TransactionEditSheet({
 
         // 1) Undo the original effect on the original account...
         const oldAccount = await db.accounts.get(tx.accountId)
-        if (oldAccount) {
+        if (oldAccount && !oldAccount.linkedAccountId) {
           const restored = oldAccount.balance + (tx.type === 'expense' ? tx.amount : -tx.amount)
           await db.accounts.update(oldAccount.id, { balance: restored })
           await syncAccountToAsset(oldAccount.name, restored)
         }
         // 2) ...then apply the new effect (re-read in case it's the same account).
         const newAccount = await db.accounts.get(accountId)
-        if (newAccount) {
+        if (newAccount && !newAccount.linkedAccountId) {
           const applied = newAccount.balance + (type === 'expense' ? -amountNum : amountNum)
           await db.accounts.update(newAccount.id, { balance: applied })
           await syncAccountToAsset(newAccount.name, applied)

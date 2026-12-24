@@ -1,7 +1,7 @@
 import 'server-only'
 import { FEATURE_KEYS, type BillingSummary, type FeatureEntitlement, type FeatureKey, type PlanCode } from '../types'
 import { PLAN_CATALOG } from '../catalog'
-import { chooseEffectiveSubscription, resolveFeatureEntitlement } from '../status'
+import { chooseEffectiveSubscription, chooseManagedSubscription, resolveFeatureEntitlement } from '../status'
 import { billingMode, entitlementEnforcementRequested, razorpayConfig } from './config'
 import { getBillingStore, isBillingStoreConfigured } from './store'
 
@@ -92,6 +92,7 @@ export async function getBillingSummary(userId: string, email?: string): Promise
     planCode,
     planName: PLAN_CATALOG[planCode].name,
     subscription: latest,
+    managedSubscription: chooseManagedSubscription(subscriptions),
     entitlements,
     payments,
     trialEligible: storeOperational && !customer?.trialStartedAt && !subscriptions.some((row) => row.status === 'trialing' || row.status === 'active'),

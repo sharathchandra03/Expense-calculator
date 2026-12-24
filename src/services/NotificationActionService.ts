@@ -95,7 +95,7 @@ export class NotificationActionService {
     const platform = PlatformService.getPlatform()
 
     // Capacitor native: use LocalNotifications plugin
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
     if (win.Capacitor?.isNativePlatform?.() && win.Capacitor?.Plugins?.LocalNotifications) {
       try {
         await win.Capacitor.Plugins.LocalNotifications.schedule({
@@ -133,7 +133,7 @@ export class NotificationActionService {
    * Dismiss the persistent notification
    */
   static dismissPersistentNotification(): void {
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
 
     // Capacitor
     if (win.Capacitor?.isNativePlatform?.() && win.Capacitor?.Plugins?.LocalNotifications) {
@@ -168,4 +168,10 @@ export class NotificationActionService {
   static getActions(): NotificationAction[] {
     return NOTIFICATION_ACTIONS
   }
+}
+
+/** Capacitor injects this global only inside the native wrapper. */
+type CapacitorWindow = Window & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Capacitor?: any
 }

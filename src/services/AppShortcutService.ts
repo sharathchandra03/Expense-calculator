@@ -110,7 +110,7 @@ export class AppShortcutService {
    * Register native shortcuts via Capacitor bridge (Android/iOS)
    */
   private static registerNativeShortcuts(): void {
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
     if (!win.Capacitor?.isNativePlatform?.()) return
 
     const plugin = win.Capacitor?.Plugins?.AppShortcuts
@@ -133,7 +133,7 @@ export class AppShortcutService {
    * Remove native shortcuts
    */
   private static unregisterNativeShortcuts(): void {
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
     if (!win.Capacitor?.isNativePlatform?.()) return
 
     const plugin = win.Capacitor?.Plugins?.AppShortcuts
@@ -143,4 +143,10 @@ export class AppShortcutService {
       plugin.removeAllDynamicShortcuts()
     } catch {}
   }
+}
+
+/** Capacitor injects this global only inside the native wrapper. */
+type CapacitorWindow = Window & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Capacitor?: any
 }

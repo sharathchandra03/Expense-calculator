@@ -17,13 +17,46 @@ working one.
    password (save it somewhere), pick a region close to your users.
 3. Wait ~2 minutes for it to provision.
 
-## Step 2 — Create the database table
+## Step 2 — Create the database (migrations)
 
-1. In your project, open **SQL Editor** (left sidebar) → **New query**.
-2. Open the file `supabase/schema.sql` from this repo, copy **all** of it,
-   paste into the editor, and click **Run**.
-3. You should see "Success. No rows returned." That created the `user_data`
-   table and its security rules.
+Run the ordered migrations; **do not** paste `schema.sql` (it is deprecated and
+re-running old policies would weaken security).
+
+```bash
+npm i -g supabase
+supabase login
+supabase link --project-ref <your-project-ref>
+supabase db push
+```
+
+This creates, in order: cloud backup tables, support tickets, billing and
+entitlements, financial consents, and the launch-hardening migration
+(`20261224000000_launch_hardening.sql`: atomic cloud backups, account-deletion-safe
+foreign keys, UUID-based admin roles, support rate limiting).
+
+### Provision administrators (once, by user UUID)
+
+No identity is seeded by the repository. After the admin signs in once, run in
+the SQL editor with their UUID from Authentication → Users:
+
+```sql
+insert into public.support_admins (user_id) values ('<uuid>');
+insert into public.billing_admins (user_id, role) values ('<uuid>', 'billing_admin');
+```
+
+### Server-only environment variables
+
+`SUPABASE_SERVICE_ROLE_KEY` is required by `/api/support`, `/api/account`,
+billing and bank-consent routes. Never prefix it with `NEXT_PUBLIC_`.
+
+### Smoke test after deploy
+
+1. Sign in with two different Google accounts; confirm neither can read the
+   other's `user_backups` row (RLS).
+2. Create a backup, then restore it on a clean browser profile.
+3. Submit a support ticket as guest and as a signed-in user.
+4. Delete a test account in Settings and confirm its rows, storage objects and
+   auth user are gone.
 
 ## Step 3 — Get your project credentials
 

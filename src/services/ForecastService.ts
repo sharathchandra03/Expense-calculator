@@ -230,7 +230,7 @@ export class ForecastService {
     const last30Days = new Date()
     last30Days.setDate(last30Days.getDate() - 30)
 
-    let weeklySpending: number[] = []
+    const weeklySpending: number[] = []
     const now = new Date()
 
     // Collect weekly spending for past 30 days

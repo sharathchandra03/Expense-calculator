@@ -27,7 +27,20 @@ export async function POST(req: Request) {
       ? String((payload as { event?: unknown }).event ?? '')
       : ''
     const store = getBillingStore()
-    const result = eventType.startsWith('refund.') || eventType === 'payment.refunded'
+
+    // Only terminal refund events change money/access. Created, failed and
+    // speed-change events are recorded by Razorpay but must not remove access.
+    // Dispute lifecycle events are acknowledged and handled by the operator.
+    const REFUND_APPLIED = new Set(['refund.processed', 'payment.refunded'])
+    if (eventType.startsWith('refund.') && !REFUND_APPLIED.has(eventType)) {
+      return billingJson({ received: true, result: 'ignored_non_terminal_refund' })
+    }
+    if (eventType.startsWith('payment.dispute.')) {
+      console.warn('[billing:webhook] dispute event received', eventType)
+      return billingJson({ received: true, result: 'dispute_acknowledged' })
+    }
+
+    const result = REFUND_APPLIED.has(eventType)
       ? await store.applyRefundEvent(normalizeRazorpayRefundWebhook({
           payload,
           providerEventId,

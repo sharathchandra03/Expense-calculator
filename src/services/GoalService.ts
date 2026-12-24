@@ -17,6 +17,7 @@
 import { db, Goal, GoalContribution, generateUUID } from '@/db/schema'
 import { MoneyMovementService } from '@/services/MoneyMovementService'
 import { formatCurrency } from '@/lib/utils'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 export interface GoalPacing {
   progress: number // 0-100
@@ -87,13 +88,13 @@ export class GoalService {
   static async applyDelta(
     goalId: string,
     delta: number,
-    opts: { auto?: boolean; date?: string } = {}
+    opts: { auto?: boolean; date?: string; autoMonth?: string } = {}
   ): Promise<void> {
     if (delta === 0) return
 
     await db.transaction(
       'rw',
-      [db.goals, db.accounts, db.assets, db.transactions, db.systemLogs],
+      [db.goals, db.accounts, db.assets, db.transactions, db.systemLogs, db.notifications],
       async () => {
         const goal = await db.goals.get(goalId)
         if (!goal) return
@@ -109,27 +110,29 @@ export class GoalService {
 
         if (goal.fundingAccountId) {
           const account = await db.accounts.get(goal.fundingAccountId)
-          if (account) {
-            accountId = account.id
-            const res = await MoneyMovementService.apply({
-              accountId: account.id,
-              type: isContribution ? 'expense' : 'income',
-              amount: magnitude,
-              category: isContribution ? 'Savings' : 'Savings Withdrawal',
-              description: isContribution
-                ? `Contribution to goal: ${goal.title}`
-                : `Withdrawal from goal: ${goal.title}`,
-              logType: 'goal',
-              date: opts.date,
-              tags: ['goal', goal.title],
-            })
-            transactionId = res.transactionId
-          }
+          if (!account) throw new Error(`Funding account for "${goal.title}" no longer exists.`)
+          accountId = account.id
+          const res = await MoneyMovementService.apply({
+            accountId: account.id,
+            type: isContribution ? 'expense' : 'income',
+            amount: magnitude,
+            category: isContribution ? 'Savings' : 'Savings Withdrawal',
+            accounting: 'savings_transfer',
+            sourceEntityType: 'goal',
+            sourceEntityId: goal.id,
+            description: isContribution
+              ? `Contribution to goal: ${goal.title}`
+              : `Withdrawal from goal: ${goal.title}`,
+            logType: 'goal',
+            date: opts.date,
+            tags: ['goal', goal.title],
+          })
+          transactionId = res.transactionId
         }
 
         const contribution: GoalContribution = {
           id: generateUUID(),
-          date: opts.date || new Date().toISOString().split('T')[0],
+          date: opts.date || localDateKey(),
           amount: actualDelta,
           accountId,
           transactionId,
@@ -144,12 +147,24 @@ export class GoalService {
           contributions: [...(goal.contributions || []), contribution],
           milestones,
           status,
+          ...(opts.autoMonth ? { lastAutoSaveMonth: opts.autoMonth } : {}),
         })
+
+        if (opts.autoMonth) {
+          await db.notifications.add({
+            id: generateUUID(),
+            type: 'goal_progress',
+            title: 'Auto-save ran',
+            message: `${formatCurrency(magnitude)} moved into "${goal.title}"${accountId ? '.' : ' (tracking only).'}`,
+            read: false,
+            timestamp: new Date().toISOString(),
+          })
+        }
       }
     )
   }
 
-  static contribute(goalId: string, amount: number, opts?: { auto?: boolean; date?: string }) {
+  static contribute(goalId: string, amount: number, opts?: { auto?: boolean; date?: string; autoMonth?: string }) {
     return this.applyDelta(goalId, Math.abs(amount), opts)
   }
 
@@ -164,7 +179,7 @@ export class GoalService {
     targetAmount: number
   ): Goal['milestones'] {
     const base = milestones && milestones.length > 0 ? milestones : this.buildMilestones(targetAmount)
-    const today = new Date().toISOString().split('T')[0]
+    const today = localDateKey()
     return base.map(m => {
       const reached = currentAmount >= m.amount
       if (reached && !m.completed) {
@@ -211,17 +226,7 @@ export class GoalService {
         continue
       }
 
-      await this.contribute(goal.id, amount, { auto: true })
-      await db.goals.update(goal.id, { lastAutoSaveMonth: monthKey })
-
-      await db.notifications.add({
-        id: generateUUID(),
-        type: 'goal_progress',
-        title: 'Auto-save ran',
-        message: `${formatCurrency(amount)} moved into "${goal.title}" from ${account.name}.`,
-        read: false,
-        timestamp: new Date().toISOString(),
-      })
+      await this.contribute(goal.id, amount, { auto: true, autoMonth: monthKey })
       funded++
     }
     return funded

@@ -567,7 +567,7 @@ function ReportForm({ category, onBack, onSuccess }: {
           <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
             <AlertTriangle className="w-4 h-4 text-amber-500 flex-shrink-0" />
             <p className="text-[11px] text-amber-600 dark:text-amber-400">
-              You're offline. Your report will be saved and submitted when you're back online.
+              You&apos;re offline. Your report will be saved and submitted when you&apos;re back online.
             </p>
           </div>
         )}
@@ -658,7 +658,7 @@ function SuccessView({ ticketId, onNewTicket, onViewHistory }: {
       >
         <h2 className="text-xl font-bold text-foreground">Thank you!</h2>
         <p className="text-sm text-muted-foreground max-w-xs">
-          Your report has been submitted successfully. We'll review it and get back to you.
+          Your report has been submitted successfully. We&apos;ll review it and get back to you.
         </p>
       </motion.div>
 

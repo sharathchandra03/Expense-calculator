@@ -1,4 +1,4 @@
-import type { Account, Asset, Investment, Lending, Transaction } from '@/db/schema'
+import type { Account, Asset, DebtRecord, Goal, Investment, Lending, Transaction } from '@/db/schema'
 
 const transactionEffect = (transaction: Pick<Transaction, 'type' | 'amount'>) =>
   transaction.type === 'expense' ? -Math.abs(transaction.amount) : Math.abs(transaction.amount)
@@ -9,6 +9,8 @@ export interface WealthHistoryInput {
   assets: Asset[]
   investments: Investment[]
   lending: Lending[]
+  goals?: Goal[]
+  debts?: DebtRecord[]
 }
 
 export interface WealthHistoryPoint {
@@ -61,6 +63,13 @@ export class WealthHistoryService {
       record.history?.forEach(entry => {
         if (validDateKey(entry.date)) dates.push(entry.date)
       })
+    })
+    input.goals?.forEach(goal => {
+      goal.contributions?.forEach(entry => { if (validDateKey(entry.date)) dates.push(entry.date) })
+    })
+    input.debts?.forEach(debt => {
+      if (validDateKey(debt.createdAt.slice(0, 10))) dates.push(debt.createdAt.slice(0, 10))
+      debt.payments?.forEach(payment => { if (validDateKey(payment.date)) dates.push(payment.date) })
     })
 
     return dates.sort()[0] ?? fallback
@@ -120,7 +129,28 @@ export class WealthHistoryService {
         else borrowed += balance
       })
 
-      return round2(accountsValue + otherAssets + investments + lent - borrowed - cardDues)
+      const goalSavings = (input.goals ?? [])
+        .filter(goal => Boolean(goal.fundingAccountId))
+        .reduce((sum, goal) => sum + (goal.contributions ?? [])
+          .filter(entry => entry.date <= date)
+          .reduce((total, entry) => total + entry.amount, 0), 0)
+      const lendingIds = new Set(input.lending.filter(record => record.type === 'borrowed').map(record => record.id))
+      const standaloneDebts = (input.debts ?? []).reduce((sum, debt) => {
+        if (debt.lendingId && lendingIds.has(debt.lendingId)) return sum
+        const created = debt.createdAt.slice(0, 10)
+        if (validDateKey(created) && date < created) return sum
+        const paidAfterDate = (debt.payments ?? [])
+          .filter(payment => payment.date > date)
+          .reduce((total, payment) => total + payment.principal, 0)
+        return sum + Math.max(0, debt.balance + paidAfterDate)
+      }, 0)
+      const cardCredits = input.accounts.reduce((sum, account) => {
+        if (account.type !== 'card') return sum
+        const balance = this.accountBalanceAt(account, transactionsByAccount.get(account.id) ?? [], date)
+        return sum + Math.max(0, balance - (Number(account.creditLimit) || 0))
+      }, 0)
+
+      return round2(accountsValue + otherAssets + investments + lent + goalSavings + cardCredits - borrowed - standaloneDebts - cardDues)
     }
 
     for (let cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + stepDays)) {

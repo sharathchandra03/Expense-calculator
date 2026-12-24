@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseEffectiveSubscription, resolveFeatureEntitlement, subscriptionHasAccess, usagePeriodKey } from './status'
+import { chooseManagedSubscription, chooseEffectiveSubscription, resolveFeatureEntitlement, subscriptionHasAccess, usagePeriodKey } from './status'
 import type { BillingSubscriptionRecord, EntitlementOverrideRecord } from './types'
 
 const now = new Date('2026-12-23T12:00:00.000Z')
@@ -125,5 +125,20 @@ describe('feature resolution', () => {
     expect(usagePeriodKey('month', now)).toEqual({ key: '2026-12', resetAt: '2027-01-01T00:00:00.000Z' })
     expect(usagePeriodKey('year', now)).toEqual({ key: '2026', resetAt: '2027-01-01T00:00:00.000Z' })
     expect(usagePeriodKey('lifetime', now)).toEqual({ key: 'lifetime' })
+  })
+})
+
+describe('managed subscription selection', () => {
+  it('still finds a live Razorpay renewal when a longer manual grant is the access source', () => {
+    const grant = subscription({
+      id: 'grant', provider: 'manual', providerSubscriptionId: 'legacy:user-1', status: 'trialing',
+      trialEndsAt: '2027-03-01T00:00:00.000Z', currentPeriodEndsAt: '2027-03-01T00:00:00.000Z',
+    })
+    const paid = subscription({ id: 'paid', status: 'active', currentPeriodEndsAt: '2027-01-15T00:00:00.000Z' })
+    expect(chooseEffectiveSubscription([grant, paid], now)?.id).toBe('grant')
+    expect(chooseManagedSubscription([grant, paid])?.id).toBe('paid')
+  })
+  it('ignores ended or manual rows', () => {
+    expect(chooseManagedSubscription([subscription({ status: 'expired' }), subscription({ provider: 'manual' })])).toBeNull()
   })
 })

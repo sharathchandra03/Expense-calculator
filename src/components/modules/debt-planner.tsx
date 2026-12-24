@@ -1,770 +1,652 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, DebtRecord, DebtKind } from '@/db/schema'
-import { motion, AnimatePresence } from 'framer-motion'
-import { formatCurrency, cn } from '@/lib/utils'
+import { AnimatePresence } from 'framer-motion'
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
-  TrendingDown, Calculator, Calendar, Zap, Target, Download, Plus, Trash2, Save,
-  Edit2, Check, X, CreditCard, Home, Car, GraduationCap, Banknote, 
-  History, Wallet, PiggyBank, Flag, ChevronRight, Sparkles,
+  BellRing, Car, CheckCircle2, CreditCard, Download, GraduationCap, History, Home, Landmark, Pencil,
+  Plus, RotateCcw, Sparkles, Trash2, TrendingDown, Wallet,
 } from 'lucide-react'
-import { CurrencyIcon } from '@/components/ui/currency-icon'
-import { DebtService, DebtStrategy } from '@/services/DebtService'
+import { db, type DebtKind } from '@/db/schema'
+import { cn, formatCurrency } from '@/lib/utils'
+import { localDateKey } from '@/lib/planned-payment-schedule'
+import { Amount } from '@/components/ui/amount'
+import { AmountInput } from '@/components/ui/amount-input'
 import { AccountSelect } from '@/components/ui/account-select'
+import { DatePicker } from '@/components/ui/date-picker'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
-import { PageHeader } from '@/components/ui/page-header'
-import { Button } from '@/components/ui/button'
-import { SegmentedControl } from '@/components/ui/segmented-control'
-
-interface DebtInput {
-  name: string
-  kind: DebtKind
-  balance: string
-  interestRate: string
-  minimumPayment: string
-  dueDay: string
-  accountId: string
-}
-
-const DEBT_KINDS: Array<{ value: DebtKind; label: string; icon: React.ElementType }> = [
-  { value: 'credit_card', label: 'Credit Card', icon: CreditCard },
-  { value: 'personal_loan', label: 'Personal', icon: Banknote },
-  { value: 'home_loan', label: 'Home', icon: Home },
-  { value: 'auto_loan', label: 'Auto', icon: Car },
-  { value: 'student_loan', label: 'Student', icon: GraduationCap },
-  { value: 'other', label: 'Other', icon: CurrencyIcon },
-]
-
-function kindIcon(kind?: DebtKind): React.ElementType {
-  return DEBT_KINDS.find(k => k.value === kind)?.icon || CurrencyIcon
-}
-
-const emptyInput: DebtInput = {
-  name: '', kind: 'credit_card', balance: '', interestRate: '', minimumPayment: '', dueDay: '', accountId: '',
-}
+import { BottomSheet } from '@/components/modules/ledger/ledger-ui'
+import { compactAmount } from '@/components/modules/ledger/ledger-utils'
+import {
+  ActionPill, EmptyPanel, Field, HeroIconButton, HeroStat, PrimaryButton, ScreenHero, SectionLabel, SoftCard,
+  StatusChip, textInputClass,
+} from '@/components/ui/people-kit'
+import { DebtService, type DebtStrategy } from '@/services/DebtService'
+import {
+  DEFAULT_CARD_APR, DebtPlanError, DebtPlanService, comparePlan, daysToDue, isCardDebt, monthlySurplus, plannerDebts,
+  type PlannerDebt,
+} from '@/services/DebtPlanService'
 
 type Tab = 'debts' | 'plan'
 
+const KINDS: Array<{ value: DebtKind; label: string; icon: React.ElementType }> = [
+  { value: 'credit_card', label: 'Card', icon: CreditCard },
+  { value: 'personal_loan', label: 'Personal', icon: Wallet },
+  { value: 'home_loan', label: 'Home', icon: Home },
+  { value: 'auto_loan', label: 'Auto', icon: Car },
+  { value: 'student_loan', label: 'Education', icon: GraduationCap },
+  { value: 'other', label: 'Other', icon: Landmark },
+]
+const kindIcon = (kind?: DebtKind) => KINDS.find(k => k.value === kind)?.icon ?? Landmark
+
+const fmtDate = (value: string) =>
+  new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+
+const errorText = (error: unknown, fallback: string) =>
+  error instanceof DebtPlanError || error instanceof Error ? error.message : fallback
+
+/* ─────────────────────────────── Screen ─────────────────────────────── */
+
 export function DebtPlanner() {
-  const { showToast } = useToast()
-  const [tab, setTab] = useState<Tab>('debts')
-  const [showAddForm, setShowAddForm] = useState(false)
-  const [newDebt, setNewDebt] = useState<DebtInput>(emptyInput)
-  const [extraPayment, setExtraPayment] = useState('')
-  const [strategy, setStrategy] = useState<DebtStrategy>('avalanche')
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editData, setEditData] = useState<DebtInput>(emptyInput)
-  const [payingDebt, setPayingDebt] = useState<DebtRecord | null>(null)
-  const [historyId, setHistoryId] = useState<string | null>(null)
-  const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; id?: string; name?: string }>({ open: false })
-
-  const savedDebts = useLiveQuery(() => db.debts.toArray()) ?? []
-  const safeDebts = useMemo(() => (Array.isArray(savedDebts) ? savedDebts : []), [savedDebts])
-  const activeDebts = useMemo(() => safeDebts.filter(d => d.balance > 0), [safeDebts])
-
+  const debtRows = useLiveQuery(() => db.debts.toArray()) ?? []
+  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
   const lending = useLiveQuery(() => db.lending.toArray()) ?? []
-  const importableCount = (Array.isArray(lending) ? lending : [])
-    .filter(l => l.type === 'borrowed' && l.status === 'active' && !safeDebts.some(d => d.lendingId === l.id))
-    .length
+  const transactions = useLiveQuery(() => db.transactions.toArray()) ?? []
+  const { showToast } = useToast()
 
-  const summary = useMemo(() => DebtService.summarize(safeDebts), [safeDebts])
-  const extra = parseFloat(extraPayment) || 0
-  const payoffData = useMemo(() => DebtService.simulate(activeDebts, extra, strategy), [activeDebts, extra, strategy])
-  const comparison = useMemo(() => DebtService.compare(activeDebts, extra, strategy), [activeDebts, extra, strategy])
+  const [tab, setTab] = useState<Tab>('debts')
+  const [strategy, setStrategy] = useState<DebtStrategy>('avalanche')
+  const [extra, setExtra] = useState('')
+  const [sheet, setSheet] = useState<
+    | { kind: 'form'; id?: string }
+    | { kind: 'pay'; id: string }
+    | { kind: 'history'; id: string }
+    | null
+  >(null)
+  const [deleting, setDeleting] = useState<PlannerDebt | null>(null)
+
+  const all = useMemo(() => plannerDebts(debtRows, accounts), [debtRows, accounts])
+  const active = useMemo(() => all.filter(d => d.balance > 0), [all])
+  const cleared = useMemo(() => all.filter(d => d.balance <= 0 && d.source === 'debt'), [all])
+  const summary = useMemo(() => DebtService.summarize(all), [all])
+  const extraNum = parseFloat(extra) || 0
+  const comparison = useMemo(() => comparePlan(active, extraNum, strategy), [active, extraNum, strategy])
+  const other = useMemo(() => DebtService.compare(active, extraNum, strategy), [active, extraNum, strategy])
+  const surplus = useMemo(() => monthlySurplus(transactions), [transactions])
+  const priorityId = useMemo(() => DebtService.orderDebts(active, strategy)[0]?.id, [active, strategy])
+
+  const importable = lending.filter(l => l.type === 'borrowed' && l.status === 'active' && !debtRows.some(d => d.lendingId === l.id)).length
+  const sheetDebt = sheet && 'id' in sheet && sheet.id ? all.find(d => d.id === sheet.id) : undefined
+  const debtFree = comparison.plan.finished
+    ? new Date(new Date().getFullYear(), new Date().getMonth() + comparison.plan.months, 1)
+    : null
 
   const importFromLending = async () => {
     const n = await DebtService.importFromLending()
     showToast(n > 0 ? `Imported ${n} debt${n > 1 ? 's' : ''} from Lending` : 'Nothing new to import', n > 0 ? 'success' : 'info')
   }
 
-  const parseInput = (d: DebtInput) => {
-    const balance = parseFloat(d.balance)
-    const interestRate = parseFloat(d.interestRate)
-    const minimumPayment = parseFloat(d.minimumPayment)
-    const dueDay = parseInt(d.dueDay, 10)
-    if (!d.name.trim() || isNaN(balance) || balance <= 0 || isNaN(minimumPayment) || minimumPayment <= 0) return null
-    return {
-      name: d.name.trim(),
-      kind: d.kind,
-      balance,
-      interestRate: isNaN(interestRate) ? 0 : interestRate,
-      minimumPayment,
-      dueDay: isNaN(dueDay) ? undefined : Math.min(31, Math.max(1, dueDay)),
-      accountId: d.accountId || undefined,
-    }
-  }
-
-  const handleSaveDebt = async () => {
-    const parsed = parseInput(newDebt)
-    if (!parsed) { showToast('Enter a name, balance and minimum payment'); return }
-    await DebtService.create(parsed)
-    setNewDebt(emptyInput)
-    setShowAddForm(false)
-  }
-
-  const startEditing = (debt: DebtRecord) => {
-    setEditingId(debt.id)
-    setEditData({
-      name: debt.name,
-      kind: debt.kind || 'other',
-      balance: debt.balance.toString(),
-      interestRate: debt.interestRate.toString(),
-      minimumPayment: debt.minimumPayment.toString(),
-      dueDay: debt.dueDay?.toString() || '',
-      accountId: debt.accountId || '',
-    })
-  }
-
-  const handleEditSave = async (id: string) => {
-    const parsed = parseInput(editData)
-    if (!parsed) { showToast('Enter a name, balance and minimum payment'); return }
-    await db.debts.update(id, {
-      name: parsed.name,
-      kind: parsed.kind,
-      balance: parsed.balance,
-      interestRate: parsed.interestRate,
-      minimumPayment: parsed.minimumPayment,
-      dueDay: parsed.dueDay,
-      accountId: parsed.accountId,
-      status: parsed.balance > 0 ? 'active' : 'paid',
-    })
-    setEditingId(null)
-  }
-
   const confirmDelete = async () => {
-    if (deleteConfirm.id) await DebtService.delete(deleteConfirm.id)
-    setDeleteConfirm({ open: false })
+    const target = deleting
+    setDeleting(null)
+    if (!target || isCardDebt(target)) return
+    await DebtService.delete(target.id)
+    showToast(`${target.name} deleted. Payments already made stay in Transactions.`, 'success')
   }
-
-  const hasDebts = safeDebts.length > 0
 
   return (
-    <div className="flex flex-col space-y-5 pb-6">
-      <PageHeader title="Debt Payoff Planner" subtitle="Log real payments and plan your path to debt-free" />
-
-      {/* ===== HERO COMMAND CENTER ===== */}
-      {hasDebts && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="relative overflow-hidden rounded-[28px] p-5 text-white bg-gradient-to-br from-[#4f46e5] via-[#6d5efc] to-[#7c3aed] shadow-fab"
-        >
-          {/* decorative glow */}
-          <div aria-hidden className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
-          <div aria-hidden className="absolute -left-8 -bottom-12 w-36 h-36 rounded-full bg-fuchsia-300/20 blur-2xl" />
-
-          <div className="relative flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-white/70">Total Remaining Debt</p>
-              <p className="text-3xl font-extrabold tracking-tight mt-1">{formatCurrency(summary.totalBalance)}</p>
-              <p className="text-[11px] text-white/70 mt-1">
-                {summary.activeCount} active • {summary.paidOffCount} cleared
-              </p>
-            </div>
-            <ProgressRing value={summary.overallProgress} />
+    <div className="flex flex-col pb-6">
+      <ScreenHero
+        title="Debt Planner"
+        subtitle="Your path to debt-free"
+        action={<HeroIconButton label="Add debt" onClick={() => setSheet({ kind: 'form' })}><Plus className="h-5 w-5" /></HeroIconButton>}
+      >
+        <div className="flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-white/70">Total remaining</p>
+            <Amount value={summary.totalBalance} size="hero" className="text-white" />
+            <p className="mt-1 text-[12px] text-white/70">{summary.activeCount} active{cleared.length > 0 ? ` · ${cleared.length} cleared` : ''}</p>
           </div>
+          <ProgressRing value={summary.overallProgress} />
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2.5">
+          <HeroStat label="Avg rate"><span className="text-[16px] font-extrabold tabular-nums">{summary.avgInterestRate.toFixed(1)}%</span></HeroStat>
+          <HeroStat label="Minimums"><Amount value={summary.totalMinPayment} size="sm" className="text-white" /></HeroStat>
+          <HeroStat label="Debt-free" onClick={active.length ? () => setTab('plan') : undefined}>
+            <span className="text-[16px] font-extrabold">{debtFree ? debtFree.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '—'}</span>
+          </HeroStat>
+        </div>
+      </ScreenHero>
 
-          {/* quick stats */}
-          <div className="relative grid grid-cols-3 gap-2 mt-5">
-            <HeroStat icon={Sparkles} label="Avg rate" value={`${summary.avgInterestRate.toFixed(1)}%`} />
-            <HeroStat icon={Wallet} label="Min / mo" value={formatCurrency(summary.totalMinPayment)} />
-            <HeroStat
-              icon={Calendar}
-              label="Debt-free"
-              value={payoffData ? payoffData.debtFreeDate.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '—'}
-            />
-          </div>
-        </motion.div>
+      {all.length > 0 && (
+        <div className="mt-5">
+          <SegmentedControl<Tab>
+            ariaLabel="Debt view"
+            value={tab}
+            onChange={setTab}
+            options={[{ value: 'debts', label: `My debts · ${all.length}` }, { value: 'plan', label: 'Payoff plan' }]}
+          />
+        </div>
       )}
 
-      {/* ===== SEGMENTED TABS ===== */}
-      {hasDebts && (
-        <SegmentedControl
-          ariaLabel="Debt view"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: 'debts' as Tab, label: <><TrendingDown className="h-3.5 w-3.5" />My Debts ({safeDebts.length})</> },
-            { value: 'plan' as Tab, label: <><Calculator className="h-3.5 w-3.5" />Payoff Plan</> },
-          ]}
-        />
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB: MY DEBTS                                                          */}
-      {/* ===================================================================== */}
-      {(!hasDebts || tab === 'debts') && (
-        <div className="space-y-3">
-          {importableCount > 0 && (
-            <button
-              onClick={importFromLending}
-              className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-primary/5 border border-primary/20 hover:bg-primary/10 transition-colors"
-            >
-              <span className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <Download className="w-4 h-4" /> Import {importableCount} debt{importableCount > 1 ? 's' : ''} from Lending
-              </span>
-              <ChevronRight className="w-4 h-4 text-primary/60" />
+      {/* ───────── Debts ───────── */}
+      {(all.length === 0 || tab === 'debts') && (
+        <div className="mt-5 space-y-3">
+          {importable > 0 && (
+            <button onClick={() => void importFromLending()} className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-primary/20 bg-primary/5 px-4 text-left">
+              <Download className="h-5 w-5 flex-shrink-0 text-primary" />
+              <span className="text-[13px] font-semibold text-primary">Import {importable} borrowed record{importable > 1 ? 's' : ''} from Lending</span>
             </button>
           )}
 
-          {safeDebts.map((debt) => {
-            const Icon = kindIcon(debt.kind)
-            const original = debt.originalBalance || debt.balance
-            const paidPct = original > 0 ? ((original - debt.balance) / original) * 100 : 0
-            const isPaid = debt.balance <= 0
-            return (
-              <motion.div
-                key={debt.id}
-                layout
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={cn(
-                  'p-4 rounded-[22px] bg-card border transition-shadow',
-                  isPaid ? 'border-emerald-500/30' : 'border-border/50 hover:shadow-card'
-                )}
-              >
-                {editingId === debt.id ? (
-                  /* ---------- Edit mode ---------- */
-                  <div className="space-y-2.5">
-                    <input
-                      type="text"
-                      value={editData.name}
-                      onChange={(e) => setEditData({ ...editData, name: e.target.value })}
-                      placeholder="Debt name"
-                      className="w-full h-9 px-3 rounded-xl bg-secondary border border-border/50 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-                    />
-                    <div className="grid grid-cols-3 gap-2">
-                      <LabeledNumber label="Balance" value={editData.balance} onChange={(v) => setEditData({ ...editData, balance: v })} />
-                      <LabeledNumber label="Rate (%)" value={editData.interestRate} onChange={(v) => setEditData({ ...editData, interestRate: v })} />
-                      <LabeledNumber label="Min/mo" value={editData.minimumPayment} onChange={(v) => setEditData({ ...editData, minimumPayment: v })} />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <LabeledNumber label="Due day (1-31)" value={editData.dueDay} onChange={(v) => setEditData({ ...editData, dueDay: v })} />
-                      <div>
-                        <label className="text-[9px] text-muted-foreground">Pay from</label>
-                        <AccountSelect value={editData.accountId} onChange={(v) => setEditData({ ...editData, accountId: v })} placeholder="Optional" className="h-8 text-xs" />
-                      </div>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <button onClick={() => handleEditSave(debt.id)} className="flex items-center gap-1 h-8 px-3 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-500 transition-colors">
-                        <Check className="w-3 h-3" /> Save
-                      </button>
-                      <button onClick={() => setEditingId(null)} className="flex items-center gap-1 h-8 px-3 rounded-lg bg-secondary text-muted-foreground text-[10px] font-bold hover:text-foreground transition-colors">
-                        <X className="w-3 h-3" /> Cancel
-                      </button>
-                    </div>
-                  </div>
+          {all.length === 0 ? (
+            <EmptyPanel
+              icon={TrendingDown}
+              title="No debts tracked"
+              text="Add a loan or card. PennyFlow shows the fastest way out, logs real payments, and keeps your accounts in step."
+              action={<button onClick={() => setSheet({ kind: 'form' })} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-5 text-[14px] font-bold text-primary-foreground"><Plus className="h-4 w-4" />Add a debt</button>}
+            />
+          ) : (
+            <>
+              {[...active, ...cleared].map(debt => (
+                <DebtCard
+                  key={debt.id}
+                  debt={debt}
+                  priority={debt.id === priorityId && active.length > 1}
+                  onPay={() => setSheet({ kind: 'pay', id: debt.id })}
+                  onHistory={() => setSheet({ kind: 'history', id: debt.id })}
+                  onEdit={() => setSheet({ kind: 'form', id: debt.id })}
+                  onDelete={() => setDeleting(debt)}
+                />
+              ))}
+              {active.some(d => d.source === 'card') && (
+                <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">
+                  Card balances come straight from your Accounts, so they are never counted twice in net worth.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ───────── Plan ───────── */}
+      {all.length > 0 && tab === 'plan' && (
+        <div className="mt-5 space-y-5">
+          {active.length === 0 ? (
+            <EmptyPanel icon={CheckCircle2} title="You are debt-free" text="Nothing left to plan. Keep an eye on new card spending." />
+          ) : (
+            <>
+              <SoftCard className="p-4">
+                <SectionLabel>Strategy</SectionLabel>
+                <SegmentedControl<DebtStrategy>
+                  ariaLabel="Payoff strategy"
+                  value={strategy}
+                  onChange={setStrategy}
+                  options={[{ value: 'avalanche', label: 'Avalanche' }, { value: 'snowball', label: 'Snowball' }]}
+                />
+                <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">
+                  {strategy === 'avalanche'
+                    ? 'Pay the highest interest rate first. Costs the least overall.'
+                    : 'Pay the smallest balance first. Quick wins keep you motivated.'}
+                </p>
+              </SoftCard>
+
+              <SoftCard className="p-4">
+                <SectionLabel>Extra each month</SectionLabel>
+                <AmountInput value={extra} onChange={setExtra} placeholder="0" className="h-14 text-[24px] font-bold" />
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {[500, 1000, 2000, 5000].map(v => (
+                    <button key={v} type="button" onClick={() => setExtra(String(v))} className={cn('h-9 rounded-full px-3.5 text-[13px] font-semibold', extraNum === v ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary')}>+{compactAmount(v)}</button>
+                  ))}
+                  {extraNum > 0 && <button type="button" onClick={() => setExtra('')} className="h-9 rounded-full bg-secondary px-3.5 text-[13px] font-semibold text-muted-foreground">Clear</button>}
+                </div>
+                {surplus.amount > 0 ? (
+                  <button type="button" onClick={() => setExtra(String(Math.round(surplus.amount / 2 / 100) * 100))} className="mt-3 flex w-full items-start gap-2.5 rounded-2xl bg-emerald-500/10 p-3 text-left">
+                    <Sparkles className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
+                    <span className="text-[12.5px] leading-snug text-foreground/85">
+                      You usually have <strong>{formatCurrency(surplus.amount)}</strong> left each month (last {surplus.months} month{surplus.months > 1 ? 's' : ''}). Tap to put half of it, {formatCurrency(Math.round(surplus.amount / 2 / 100) * 100)}, toward debt.
+                    </span>
+                  </button>
                 ) : (
-                  /* ---------- Display mode ---------- */
-                  <div>
-                    <div className="flex items-center gap-3">
-                      {/* mini progress ring around the icon */}
-                      <MiniRing value={paidPct} paid={isPaid}>
-                        <Icon className={cn('w-4 h-4', isPaid ? 'text-emerald-500' : 'text-rose-500')} />
-                      </MiniRing>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-sm font-bold text-foreground truncate">{debt.name}</p>
-                          {isPaid && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">PAID</span>}
-                        </div>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          {formatCurrency(debt.balance)} left • {debt.interestRate}% APR
-                          {debt.dueDay ? ` • Due ${debt.dueDay}` : ''}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-0.5 flex-shrink-0">
-                        {(debt.payments?.length ?? 0) > 0 && (
-                          <IconBtn onClick={() => setHistoryId(historyId === debt.id ? null : debt.id)} label="Payment history">
-                            <History className="w-3.5 h-3.5" />
-                          </IconBtn>
-                        )}
-                        <IconBtn onClick={() => startEditing(debt)} label="Edit">
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </IconBtn>
-                        <IconBtn onClick={() => setDeleteConfirm({ open: true, id: debt.id, name: debt.name })} label="Delete" danger>
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </IconBtn>
-                      </div>
-                    </div>
-
-                    {/* progress bar w/ labels */}
-                    {original > 0 && (
-                      <div className="mt-3">
-                        <div className="flex justify-between text-[10px] text-muted-foreground mb-1">
-                          <span>{formatCurrency(original - debt.balance)} paid</span>
-                          <span>{Math.round(paidPct)}%</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-secondary overflow-hidden">
-                          <motion.div
-                            className={cn('h-full rounded-full', isPaid ? 'bg-emerald-500' : 'bg-gradient-to-r from-[#6d5efc] to-[#a78bfa]')}
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min(100, paidPct)}%` }}
-                            transition={{ duration: 0.5 }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* action */}
-                    <div className="mt-3">
-                      {isPaid ? (
-                        <div className="h-9 rounded-xl bg-emerald-500/10 flex items-center justify-center gap-1.5">
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">Fully paid off</p>
-                        </div>
-                      ) : (
-                        <button onClick={() => setPayingDebt(debt)} className="w-full h-9 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 transition-colors flex items-center justify-center gap-1.5">
-                          <Wallet className="w-3.5 h-3.5" /> Log a payment
-                        </button>
-                      )}
-                    </div>
-
-                    {/* history */}
-                    <AnimatePresence>
-                      {historyId === debt.id && (debt.payments?.length ?? 0) > 0 && (
-                        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                          <div className="mt-3 pt-3 border-t border-border/40 space-y-1.5">
-                            {[...(debt.payments || [])].reverse().map((p) => (
-                              <div key={p.id} className="flex items-center justify-between text-[10px]">
-                                <span className="text-muted-foreground">{new Date(p.date).toLocaleDateString()}</span>
-                                <span className="text-foreground font-semibold">{formatCurrency(p.amount)}</span>
-                                <span className="text-muted-foreground">
-                                  {formatCurrency(p.principal)} principal · {formatCurrency(p.interest)} int
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
+                  <p className="mt-3 text-[12px] text-muted-foreground">Add income and expenses in Transactions and PennyFlow will suggest what you can afford.</p>
                 )}
-              </motion.div>
-            )
-          })}
+              </SoftCard>
 
-          {/* Add Debt Form */}
-          <AnimatePresence>
-            {showAddForm && (
-              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                <div className="p-4 rounded-[22px] bg-card border border-primary/30 space-y-2.5">
-                  <p className="text-[10px] font-bold text-primary uppercase tracking-wider">Add New Debt</p>
-                  <input
-                    type="text"
-                    value={newDebt.name}
-                    onChange={(e) => setNewDebt({ ...newDebt, name: e.target.value })}
-                    placeholder="Debt name (e.g. Visa Card, Home Loan)"
-                    className="w-full h-9 px-3 rounded-xl bg-secondary border border-border/50 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-                  />
-                  <div className="flex flex-wrap gap-1.5">
-                    {DEBT_KINDS.map(k => {
-                      const KIcon = k.icon
+              <PlanResult comparison={comparison} debtFree={debtFree} extra={extraNum} />
+              <PlanChart comparison={comparison} />
+
+              {other && other.interestSaved > 0 && (
+                <p className="rounded-2xl bg-secondary/60 p-3.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                  {other.currentIsBetter
+                    ? `${strategy === 'avalanche' ? 'Avalanche' : 'Snowball'} saves ${formatCurrency(other.interestSaved)} in interest compared with ${other.otherStrategy}.`
+                    : `${other.otherStrategy === 'avalanche' ? 'Avalanche' : 'Snowball'} would save ${formatCurrency(other.interestSaved)} in interest${other.monthsSaved ? ` and ${other.monthsSaved} month${other.monthsSaved > 1 ? 's' : ''}` : ''}.`}
+                </p>
+              )}
+
+              {comparison.plan.finished && (
+                <div>
+                  <SectionLabel>Payoff order</SectionLabel>
+                  <div className="space-y-2">
+                    {DebtService.orderDebts(active, strategy).map((d, i) => {
+                      const month = comparison.plan.payoffMonth[d.id]
+                      const date = new Date(new Date().getFullYear(), new Date().getMonth() + (month ?? 0), 1)
                       return (
-                        <button key={k.value} onClick={() => setNewDebt({ ...newDebt, kind: k.value })}
-                          className={cn('flex items-center gap-1 text-[10px] px-2.5 py-1.5 rounded-full font-semibold transition-colors',
-                            newDebt.kind === k.value ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:text-foreground')}>
-                          <KIcon className="w-3 h-3" /> {k.label}
-                        </button>
+                        <div key={d.id} className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5">
+                          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-primary/10 text-[13px] font-extrabold text-primary">{i + 1}</span>
+                          <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-bold">{d.name}</p><p className="text-[11.5px] text-muted-foreground">{formatCurrency(d.balance)} · {d.interestRate}%</p></div>
+                          <div className="text-right"><p className="text-[13px] font-bold">{date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</p><p className="text-[11px] text-muted-foreground">month {month}</p></div>
+                        </div>
                       )
                     })}
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <LabeledNumber label="Balance" value={newDebt.balance} onChange={(v) => setNewDebt({ ...newDebt, balance: v })} />
-                    <LabeledNumber label="Rate (%)" value={newDebt.interestRate} onChange={(v) => setNewDebt({ ...newDebt, interestRate: v })} />
-                    <LabeledNumber label="Min/mo" value={newDebt.minimumPayment} onChange={(v) => setNewDebt({ ...newDebt, minimumPayment: v })} />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <LabeledNumber label="Due day (1-31)" value={newDebt.dueDay} onChange={(v) => setNewDebt({ ...newDebt, dueDay: v })} />
-                    <div>
-                      <label className="text-[9px] text-muted-foreground">Pay from (optional)</label>
-                      <AccountSelect value={newDebt.accountId} onChange={(v) => setNewDebt({ ...newDebt, accountId: v })} placeholder="Account" className="h-8 text-xs" />
-                    </div>
-                  </div>
-                  <div className="flex gap-2 pt-1">
-                    <Button size="sm" onClick={handleSaveDebt} className="flex-1">
-                      <Save className="w-3.5 h-3.5" /> Save Debt
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => { setShowAddForm(false); setNewDebt(emptyInput) }}>
-                      Cancel
-                    </Button>
-                  </div>
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {!showAddForm && (
-            <button onClick={() => setShowAddForm(true)} className="w-full flex items-center justify-center gap-1.5 h-11 rounded-2xl border-2 border-dashed border-border/60 text-xs font-bold text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors">
-              <Plus className="w-4 h-4" /> Add a Debt
-            </button>
-          )}
-
-          {/* Empty state */}
-          {!hasDebts && !showAddForm && (
-            <div className="p-8 rounded-[22px] bg-secondary/20 border border-dashed border-border/50 text-center">
-              <TrendingDown className="w-8 h-8 text-muted-foreground/40 mx-auto mb-2" />
-              <p className="text-xs font-bold text-muted-foreground">No debts tracked yet</p>
-              <p className="text-[10px] text-muted-foreground mt-1">Add a debt above to build your payoff plan.</p>
-            </div>
+              )}
+            </>
           )}
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* TAB: PAYOFF PLAN                                                       */}
-      {/* ===================================================================== */}
-      {hasDebts && tab === 'plan' && (
-        <div className="space-y-5">
-          {/* Extra payment */}
-          <div className="p-4 rounded-[22px] bg-card border border-border/50 space-y-2.5">
-            <div className="flex items-center gap-2">
-              <PiggyBank className="w-4 h-4 text-primary" />
-              <label className="text-xs font-bold text-foreground">Extra monthly payment</label>
-            </div>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-muted-foreground">+</span>
-              <input
-                type="number"
-                value={extraPayment}
-                onChange={(e) => setExtraPayment(e.target.value)}
-                placeholder="0"
-                className="w-full h-11 pl-7 pr-3 rounded-xl bg-secondary border border-border/50 text-sm font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-              />
-            </div>
-            {/* quick presets */}
-            <div className="flex gap-1.5">
-              {[500, 1000, 2000, 5000].map(v => (
-                <button
-                  key={v}
-                  onClick={() => setExtraPayment(String(v))}
-                  className="flex-1 py-1.5 rounded-lg bg-secondary text-[10px] font-bold text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
-                >
-                  +{v >= 1000 ? `${v / 1000}k` : v}
-                </button>
-              ))}
-            </div>
-            <p className="text-[9px] text-muted-foreground">Paid on top of minimums each month. Higher extra = faster payoff.</p>
-          </div>
-
-          {/* Strategy */}
-          <div className="space-y-2">
-            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Payoff strategy</p>
-            <div className="grid grid-cols-2 gap-2">
-              <StrategyCard
-                active={strategy === 'avalanche'}
-                onClick={() => setStrategy('avalanche')}
-                icon={Zap}
-                title="Avalanche"
-                desc="Highest interest first. Saves the most money."
-              />
-              <StrategyCard
-                active={strategy === 'snowball'}
-                onClick={() => setStrategy('snowball')}
-                icon={Target}
-                title="Snowball"
-                desc="Smallest balance first. Quick motivating wins."
-              />
-            </div>
-          </div>
-
-          {/* Results */}
-          {payoffData ? (
-            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-              <div className="relative overflow-hidden p-5 rounded-[22px] bg-gradient-to-br from-emerald-500/15 to-emerald-500/5 border border-emerald-500/20 text-center">
-                <Flag className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
-                <p className="text-lg font-bold text-foreground">
-                  Debt-free by {payoffData.debtFreeDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {payoffData.months} months • {formatCurrency(payoffData.totalInterestPaid)} total interest
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Metric label="Total Debt" value={formatCurrency(payoffData.totalDebt)} />
-                <Metric label="Total Interest" value={formatCurrency(payoffData.totalInterestPaid)} valueClass="text-rose-500" />
-                <Metric label="Monthly Payment" value={formatCurrency(payoffData.monthlyPayment)} />
-                <Metric label="Total Paid" value={formatCurrency(payoffData.totalPaid)} />
-              </div>
-
-              {/* Payoff timeline */}
-              {payoffData.payoffOrder.length > 1 && (
-                <div className="p-4 rounded-[22px] bg-card border border-border/50">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase mb-3">Payoff Order ({strategy})</p>
-                  <div className="relative pl-6 space-y-3">
-                    {/* vertical line */}
-                    <span aria-hidden className="absolute left-[9px] top-1 bottom-1 w-px bg-border" />
-                    {payoffData.payoffOrder.map((o, i) => (
-                      <div key={o.id} className="relative flex items-center justify-between">
-                        <span aria-hidden className="absolute -left-[22px] w-[18px] h-[18px] rounded-full bg-primary/15 text-primary text-[10px] font-bold flex items-center justify-center">
-                          {i + 1}
-                        </span>
-                        <span className="text-xs text-foreground font-medium truncate">{o.name}</span>
-                        <span className="text-[10px] text-muted-foreground flex-shrink-0 ml-2">~{o.payoffMonth} mo</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Strategy comparison */}
-              {comparison && (
-                <div className="p-4 rounded-[22px] bg-secondary/40 border border-border/50">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase mb-2">Strategy Comparison</p>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <p className="text-xs font-bold text-foreground capitalize">{strategy}</p>
-                      <p className="text-[10px] text-muted-foreground">{payoffData.months} mo • {formatCurrency(payoffData.totalInterestPaid)} interest</p>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-muted-foreground/40" />
-                    <div className="text-right">
-                      <p className="text-xs font-bold text-muted-foreground capitalize">{comparison.otherStrategy}</p>
-                      <p className="text-[10px] text-muted-foreground">{comparison.otherMonths} mo • {formatCurrency(comparison.otherInterest)} interest</p>
-                    </div>
-                  </div>
-                  {comparison.interestSaved > 0 && (
-                    <p className={cn('text-[10px] font-bold mt-2.5 px-2.5 py-1.5 rounded-lg', comparison.currentIsBetter ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400')}>
-                      {comparison.currentIsBetter ? '✓ Your choice saves' : '→ Switching would save'} {formatCurrency(comparison.interestSaved)} in interest ({comparison.monthsSaved} months faster)
-                    </p>
-                  )}
-                </div>
-              )}
-            </motion.div>
-          ) : activeDebts.length === 0 ? (
-            <div className="p-5 rounded-[22px] bg-emerald-500/10 border border-emerald-500/20 text-center">
-              <Check className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
-              <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">All debts paid off. You&apos;re debt-free! 🎉</p>
-            </div>
-          ) : (
-            <div className="p-5 rounded-[22px] bg-secondary/30 border border-border/40 text-center">
-              <Calculator className="w-6 h-6 text-muted-foreground/50 mx-auto mb-2" />
-              <p className="text-xs text-muted-foreground">Fill in balance and minimum payment for your debts to see the payoff plan.</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Payment modal */}
       <AnimatePresence>
-        {payingDebt && (
-          <PaymentModal debt={payingDebt} onClose={() => setPayingDebt(null)} />
-        )}
+        {sheet?.kind === 'form' && <DebtFormSheet key={sheet.id ?? 'new'} debt={sheetDebt} onClose={() => setSheet(null)} />}
+        {sheet?.kind === 'pay' && sheetDebt && <PaySheet key={sheet.id} debt={sheetDebt} onClose={() => setSheet(null)} />}
+        {sheet?.kind === 'history' && sheetDebt && <HistorySheet key={sheet.id} debt={sheetDebt} onClose={() => setSheet(null)} />}
       </AnimatePresence>
 
       <ConfirmDialog
-        isOpen={deleteConfirm.open}
-        title="Delete Debt?"
-        message={`Remove "${deleteConfirm.name}" and its payment history? This can't be undone.`}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        variant="danger"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteConfirm({ open: false })}
+        isOpen={!!deleting}
+        title="Delete this debt?"
+        message="The debt and its payment log are removed. Payments you already made stay in Transactions, because that money really left your account."
+        confirmLabel="Delete debt"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleting(null)}
       />
     </div>
   )
 }
 
-/* ---------- small helpers ---------- */
+/* ───────────────────────────── Pieces ───────────────────────────── */
 
 function ProgressRing({ value }: { value: number }) {
-  const pct = Math.min(100, Math.max(0, value))
-  const r = 26
+  const pct = Math.max(0, Math.min(100, value))
+  const r = 30
   const c = 2 * Math.PI * r
   return (
-    <div className="relative flex-shrink-0 w-[68px] h-[68px]">
-      <svg className="w-full h-full -rotate-90" viewBox="0 0 68 68">
-        <circle cx="34" cy="34" r={r} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="6" />
-        <motion.circle
-          cx="34" cy="34" r={r} fill="none" stroke="white" strokeWidth="6" strokeLinecap="round"
-          strokeDasharray={c}
-          initial={{ strokeDashoffset: c }}
-          animate={{ strokeDashoffset: c - (c * pct) / 100 }}
-          transition={{ duration: 0.7, ease: 'easeOut' }}
-        />
+    <div className="relative h-[76px] w-[76px] flex-shrink-0" role="img" aria-label={`${Math.round(pct)} percent paid off`}>
+      <svg viewBox="0 0 76 76" className="h-full w-full -rotate-90">
+        <circle cx="38" cy="38" r={r} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="7" />
+        <circle cx="38" cy="38" r={r} fill="none" stroke="white" strokeWidth="7" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-sm font-extrabold leading-none">{Math.round(pct)}%</span>
-        <span className="text-[8px] font-semibold text-white/70 uppercase">paid</span>
-      </div>
+      <span className="absolute inset-0 flex flex-col items-center justify-center text-white"><span className="text-[16px] font-extrabold leading-none">{Math.round(pct)}%</span><span className="text-[9px] font-semibold text-white/70">paid</span></span>
     </div>
   )
 }
 
-function MiniRing({ value, paid, children }: { value: number; paid: boolean; children: React.ReactNode }) {
-  const pct = Math.min(100, Math.max(0, value))
-  const r = 18
-  const c = 2 * Math.PI * r
-  return (
-    <div className="relative flex-shrink-0 w-11 h-11">
-      <svg className="w-full h-full -rotate-90" viewBox="0 0 44 44">
-        <circle cx="22" cy="22" r={r} fill="none" className="stroke-secondary" strokeWidth="3" />
-        <circle
-          cx="22" cy="22" r={r} fill="none" strokeWidth="3" strokeLinecap="round"
-          className={paid ? 'stroke-emerald-500' : 'stroke-primary'}
-          strokeDasharray={c}
-          strokeDashoffset={c - (c * pct) / 100}
-        />
-      </svg>
-      <div className={cn('absolute inset-0 flex items-center justify-center rounded-full m-[6px]', paid ? 'bg-emerald-500/10' : 'bg-rose-500/10')}>
-        {children}
-      </div>
-    </div>
-  )
-}
+function DebtCard({
+  debt, priority, onPay, onHistory, onEdit, onDelete,
+}: {
+  debt: PlannerDebt
+  priority: boolean
+  onPay: () => void
+  onHistory: () => void
+  onEdit: () => void
+  onDelete: () => void
+}) {
+    const paid = debt.balance <= 0
+  const original = debt.originalBalance || debt.balance
+  const pct = original > 0 ? Math.min(100, ((original - debt.balance) / original) * 100) : 0
+  const due = paid ? null : daysToDue(debt.dueDay)
+  const card = debt.source === 'card'
+  const hasHistory = (debt.payments?.length ?? 0) > 0
 
-function HeroStat({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
   return (
-    <div className="rounded-2xl bg-white/10 backdrop-blur-sm px-3 py-2.5">
-      <Icon className="w-3.5 h-3.5 text-white/70 mb-1" />
-      <p className="text-[9px] font-semibold uppercase tracking-wide text-white/60 leading-none">{label}</p>
-      <p className="text-sm font-bold mt-1 leading-none">{value}</p>
-    </div>
-  )
-}
-
-function StrategyCard({ active, onClick, icon: Icon, title, desc }: { active: boolean; onClick: () => void; icon: React.ElementType; title: string; desc: string }) {
-  return (
-    <button
-      onClick={onClick}
-      className={cn(
-        'text-left p-3.5 rounded-[18px] border transition-all',
-        active ? 'bg-primary/10 border-primary/40 shadow-sm' : 'bg-card border-border/50 hover:border-primary/20'
-      )}
-    >
-      <div className="flex items-center gap-1.5">
-        <span className={cn('w-7 h-7 rounded-lg flex items-center justify-center', active ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground')}>
-          <Icon className="w-3.5 h-3.5" />
+    <SoftCard className={cn('p-4', paid && 'opacity-75')}>
+      <div className="flex items-start gap-3">
+        <span className={cn('flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl', paid ? 'bg-emerald-500/10 text-emerald-600' : 'bg-primary/10 text-primary')}>
+          {paid ? <CheckCircle2 className="h-6 w-6" /> : React.createElement(kindIcon(debt.kind), { className: 'h-6 w-6' })}
         </span>
-        <span className={cn('text-xs font-bold', active ? 'text-foreground' : 'text-muted-foreground')}>{title}</span>
-        {active && <Check className="w-3.5 h-3.5 text-primary ml-auto" />}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[16px] font-bold text-foreground">{debt.name}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            {priority && <StatusChip tone="good">Pay first</StatusChip>}
+            {paid ? <StatusChip tone="good">Paid off</StatusChip> : <StatusChip tone="neutral">{debt.interestRate}% APR{debt.estimated ? ' (est.)' : ''}</StatusChip>}
+            {card && <StatusChip tone="neutral">From Accounts</StatusChip>}
+            {due !== null && <StatusChip tone={due <= 3 ? 'bad' : due <= 7 ? 'warn' : 'neutral'}>{due === 0 ? 'Due today' : `Due in ${due} ${due === 1 ? 'day' : 'days'}`}</StatusChip>}
+            {debt.reminderPlanId && <BellRing className="h-3.5 w-3.5 text-primary" aria-label="Monthly reminder on" />}
+          </div>
+        </div>
+        <div className="flex flex-shrink-0 items-center">
+          <button onClick={onEdit} aria-label={`Edit ${debt.name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground active:bg-secondary"><Pencil className="h-4 w-4" /></button>
+          {!card && <button onClick={onDelete} aria-label={`Delete ${debt.name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground active:bg-secondary"><Trash2 className="h-4 w-4" /></button>}
+        </div>
       </div>
-      <p className="text-[10px] text-muted-foreground mt-2 leading-snug">{desc}</p>
-    </button>
-  )
-}
 
-function IconBtn({ onClick, label, danger, children }: { onClick: () => void; label: string; danger?: boolean; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-label={label}
-      className={cn(
-        'h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground transition-colors',
-        danger ? 'hover:text-destructive hover:bg-destructive/10' : 'hover:text-foreground hover:bg-secondary'
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{paid ? 'Cleared' : 'Remaining'}</p>
+          <Amount value={paid ? original : debt.balance} size="hero" className="mt-0.5 block text-foreground" />
+        </div>
+        {!paid && <div className="pb-1 text-right"><p className="text-[11px] text-muted-foreground">Minimum</p><Amount value={debt.minimumPayment} size="md" /></div>}
+      </div>
+
+      {!card && original > 0 && (
+        <div className="mt-3">
+          <div className="mb-1.5 flex justify-between text-[12px] text-muted-foreground"><span>{formatCurrency(Math.max(0, original - debt.balance))} paid</span><span className="font-bold text-emerald-600">{Math.round(pct)}%</span></div>
+          <div className="h-2 overflow-hidden rounded-full bg-secondary"><div className={cn('h-full rounded-full', paid ? 'bg-emerald-500' : 'bg-gradient-to-r from-[#6d5efc] to-[#a78bfa]')} style={{ width: `${pct}%` }} /></div>
+        </div>
       )}
-    >
-      {children}
-    </button>
+
+      <div className="mt-3 flex gap-2">
+        {!paid && <ActionPill tone="primary" onClick={onPay}><Wallet className="h-3.5 w-3.5" />{card ? 'Pay bill' : 'Log payment'}</ActionPill>}
+        {!card && hasHistory && <ActionPill onClick={onHistory}><History className="h-3.5 w-3.5" />History</ActionPill>}
+      </div>
+    </SoftCard>
   )
 }
 
-function LabeledNumber({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+function PlanResult({ comparison, debtFree, extra }: { comparison: ReturnType<typeof comparePlan>; debtFree: Date | null; extra: number }) {
+  const { plan, minimumOnly, interestSaved, monthsSaved } = comparison
+  const years = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}y ${months % 12}m` : `${months} months`)
   return (
-    <div>
-      <label className="text-[9px] text-muted-foreground">{label}</label>
-      <input
-        type="number"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="0"
-        className="w-full h-8 px-2 rounded-lg bg-secondary border border-border/50 text-xs font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-      />
+    <div className="hero-gradient overflow-hidden rounded-[24px] p-5 text-white">
+      {plan.finished ? (
+        <>
+          <p className="text-[11px] font-semibold text-white/70">You will be debt-free in</p>
+          <p className="mt-0.5 text-[30px] font-extrabold leading-tight">{debtFree?.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</p>
+          <p className="text-[13px] text-white/80">{years(plan.months)} · {formatCurrency(plan.totalInterest)} total interest</p>
+          <div className="mt-4 rounded-2xl bg-white/15 p-3.5 text-[12.5px] leading-relaxed backdrop-blur">
+            {!minimumOnly.finished
+              ? 'Paying only the minimums would never clear these debts. Your plan does.'
+              : extra > 0 && interestSaved !== null && monthsSaved !== null
+                ? `Versus minimums only, you save ${formatCurrency(interestSaved)} in interest and finish ${monthsSaved} month${monthsSaved === 1 ? '' : 's'} sooner.`
+                : `Minimums alone take ${years(minimumOnly.months)}. Add an extra amount above to see how much faster you can finish.`}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-[15px] font-bold">This plan does not clear your debts</p>
+          <p className="mt-1 text-[13px] text-white/80">Your payments are lower than the interest being added. Increase the extra amount or the minimum payments.</p>
+        </>
+      )}
     </div>
   )
 }
 
-function Metric({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
+function PlanChart({ comparison }: { comparison: ReturnType<typeof comparePlan> }) {
+  const { plan, minimumOnly } = comparison
+  const horizon = Math.min(plan.finished ? plan.months + 6 : 60, 120, Math.max(plan.series.length - 1, minimumOnly.series.length - 1))
+  const step = Math.max(1, Math.ceil(horizon / 48))
+  const data = []
+  for (let m = 0; m <= horizon; m += step) {
+    data.push({
+      month: m,
+      plan: plan.series[m] ?? 0,
+      minimum: minimumOnly.series[m] ?? minimumOnly.series.at(-1) ?? 0,
+    })
+  }
   return (
-    <div className="p-3.5 rounded-[18px] bg-card border border-border/50">
-      <p className="text-[9px] text-muted-foreground font-bold uppercase">{label}</p>
-      <p className={cn('text-base font-bold mt-0.5', valueClass || 'text-foreground')}>{value}</p>
-    </div>
+    <SoftCard className="p-4">
+      <div className="mb-2 flex items-center justify-between">
+        <SectionLabel>Balance over time</SectionLabel>
+        <div className="flex items-center gap-3 text-[11px] font-semibold text-muted-foreground">
+          <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-[#6d5efc]" />Your plan</span>
+          <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-[#f87171]" />Minimums</span>
+        </div>
+      </div>
+      <div className="h-[190px]" role="img" aria-label="Chart of remaining debt over time for your plan and for minimum payments only">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id="debtPlan" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6d5efc" stopOpacity={0.35} /><stop offset="100%" stopColor="#6d5efc" stopOpacity={0.02} /></linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="month" tickFormatter={m => `${m}m`} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} />
+            <YAxis tickFormatter={v => compactAmount(v)} width={52} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} />
+            <Tooltip formatter={(v: number, name) => [formatCurrency(v), name === 'plan' ? 'Your plan' : 'Minimums only']} labelFormatter={m => `Month ${m}`} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)', background: 'var(--card)' }} />
+            <Area type="monotone" dataKey="minimum" stroke="#f87171" strokeWidth={2} strokeDasharray="5 4" fill="none" isAnimationActive={false} />
+            <Area type="monotone" dataKey="plan" stroke="#6d5efc" strokeWidth={2.5} fill="url(#debtPlan)" isAnimationActive={false} />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </SoftCard>
   )
 }
 
-function PaymentModal({ debt, onClose }: { debt: DebtRecord; onClose: () => void }) {
+/* ───────────────────────── Add / edit a debt ───────────────────────── */
+
+function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => void }) {
   const { showToast } = useToast()
-  const [amount, setAmount] = useState(debt.minimumPayment ? debt.minimumPayment.toString() : '')
-  const [accountId, setAccountId] = useState(debt.accountId || '')
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0])
-  const [saving, setSaving] = useState(false)
+  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
+  const card = debt?.source === 'card'
+  const [name, setName] = useState(debt?.name ?? '')
+  const [kind, setKind] = useState<DebtKind>(debt?.kind ?? 'personal_loan')
+  const [balance, setBalance] = useState(debt ? String(debt.balance) : '')
+  const [rate, setRate] = useState(debt ? String(debt.interestRate) : '')
+  const [minimum, setMinimum] = useState(debt ? String(debt.minimumPayment) : '')
+  const [dueDay, setDueDay] = useState(debt?.dueDay ? String(debt.dueDay) : '')
+  const [accountId, setAccountId] = useState(debt?.accountId ?? '')
+  const [reminder, setReminder] = useState(Boolean(debt?.reminderPlanId))
+  const [busy, setBusy] = useState(false)
 
-  const interestPreview = DebtService.monthlyInterest(debt.balance, debt.interestRate)
+  const bal = parseFloat(balance) || 0
+  const rateNum = parseFloat(rate)
+  const min = parseFloat(minimum) || 0
+  const due = parseInt(dueDay, 10)
+  const problem = card ? (!(rateNum >= 0 && rateNum <= 100) ? 'Enter the card interest rate.' : null)
+    : !name.trim() ? 'Name this debt.' : !(bal > 0) ? 'Enter the balance you owe.' : !(min > 0) ? 'Enter the minimum monthly payment.'
+    : isNaN(rateNum) || rateNum < 0 || rateNum > 100 ? 'Enter the interest rate (0 if none).' : null
 
-  const handlePay = async () => {
-    const amt = parseFloat(amount)
-    if (!amt || amt <= 0) { showToast('Enter a valid amount'); return }
-    setSaving(true)
+  const save = async () => {
+    if (problem) { showToast(problem, 'error'); return }
+    setBusy(true)
     try {
-      await DebtService.logPayment(debt.id, amt, { accountId: accountId || undefined, date })
-      showToast(`Logged ${formatCurrency(amt)} payment on ${debt.name}`, 'success')
+      if (card && debt?.cardAccountId) {
+        await DebtPlanService.setCardApr(debt.cardAccountId, rateNum)
+      } else if (debt) {
+        await db.debts.update(debt.id, {
+          name: name.trim(), kind, balance: bal, interestRate: rateNum, minimumPayment: min,
+          dueDay: isNaN(due) ? undefined : Math.min(31, Math.max(1, due)), accountId: accountId || undefined,
+          status: bal > 0 ? 'active' : 'paid',
+        })
+        const fresh = (await db.debts.get(debt.id))!
+        if (reminder && !fresh.reminderPlanId) await DebtPlanService.enableReminder(fresh, accounts[0]?.id)
+        if (!reminder && fresh.reminderPlanId) await DebtPlanService.disableReminder(fresh)
+      } else {
+        const id = await DebtService.create({
+          name, kind, balance: bal, interestRate: rateNum, minimumPayment: min,
+          dueDay: isNaN(due) ? undefined : Math.min(31, Math.max(1, due)), accountId: accountId || undefined,
+        })
+        if (reminder) await DebtPlanService.enableReminder((await db.debts.get(id))!, accounts[0]?.id)
+      }
+      showToast('Saved', 'success')
       onClose()
-    } catch {
-      showToast('Could not log payment')
-      setSaving(false)
+    } catch (error) {
+      showToast(errorText(error, 'Could not save'), 'error')
+      setBusy(false)
     }
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-card border border-border/60 rounded-3xl p-5 shadow-2xl space-y-4"
-      >
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-foreground">Log payment</h3>
-            <p className="text-[11px] text-muted-foreground">{debt.name} • {formatCurrency(debt.balance)} left</p>
+    <BottomSheet title={debt ? (card ? 'Card interest rate' : 'Edit debt') : 'Add a debt'} subtitle={debt?.name ?? 'Loans, cards and anything you owe'} onClose={onClose} tall
+      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!!problem}>{debt ? 'Save changes' : 'Add debt'}</PrimaryButton>}>
+      <div className="space-y-5 pt-1">
+        {card ? (
+          <>
+            <div className="rounded-2xl bg-secondary/60 p-4"><p className="text-[12px] text-muted-foreground">Amount due, from your Accounts</p><Amount value={debt!.balance} size="lg" /></div>
+            <Field label="Annual interest rate (%)" hint={`Used to estimate payoff. Not set yet, so ${DEFAULT_CARD_APR}% is assumed. Check your card statement.`}>
+              <input value={rate} inputMode="decimal" onChange={e => setRate(e.target.value.replace(/[^0-9.]/g, ''))} placeholder={String(DEFAULT_CARD_APR)} className={textInputClass} />
+            </Field>
+          </>
+        ) : (
+          <>
+            <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Car loan" maxLength={50} className={textInputClass} /></Field>
+            <Field label="Type">
+              <div className="flex flex-wrap gap-2">
+                {KINDS.map(k => (
+                  <button key={k.value} type="button" onClick={() => setKind(k.value)} className={cn('inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold', kind === k.value ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground')}>
+                    <k.icon className="h-3.5 w-3.5" />{k.label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            {kind === 'credit_card' && <p className="rounded-2xl bg-primary/5 p-3 text-[12.5px] leading-snug text-foreground/80">Tip: add your card under Accounts and its dues appear here automatically. Use this entry only for a card you do not track as an account.</p>}
+            <Field label="Balance you owe"><AmountInput value={balance} onChange={setBalance} placeholder="0" className="h-14 text-[24px] font-bold" /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Rate (% a year)"><input value={rate} inputMode="decimal" onChange={e => setRate(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" className={textInputClass} /></Field>
+              <Field label="Due day (1-31)"><input value={dueDay} inputMode="numeric" onChange={e => setDueDay(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="Optional" className={textInputClass} /></Field>
+            </div>
+            <Field label="Minimum payment each month"><AmountInput value={minimum} onChange={setMinimum} placeholder="0" /></Field>
+            <Field label="Usually paid from" hint="Pre-selects this account when you log a payment.">
+              <AccountSelect value={accountId} onChange={setAccountId} placeholder="Optional" />
+            </Field>
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border border-border p-3.5">
+              <input type="checkbox" checked={reminder} onChange={e => setReminder(e.target.checked)} className="mt-0.5 h-5 w-5 accent-primary" />
+              <span className="text-[13.5px] leading-snug"><strong>Remind me every month</strong><br /><span className="text-muted-foreground">Adds a reminder to Planned Payments. You still log the payment here so interest and balance stay right.{!dueDay && ' Needs a due day.'}</span></span>
+            </label>
+          </>
+        )}
+      </div>
+    </BottomSheet>
+  )
+}
+
+/* ───────────────────────────── Log a payment ───────────────────────────── */
+
+function PaySheet({ debt, onClose }: { debt: PlannerDebt; onClose: () => void }) {
+  const { showToast } = useToast()
+  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
+  const card = debt.source === 'card'
+  const payFrom = accounts.filter(a => a.type !== 'card')
+  const [amount, setAmount] = useState('')
+  const [date, setDate] = useState(localDateKey())
+  const [note, setNote] = useState('')
+  const [record, setRecord] = useState(true)
+  const [accountId, setAccountId] = useState(debt.accountId && payFrom.some(a => a.id === debt.accountId) ? debt.accountId : '')
+  const [busy, setBusy] = useState(false)
+
+  const value = parseFloat(amount) || 0
+  const acct = accountId || payFrom[0]?.id || ''
+  const source = payFrom.find(a => a.id === acct)
+  const willRecord = card || (record && payFrom.length > 0 && !!acct)
+  const split = !card && value > 0 ? DebtService.paymentSplit(debt, value, date) : null
+  const applied = split ? split.pay : Math.min(value, debt.balance)
+  const remaining = split ? split.newBalance : Math.max(0, debt.balance - applied)
+
+  const save = async () => {
+    if (!(value > 0)) { showToast('Enter a payment amount', 'error'); return }
+    if (card && value > debt.balance + 0.004) { showToast('Payment cannot be more than the amount due', 'error'); return }
+    if (willRecord && !acct) { showToast('Choose the account you paid from', 'error'); return }
+    setBusy(true)
+    try {
+      if (card) await DebtPlanService.payCard(debt.cardAccountId!, acct, value)
+      else await DebtService.logPayment(debt.id, value, { accountId: willRecord ? acct : undefined, date, note: note.trim() || undefined })
+      showToast(`Payment of ${formatCurrency(applied)} recorded`, 'success')
+      onClose()
+    } catch (error) {
+      showToast(errorText(error, 'Could not record the payment'), 'error')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <BottomSheet title={card ? 'Pay card bill' : 'Log a payment'} subtitle={debt.name} onClose={onClose} tall
+      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!(value > 0)}>{card ? 'Pay bill' : 'Record payment'}</PrimaryButton>}>
+      <div className="space-y-5 pt-1">
+        <div className="rounded-2xl bg-secondary/60 p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{card ? 'Amount due' : 'Remaining'}</p>
+          <Amount value={debt.balance} size="hero" className="mt-0.5 block" />
+        </div>
+        <Field label="Amount paid">
+          <AmountInput value={amount} onChange={setAmount} placeholder="0" className="h-14 text-[24px] font-bold" />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setAmount(String(Math.min(debt.minimumPayment, debt.balance)))} className="h-9 rounded-full bg-primary/10 px-3.5 text-[13px] font-semibold text-primary">Minimum {formatCurrency(Math.min(debt.minimumPayment, debt.balance))}</button>
+            <button type="button" onClick={() => setAmount(String(debt.balance))} className="h-9 rounded-full bg-emerald-500/10 px-3.5 text-[13px] font-semibold text-emerald-600">Pay in full</button>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-secondary"><X className="w-4 h-4 text-muted-foreground" /></button>
-        </div>
+        </Field>
+        {!card && <Field label="Date"><DatePicker value={date} onChange={setDate} /></Field>}
+        {!card && payFrom.length > 0 && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[14px] font-medium"><input type="checkbox" checked={record} onChange={e => setRecord(e.target.checked)} className="h-5 w-5 accent-primary" />Record this in my accounts</label>
+        )}
+        {(card || (record && payFrom.length > 0)) && (
+          <Field label="Paid from"><AccountSelect value={acct} onChange={setAccountId} placeholder="Choose account" /></Field>
+        )}
+        {!card && <Field label="Note"><input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional" maxLength={80} className={textInputClass} /></Field>}
 
-        <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">Amount</label>
-          <input
-            type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0"
-            className="mt-1.5 w-full h-11 px-3 rounded-xl bg-secondary border border-border/50 text-sm font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-          />
-          {interestPreview > 0.5 && (
-            <p className="text-[10px] text-muted-foreground mt-1">
-              ~{formatCurrency(interestPreview)} of this month&apos;s payment goes to interest; the rest reduces the balance.
-            </p>
-          )}
-        </div>
+        {value > 0 && (
+          <div className="rounded-2xl border border-primary/15 bg-primary/5 p-3.5">
+            <p className="mb-2 text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">When you save, this updates</p>
+            <ul className="space-y-2 text-[12.5px]">
+              {split && <Line label="Split" value={`${formatCurrency(split.principalPortion)} reduces the debt · ${formatCurrency(split.interestPortion)} is interest`} />}
+              <Line label={debt.name} value={`${formatCurrency(remaining)} left${remaining === 0 ? ', fully paid off' : ''}`} />
+              {willRecord && source && <Line label={source.name} value={`Balance -${formatCurrency(applied)}`} />}
+              {willRecord && <Line label="Transactions" value={card ? 'Card payment (a transfer, not new spending)' : `Debt Payment · ${formatCurrency(applied)}`} />}
+              {!card && debt.lendingId && <Line label="Lending" value="The linked borrowed record is updated too" />}
+            </ul>
+          </div>
+        )}
+      </div>
+    </BottomSheet>
+  )
+}
 
-        <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">Pay from account</label>
-          <AccountSelect value={accountId} onChange={setAccountId} placeholder="Counter only (no account)" className="mt-1.5" />
-          <p className="text-[10px] text-muted-foreground mt-1">Pick an account to move real money and record it in your ledger.</p>
-        </div>
+function Line({ label, value }: { label: string; value: string }) {
+  return (
+    <li className="flex items-start gap-2 leading-snug">
+      <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" />
+      <span><span className="font-semibold text-foreground">{label}</span><span className="text-muted-foreground"> · {value}</span></span>
+    </li>
+  )
+}
 
-        <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">Date</label>
-          <input
-            type="date" value={date} onChange={(e) => setDate(e.target.value)}
-            className="mt-1.5 w-full h-11 px-3 rounded-xl bg-secondary border border-border/50 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary/60"
-          />
-        </div>
+/* ─────────────────────────────── History ─────────────────────────────── */
 
-        <div className="flex gap-2 pt-1">
-          <Button onClick={handlePay} disabled={saving} className="flex-1">
-            {saving ? 'Saving...' : 'Log payment'}
-          </Button>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        </div>
-      </motion.div>
-    </motion.div>
+function HistorySheet({ debt, onClose }: { debt: PlannerDebt; onClose: () => void }) {
+  const { showToast } = useToast()
+  const [removing, setRemoving] = useState<string | null>(null)
+  const payments = [...(debt.payments ?? [])].reverse()
+  const totalInterest = payments.reduce((s, p) => s + p.interest, 0)
+
+  const confirm = async () => {
+    const id = removing
+    setRemoving(null)
+    if (!id) return
+    try {
+      await DebtService.removePayment(debt.id, id)
+      showToast('Payment removed. Your balance and account were restored.', 'success')
+    } catch (error) {
+      showToast(errorText(error, 'Could not remove the payment'), 'error')
+    }
+  }
+
+  return (
+    <BottomSheet title="Payment history" subtitle={debt.name} onClose={onClose} tall>
+      <div className="grid grid-cols-2 gap-3 pt-1">
+        <div className="rounded-2xl bg-secondary/60 p-3.5"><p className="text-[11px] text-muted-foreground">Paid so far</p><Amount value={payments.reduce((s, p) => s + p.amount, 0)} size="lg" /></div>
+        <div className="rounded-2xl bg-secondary/60 p-3.5"><p className="text-[11px] text-muted-foreground">Of which interest</p><Amount value={totalInterest} size="lg" className="text-negative" /></div>
+      </div>
+      <div className="mt-4 space-y-2">
+        {payments.length === 0 && <p className="py-8 text-center text-[13px] text-muted-foreground">No payments logged yet.</p>}
+        {payments.map(p => (
+          <div key={p.id} className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-bold">{formatCurrency(p.amount)}</p>
+              <p className="text-[11.5px] text-muted-foreground">{fmtDate(p.date)} · {formatCurrency(p.principal)} principal · {formatCurrency(p.interest)} interest{p.note ? ` · ${p.note}` : ''}</p>
+              {p.transactionId && <p className="text-[11px] text-muted-foreground">In Transactions</p>}
+            </div>
+            <button onClick={() => setRemoving(p.id)} aria-label="Remove this payment" className="flex h-9 items-center gap-1 rounded-full bg-secondary px-3 text-[11.5px] font-bold text-muted-foreground"><RotateCcw className="h-3 w-3" />Undo</button>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        isOpen={!!removing}
+        title="Undo this payment?"
+        message="The balance goes back up and the account balance and transaction are reversed. If this debt came from Lending, that record is restored too."
+        confirmLabel="Undo payment"
+        onConfirm={() => void confirm()}
+        onCancel={() => setRemoving(null)}
+      />
+    </BottomSheet>
   )
 }

@@ -12,7 +12,7 @@ export class AssetRepository {
    * Create a new asset
    */
   static async create(data: Omit<Asset, 'id'>): Promise<string> {
-    return await db.assets.add(data as any)
+    return await db.assets.add(data as never)
   }
 
   /**

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect, useMemo } from 'react'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import { cn } from '@/lib/utils'
@@ -166,24 +167,17 @@ export function CategorySelect({ type, value, onChange, placeholder, className, 
             <div className="flex items-center justify-between px-3 pt-3 pb-2">
               <span className="text-[13px] font-bold text-foreground">Select Category</span>
               <div className="flex items-center gap-2">
-                <div className="flex gap-0.5 p-0.5 rounded-full bg-secondary/80">
-                  <button
-                    type="button"
-                    onClick={() => setLayout('grid')}
-                    className={cn('p-1.5 rounded-full transition-colors', layout === 'grid' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground')}
-                    aria-label="Grid view"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLayout('list')}
-                    className={cn('p-1.5 rounded-full transition-colors', layout === 'list' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground')}
-                    aria-label="List view"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <SegmentedControl
+                  size="sm"
+                  fill={false}
+                  ariaLabel="Category layout"
+                  value={layout}
+                  onChange={setLayout}
+                  options={[
+                    { value: 'grid', label: <LayoutGrid className="w-3.5 h-3.5" aria-label="Grid view" /> },
+                    { value: 'list', label: <List className="w-3.5 h-3.5" aria-label="List view" /> },
+                  ]}
+                />
                 <button
                   type="button"
                   onClick={() => { setManagerOpen(true); setIsOpen(false) }}

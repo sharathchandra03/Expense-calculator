@@ -1,5 +1,6 @@
 'use client'
 
+import { csvRow } from '@/lib/csv'
 import React, { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CalendarDays, Check, Download, FileSpreadsheet, FileText, Loader2, X } from 'lucide-react'
@@ -121,11 +122,7 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
 
       if (format === 'csv') {
         const headers = Object.keys(records[0])
-        const esc = (v: unknown) => {
-          const str = String(v ?? '')
-          return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
-        }
-        const csv = [headers.join(','), ...records.map(r => headers.map(h => esc(r[h as keyof typeof r])).join(','))].join('\r\n')
+        const csv = [headers.join(','), ...records.map(r => csvRow(headers.map(h => r[h as keyof typeof r])))].join('\r\n')
         // BOM so Excel opens ₹ and other symbols correctly.
         const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' })
         const url = URL.createObjectURL(blob)

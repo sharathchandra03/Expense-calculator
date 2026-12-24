@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import type { Transaction } from '@/db/schema'
+import { accountingKind, summarizeCashFlow } from './LedgerAccountingService'
+
+const tx = (patch: Partial<Transaction>): Transaction => ({
+  id: Math.random().toString(36), date: '2026-12-01', type: 'expense', category: 'Food',
+  amount: 100, accountId: 'a', description: '', isRecurring: false, ...patch,
+})
+
+describe('cash-flow accounting', () => {
+  it('ignores own-account transfers on both legs', () => {
+    const flow = summarizeCashFlow([
+      tx({ type: 'expense', category: 'Transfer', amount: 10_000 }),
+      tx({ type: 'income', category: 'Transfer', amount: 10_000 }),
+      tx({ type: 'income', category: 'Salary', amount: 50_000 }),
+      tx({ type: 'expense', category: 'Food', amount: 2_000 }),
+    ])
+    expect(flow).toMatchObject({ income: 50_000, expenses: 2_000, net: 48_000 })
+  })
+
+  it('does not count lending, goals or investments as spending or income', () => {
+    const flow = summarizeCashFlow([
+      tx({ category: 'Lending', amount: 5_000 }),
+      tx({ type: 'income', category: 'Lending', amount: 5_000 }),
+      tx({ category: 'Savings', amount: 1_000 }),
+      tx({ category: 'Investments', amount: 3_000 }),
+      tx({ type: 'income', category: 'Borrowing', amount: 7_000 }),
+    ])
+    expect(flow.income).toBe(0)
+    expect(flow.expenses).toBe(0)
+  })
+
+  it('counts only the interest portion of a debt payment as cost', () => {
+    const flow = summarizeCashFlow([
+      tx({ category: 'Debt Payment', amount: 1_000, accounting: 'debt_principal', principalAmount: 900, interestAmount: 100 }),
+    ])
+    expect(flow.expenses).toBe(100)
+  })
+
+  it('lets a refund reduce spending but never below zero', () => {
+    const flow = summarizeCashFlow([
+      tx({ amount: 500 }),
+      tx({ type: 'income', category: 'Refund', amount: 800 }),
+    ])
+    expect(flow.expenses).toBe(0)
+  })
+
+  it('prefers a persisted classification over the category', () => {
+    expect(accountingKind(tx({ category: 'Food', accounting: 'investment' }))).toBe('investment')
+    expect(accountingKind(tx({ category: 'Transfer' }))).toBe('transfer_own')
+  })
+})

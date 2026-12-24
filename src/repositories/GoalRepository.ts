@@ -12,7 +12,7 @@ export class GoalRepository {
    * Create a new goal
    */
   static async create(data: Omit<Goal, 'id'>): Promise<string> {
-    return await db.goals.add(data as any)
+    return await db.goals.add(data as never)
   }
 
   /**

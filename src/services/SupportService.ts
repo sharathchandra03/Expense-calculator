@@ -54,7 +54,7 @@ export function collectDiagnostics(): SupportTicketDiagnostics {
                 document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 
   return {
-    appVersion: '1.0.0',
+    appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
     platform,
     deviceType,
     os: os.name,
@@ -65,7 +65,6 @@ export function collectDiagnostics(): SupportTicketDiagnostics {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     timestamp: new Date().toISOString(),
     internetStatus: navigator.onLine ? 'online' : 'offline',
-    userId: getUserId(),
     sessionId: getSessionId(),
   }
 }
@@ -222,72 +221,38 @@ function dataUrlToBlob(dataUrl: string): Blob {
 export async function pushTicketToSupabase(ticket: SupportTicket): Promise<boolean> {
   if (!isSupabaseConfigured) return false
 
-  // Resolve the current auth user (if signed in) so we can attribute the ticket.
-  const { data: { user } } = await supabase.auth.getUser()
-  const userId = user?.id ?? null
-  const userEmail = user?.email ?? ticket.diagnostics.userId ?? null
+  // The server validates the ticket, rate-limits it, stores attachments and
+  // attributes it to the signed-in account (if any) from the verified token.
+  const { data: { session } } = await supabase.auth.getSession()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`
 
-  // Namespace uploads by uploader (user id or guest id) so RLS/ownership works
-  // and the operator can see who sent what.
-  const owner = userId ?? ticket.guestId ?? 'guest'
-
-  // 1. Upload attachments to Storage, collecting public-less references.
-  const uploadedAttachments: Array<{ name: string; type: string; size: number; path: string; url: string | null }> = []
-
-  for (const att of ticket.attachments || []) {
-    if (!att.data) continue
-    try {
-      const blob = dataUrlToBlob(att.data)
-      const safeName = att.name.replace(/[^a-zA-Z0-9._-]/g, '_')
-      const path = `${owner}/${ticket.id}/${att.id}-${safeName}`
-      const { error: uploadErr } = await supabase.storage
-        .from(SUPPORT_BUCKET)
-        .upload(path, blob, { contentType: att.type, upsert: true })
-      if (uploadErr) throw uploadErr
-
-      // Signed URL so the operator can view it (valid ~7 days); store path too.
-      const { data: signed } = await supabase.storage
-        .from(SUPPORT_BUCKET)
-        .createSignedUrl(path, 60 * 60 * 24 * 7)
-
-      uploadedAttachments.push({
-        name: att.name,
-        type: att.type,
-        size: att.size,
-        path,
-        url: signed?.signedUrl ?? null,
-      })
-    } catch (err) {
-      // A single attachment failure shouldn't lose the whole ticket — record a
-      // marker and continue so text content still reaches the operator.
-      uploadedAttachments.push({ name: att.name, type: att.type, size: att.size, path: '', url: null })
-    }
-  }
-
-  // 2. Insert the ticket row.
-  const row = {
-    id: ticket.id,
-    user_id: userId,
-    user_email: userEmail,
-    guest_id: userId ? null : (ticket.guestId ?? ticket.diagnostics.sessionId),
-    category: ticket.category,
-    subject: ticket.subject,
-    description: ticket.description,
-    steps_to_reproduce: ticket.stepsToReproduce ?? null,
-    expected_behaviour: ticket.expectedBehaviour ?? null,
-    actual_behaviour: ticket.actualBehaviour ?? null,
-    problem_to_solve: ticket.problemToSolve ?? null,
-    suggestion: ticket.suggestion ?? null,
-    rating: ticket.rating ?? null,
-    attachments: uploadedAttachments,
-    diagnostics: ticket.diagnostics,
-    priority: ticket.priority,
-    status: ticket.status,
-  }
-
-  const { error: insertErr } = await supabase.from('support_tickets').upsert(row, { onConflict: 'id' })
-  if (insertErr) throw insertErr
-
+  const { userId: _omitIdentity, ...diagnostics } = ticket.diagnostics
+  void _omitIdentity
+  const response = await fetch('/api/support', {
+    method: 'POST',
+    headers,
+    cache: 'no-store',
+    body: JSON.stringify({
+      id: ticket.id,
+      guestId: session?.user ? undefined : (ticket.guestId ?? ticket.diagnostics.sessionId),
+      category: ticket.category,
+      subject: ticket.subject,
+      description: ticket.description || undefined,
+      stepsToReproduce: ticket.stepsToReproduce || undefined,
+      expectedBehaviour: ticket.expectedBehaviour || undefined,
+      actualBehaviour: ticket.actualBehaviour || undefined,
+      problemToSolve: ticket.problemToSolve || undefined,
+      suggestion: ticket.suggestion || undefined,
+      rating: ticket.rating || undefined,
+      priority: ticket.priority,
+      diagnostics,
+      attachments: (ticket.attachments || [])
+        .filter(att => att.data)
+        .map(att => ({ id: att.id, name: att.name, type: att.type, data: att.data })),
+    }),
+  })
+  if (!response.ok) throw new Error(`Support request failed (${response.status})`)
   return true
 }
 
@@ -367,8 +332,8 @@ export async function getTicketById(id: string): Promise<SupportTicket | undefin
 // ATTACHMENT UTILITIES
 // ============================================================================
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/webm']
+const MAX_FILE_SIZE = 2 * 1024 * 1024 // 2MB
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
 export interface AttachmentValidationResult {
   valid: boolean
@@ -380,10 +345,10 @@ export interface AttachmentValidationResult {
  */
 export function validateAttachment(file: File): AttachmentValidationResult {
   if (file.size > MAX_FILE_SIZE) {
-    return { valid: false, error: `File too large. Maximum size is 5MB (got ${(file.size / 1024 / 1024).toFixed(1)}MB)` }
+    return { valid: false, error: `File too large. Maximum size is 2MB (got ${(file.size / 1024 / 1024).toFixed(1)}MB)` }
   }
   if (!ALLOWED_TYPES.includes(file.type)) {
-    return { valid: false, error: `Unsupported file type: ${file.type}. Allowed: images and videos.` }
+    return { valid: false, error: `Unsupported file type: ${file.type}. Allowed: JPEG, PNG, GIF or WebP images.` }
   }
   return { valid: true }
 }

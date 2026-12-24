@@ -177,7 +177,7 @@ export function AboutApp() {
           </div>
         </div>
         <p className="text-[12px] text-muted-foreground leading-relaxed">
-          Every line of code, every interface, every button, and every user interaction in PennyFlow was crafted from scratch. It's a product built with precision, attention to detail, and the belief that personal finance software should be private, fast, and beautifully simple.
+          Every line of code, every interface, every button, and every user interaction in PennyFlow was crafted from scratch. It&apos;s a product built with precision, attention to detail, and the belief that personal finance software should be private, fast, and beautifully simple.
         </p>
         <div className="flex items-center gap-2 pt-1">
           <a href="https://github.com/sharathchandra03" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-secondary hover:bg-secondary/70 transition-colors">

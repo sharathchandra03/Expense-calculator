@@ -13,7 +13,7 @@ import {
   Plus, ArrowLeft, Bell, Calendar, ChevronRight, ChevronLeft, Pencil, Check, X,
   Search, Trash2, PiggyBank, History, ChevronDown, ChevronUp,
 } from 'lucide-react'
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { useToast } from '@/components/ui/toast-notification'
 import { useUndo } from '@/components/ui/undo-toast'
@@ -114,7 +114,7 @@ function buildWavePath(y: number): string {
     `C 260 ${y + 9}, 300 ${y + 9}, 320 ${y}`,
     `C 340 ${y - 9}, 380 ${y - 9}, 400 ${y}`,
     `C 420 ${y + 9}, 460 ${y + 9}, 480 ${y}`,
-    'L 480 260 L -320 260 Z',
+    'L 480 800 L -320 800 Z',
   ].join(' ')
 }
 
@@ -122,19 +122,25 @@ function buildWavePath(y: number): string {
  * Liquid budget sphere. The water level is the remaining budget ratio,
  * while two repeating waves keep the surface flowing continuously.
  * ------------------------------------------------------------------ */
-function LiquidBudgetSphere({ limit, spent, detail }: { limit: number; spent: number; detail: string }) {
+function LiquidBudgetSphere({ limit, spent, detail, interactive = true }: { limit: number; spent: number; detail: string; interactive?: boolean }) {
   const clipId = useId().replace(/:/g, '')
-  const reduceMotion = useReducedMotion()
+  // 'left': the water is the money still available. 'spent': the water is what has been spent.
+  const [mode, setMode] = useState<'left' | 'spent'>('left')
   const remaining = limit - spent
   const availableRatio = limit > 0 ? Math.max(0, Math.min(1, remaining / limit)) : 0
-  const waterY = 216 - (availableRatio * 192)
+  const spentRatio = limit > 0 ? Math.max(0, Math.min(1, spent / limit)) : 0
+  const level = mode === 'left' ? availableRatio : spentRatio
+  const BASE_Y = 216
   const tone = getLiquidTone(limit, spent)
   const palette = LIQUID_PALETTE[tone]
-  const frontWave = buildWavePath(waterY)
-  const backWave = buildWavePath(waterY - 4)
-  const label = remaining < 0 ? 'Over by' : palette.label
+  const frontWave = buildWavePath(BASE_Y)
+  const backWave = buildWavePath(BASE_Y - 4)
+  const label = mode === 'spent'
+    ? (remaining < 0 ? 'Spent · over limit' : `Spent · ${Math.round(spentRatio * 100)}%`)
+    : remaining < 0 ? 'Over by' : palette.label
+  const shown = mode === 'spent' ? spent : Math.abs(remaining)
 
-  return (
+  const sphere = (
     <div className="relative mx-auto aspect-square w-full max-w-[252px]">
       <svg viewBox="0 0 240 240" className="h-full w-full overflow-visible" aria-hidden="true">
         <defs>
@@ -155,59 +161,49 @@ function LiquidBudgetSphere({ limit, spent, detail }: { limit: number; spent: nu
             <feDropShadow dx="0" dy="11" stdDeviation="10" floodColor={palette.shadow} floodOpacity="0.34" />
           </filter>
         </defs>
-
         <circle cx="120" cy="120" r="99" fill={`url(#${clipId}-bowl)`} filter={`url(#${clipId}-shadow)`} />
         <g clipPath={`url(#${clipId}-clip)`}>
+          {/* The level moves the whole water body. The wave drift is plain CSS so it also runs on phones. */}
           <motion.g
-            initial={reduceMotion ? false : { opacity: 0, y: 192 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.8, ease: 'easeOut' }}
+            initial={{ opacity: 0, y: 40 }}
+            animate={{ opacity: 1, y: -level * 192 }}
+            transition={{ type: 'spring', stiffness: 70, damping: 16, mass: 1 }}
           >
-            <motion.path
-              d={backWave}
-              fill={`url(#${clipId}-water)`}
-              opacity="0.42"
-              animate={reduceMotion ? { x: 0 } : { x: [0, -160] }}
-              transition={reduceMotion ? { duration: 0 } : { duration: 7.4, repeat: Infinity, ease: 'linear' }}
-            />
-            <motion.path
-              d={frontWave}
-              fill={`url(#${clipId}-water)`}
-              animate={reduceMotion ? { x: 0 } : { x: [-160, 0] }}
-              transition={reduceMotion ? { duration: 0 } : { duration: 4.8, repeat: Infinity, ease: 'linear' }}
-            />
-            <motion.path
-              d={frontWave}
-              fill="none"
-              stroke="rgba(255,255,255,0.30)"
-              strokeWidth="1.35"
-              animate={reduceMotion ? { x: 0 } : { x: [-160, 0] }}
-              transition={reduceMotion ? { duration: 0 } : { duration: 4.8, repeat: Infinity, ease: 'linear' }}
-            />
-            {availableRatio > 0 && (
-              <motion.ellipse
-                cy={waterY + 16}
-                rx="55"
-                ry="13"
-                fill="rgba(255,255,255,0.10)"
-                animate={reduceMotion ? { cx: 94 } : { cx: [78, 108, 78], opacity: [0.07, 0.14, 0.07] }}
-                transition={reduceMotion ? { duration: 0 } : { duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
-              />
-            )}
+            <path d={backWave} fill={`url(#${clipId}-water)`} opacity="0.42" className="pf-wave-back" />
+            <path d={frontWave} fill={`url(#${clipId}-water)`} className="pf-wave-front" />
+            <path d={frontWave} fill="none" stroke="rgba(255,255,255,0.30)" strokeWidth="1.35" className="pf-wave-front" />
+            {level > 0 && <ellipse cx="94" cy={BASE_Y + 16} rx="55" ry="13" fill="rgba(255,255,255,0.10)" className="pf-wave-glow" />}
           </motion.g>
         </g>
         <circle cx="120" cy="120" r="99" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="2" />
         <ellipse cx="88" cy="67" rx="39" ry="18" fill="rgba(255,255,255,0.08)" transform="rotate(-22 88 67)" />
       </svg>
-
       <div
         className="pointer-events-none absolute inset-[16%] flex flex-col items-center justify-center text-center text-white"
         style={{ textShadow: '0 1px 3px rgba(17, 12, 36, 0.7)' }}
       >
         <p className="text-[13px] font-semibold text-white/90">{label}</p>
-        <Amount value={Math.abs(remaining)} size="hero" className="mt-1 text-white" />
+        <Amount value={shown} size="hero" className="mt-1 text-white" />
         <p className="mt-1 max-w-[180px] text-[11.5px] font-semibold leading-snug text-white/90">{detail}</p>
       </div>
+    </div>
+  )
+
+  if (!interactive) return sphere
+  return (
+    <div>
+      <motion.button
+        type="button"
+        onClick={e => { e.stopPropagation(); setMode(m => (m === 'left' ? 'spent' : 'left')) }}
+        whileTap={{ scale: 0.97 }}
+        aria-label={mode === 'left' ? 'Showing money left. Tap to show money spent' : 'Showing money spent. Tap to show money left'}
+        className="block w-full rounded-full"
+      >
+        {sphere}
+      </motion.button>
+      <p className="mt-2 text-center text-[11px] font-medium text-muted-foreground">
+        {mode === 'left' ? 'Showing money left' : 'Showing money spent'} · tap the ball to switch
+      </p>
     </div>
   )
 }
@@ -667,6 +663,7 @@ export function BudgetManager({ onNavigateToTab }: { onNavigateToTab?: (tab: str
                 budget={budget}
                 transactions={safeTransactions}
                 onClick={() => { setSelectedBudgetId(budget.id); setView('analysis') }}
+                onEdit={() => { setSelectedBudgetId(budget.id); setView('add') }}
               />
               <CategoryBudgetPanel
                 budget={budget}
@@ -693,10 +690,11 @@ export function BudgetManager({ onNavigateToTab }: { onNavigateToTab?: (tab: str
   )
 }
 
-function LiquidBudgetCard({ budget, transactions, onClick }: {
+function LiquidBudgetCard({ budget, transactions, onClick, onEdit }: {
   budget: Budget
   transactions: Transaction[]
   onClick: () => void
+  onEdit: () => void
 }) {
   const status = BudgetManagementService.getAggregateStatus(budget, transactions)
   const { start, end } = BudgetManagementService.getCurrentPeriod(budget)
@@ -725,20 +723,32 @@ function LiquidBudgetCard({ budget, transactions, onClick }: {
             : 'On track'
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="relative w-full overflow-hidden rounded-[1.7rem] border border-border/70 bg-card p-5 text-left shadow-card"
-    >
-      <div className="mb-1 flex items-start justify-between gap-3">
+    <div className="relative w-full overflow-hidden rounded-[1.7rem] border border-border/70 bg-card p-5 text-left shadow-card">
+      <div className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[15px] font-semibold text-muted-foreground">Total budget</p>
-          <p className="truncate text-[12px] text-muted-foreground/75">{budget.name}</p>
+          <p className="truncate text-[12px] text-muted-foreground/75">
+            {budget.name.toLowerCase() === budget.period ? '' : `${budget.name} · `}From day {new Date(`${start}T00:00:00`).getDate()}
+          </p>
         </div>
-        <span className="flex flex-shrink-0 items-center gap-1 text-[12px] font-bold text-primary">
-          {budget.period === 'monthly' ? 'Monthly' : 'Yearly'} · from {new Date(`${start}T00:00:00`).getDate()}
-          <ChevronRight className="h-4 w-4" />
-        </span>
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onEdit}
+            className="flex h-9 items-center gap-1.5 rounded-full bg-primary/10 px-3 text-[12px] font-semibold text-primary active:scale-95"
+            aria-label="Edit budget"
+          >
+            <Pencil className="h-3.5 w-3.5" /> Edit
+          </button>
+          <button
+            type="button"
+            onClick={onClick}
+            className="flex h-9 items-center gap-0.5 rounded-full bg-secondary px-3 text-[12px] font-semibold text-foreground active:scale-95"
+            aria-label="Open budget analysis"
+          >
+            Analysis <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <LiquidBudgetSphere limit={budget.limit} spent={status.spent} detail={detail} />
@@ -772,7 +782,7 @@ function LiquidBudgetCard({ budget, transactions, onClick }: {
           <Amount value={status.spent} size="md" className={remaining < 0 ? 'text-red-500' : 'text-foreground'} />
         </div>
       </div>
-    </button>
+    </div>
   )
 }
 
@@ -924,6 +934,14 @@ function BudgetAnalysis({
             </p>
           )}
         </div>
+        <div className="mb-3 flex items-center gap-2">
+          <button onClick={onEdit} className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-primary/10 text-[12.5px] font-semibold text-primary active:scale-95" aria-label="Edit budget">
+            <Pencil className="h-3.5 w-3.5" /> Edit budget
+          </button>
+          <button onClick={onDelete} className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-red-500/10 text-[12.5px] font-semibold text-red-500 active:scale-95" aria-label="Delete budget">
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </button>
+        </div>
         <LiquidBudgetSphere limit={budget.limit} spent={status.spent} detail={detail} />
         <div className="flex items-end justify-between mt-3">
           <div>
@@ -1001,20 +1019,6 @@ function BudgetAnalysis({
             </div>
           )
         })}
-      </div>
-
-      {/* Edit + delete FABs — sticky so they stay inside the phone frame. */}
-      <div className="sticky bottom-4 z-20 flex flex-col items-end gap-3 pointer-events-none">
-        <button onClick={onDelete}
-          className="pointer-events-auto h-12 w-12 rounded-full bg-secondary text-foreground shadow-card flex items-center justify-center"
-          aria-label="Delete budget">
-          <Trash2 className="w-5 h-5 text-red-500" />
-        </button>
-        <button onClick={onEdit}
-          className="pointer-events-auto h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-fab flex items-center justify-center"
-          aria-label="Edit budget">
-          <Pencil className="w-6 h-6" />
-        </button>
       </div>
 
       <ConfirmDialog

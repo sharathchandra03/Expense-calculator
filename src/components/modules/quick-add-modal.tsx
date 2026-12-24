@@ -1,11 +1,16 @@
 'use client'
 
+/* eslint-disable @typescript-eslint/no-explicit-any --
+   react-hook-form + zod coercion: empty inputs start as '' while the validated
+   output is a number, so form values cross this boundary untyped. Validation
+   still happens in the zod schemas above each form. */
+
 import React, { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID, syncAccountToAsset, type Transaction } from '@/db/schema'
+import { db, generateUUID, syncAccountToAsset, type Account, type Transaction } from '@/db/schema'
 import { Dialog, DialogContent, DialogHeader, DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { AmountInput } from '@/components/ui/amount-input'
@@ -41,6 +46,8 @@ import { LendingService } from '@/services/LendingService'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { InvestmentTrackingService } from '@/services/InvestmentTrackingService'
+import { TransferService } from '@/services/TransferService'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 // Validation schemas
 const transactionSchema = z.object({
@@ -158,17 +165,17 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
 
   const expenseForm = useForm<z.infer<typeof transactionSchema>>({
     resolver: zodResolver(transactionSchema),
-    defaultValues: { date: new Date().toISOString().split('T')[0], time: getCurrentTime(), isRecurring: false }
+    defaultValues: { date: localDateKey(), time: getCurrentTime(), isRecurring: false }
   })
 
   const incomeForm = useForm<z.infer<typeof transactionSchema>>({
     resolver: zodResolver(transactionSchema),
-    defaultValues: { date: new Date().toISOString().split('T')[0], time: getCurrentTime(), isRecurring: false }
+    defaultValues: { date: localDateKey(), time: getCurrentTime(), isRecurring: false }
   })
 
   const transferForm = useForm<z.infer<typeof transferSchema>>({
     resolver: zodResolver(transferSchema),
-    defaultValues: { date: new Date().toISOString().split('T')[0], time: getCurrentTime() }
+    defaultValues: { date: localDateKey(), time: getCurrentTime() }
   })
 
   const lendingForm = useForm<z.infer<typeof lendingSchema>>({
@@ -183,7 +190,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
 
   const billForm = useForm<z.infer<typeof billSchema>>({
     resolver: zodResolver(billSchema),
-    defaultValues: { dueDate: new Date().toISOString().split('T')[0], isRecurring: false }
+    defaultValues: { dueDate: localDateKey(), isRecurring: false }
   })
 
   const goalForm = useForm<z.infer<typeof goalSchema>>({
@@ -207,7 +214,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     setStep('transaction')
     setPrimary('expense')
     setSubmitted(false)
-    const today = new Date().toISOString().split('T')[0]
+    const today = localDateKey()
     expenseForm.reset({ date: today, time: getCurrentTime(), isRecurring: false, amount: '' as any, category: '', accountId: '', description: '' })
     incomeForm.reset({ date: today, time: getCurrentTime(), isRecurring: false, amount: '' as any, category: '', accountId: '', description: '' })
     transferForm.reset({ date: today, time: getCurrentTime(), amount: '' as any, fromAccountId: '', toAccountId: '', description: '' })
@@ -237,22 +244,28 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           time: currentTime,
           type: 'expense',
           category,
+          accounting: isInvestmentExpense ? 'investment' : 'expense',
+          sourceEntityType: isInvestmentExpense ? 'investment' : undefined,
+          sourceEntityId: undefined,
           amount: data.amount,
           accountId: data.accountId,
           description,
           tags: data.tags,
           isRecurring: isInvestmentExpense ? false : data.isRecurring,
+          source: 'manual',
           recurrenceRule: undefined,
           receiptImage: data.receiptImage || undefined,
         }
+        const investment = isInvestmentExpense
+          ? InvestmentTrackingService.fromExpense(transaction)
+          : null
+        if (investment) transaction.sourceEntityId = investment.id
         await db.transactions.add(transaction)
 
-        if (isInvestmentExpense) {
-          await db.investments.add(InvestmentTrackingService.fromExpense(transaction))
-        }
+        if (investment) await db.investments.add(investment)
 
         const account = await db.accounts.get(data.accountId)
-        if (account) {
+        if (account && !account.linkedAccountId) {
           const newBalance = account.balance - data.amount
           await db.accounts.update(data.accountId, { balance: newBalance })
           await syncAssetBalance(account.name, newBalance)
@@ -268,17 +281,6 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           amount: -data.amount,
         } as any)
       })
-      if (!isInvestmentExpense) {
-        try {
-          const unpaidBills = await db.bills.filter(b => !b.isPaid).toArray()
-          const matchingBill = unpaidBills.find(b =>
-            b.title.toLowerCase().includes(description.toLowerCase()) ||
-            (description && description.toLowerCase().includes(b.title.toLowerCase())) ||
-            (b.category.toLowerCase() === category.toLowerCase() && Math.abs(b.amount - data.amount) < 1)
-          )
-          if (matchingBill) await db.bills.update(matchingBill.id, { isPaid: true })
-        } catch {}
-      }
       flashSaved()
     } catch (err) {
       console.error('Error saving expense:', err)
@@ -296,6 +298,8 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           time: currentTime,
           type: 'income',
           category: data.category,
+          accounting: 'income',
+          source: 'manual',
           amount: data.amount,
           accountId: data.accountId,
           description: data.description,
@@ -305,7 +309,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
         } as any)
 
         const account = await db.accounts.get(data.accountId)
-        if (account) {
+        if (account && !account.linkedAccountId) {
           const newBalance = account.balance + data.amount
           await db.accounts.update(data.accountId, { balance: newBalance })
           await syncAssetBalance(account.name, newBalance)
@@ -319,78 +323,31 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           amount: data.amount,
         } as any)
       })
-      try {
-        const goals = await db.goals.toArray()
-        const autoSaveGoals = goals.filter(g => g.autoSave && g.autoSaveAmount && g.currentAmount < g.targetAmount)
-        for (const goal of autoSaveGoals) {
-          const contribution = Math.min(goal.autoSaveAmount!, goal.targetAmount - goal.currentAmount)
-          if (contribution > 0) await db.goals.update(goal.id, { currentAmount: goal.currentAmount + contribution })
-        }
-      } catch {}
       flashSaved()
     } catch (err) {
       console.error('Error saving income:', err)
     }
   }
 
-  // Transfer = money moving between two of the user's own accounts.
-  // Modeled as a linked expense (from) + income (to) pair.
+  // Transfer = one atomic movement with a stable ID shared by both legs.
   const onTransferSubmit = async (data: any) => {
     try {
       if (data.fromAccountId === data.toAccountId) {
         transferForm.setError('toAccountId', { message: 'Pick a different account' })
         return
       }
-      const currentTime = data.time || getCurrentTime()
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        const from = await db.accounts.get(data.fromAccountId)
-        const to = await db.accounts.get(data.toAccountId)
-        const note = data.description || `Transfer ${from?.name ?? ''} → ${to?.name ?? ''}`.trim()
-
-        await db.transactions.add({
-          id: generateUUID(),
-          date: data.date,
-          time: currentTime,
-          type: 'expense',
-          category: 'Transfer',
-          amount: data.amount,
-          accountId: data.fromAccountId,
-          description: note,
-          isRecurring: false,
-        } as any)
-        await db.transactions.add({
-          id: generateUUID(),
-          date: data.date,
-          time: currentTime,
-          type: 'income',
-          category: 'Transfer',
-          amount: data.amount,
-          accountId: data.toAccountId,
-          description: note,
-          isRecurring: false,
-        } as any)
-
-        if (from) {
-          const nb = from.balance - data.amount
-          await db.accounts.update(from.id, { balance: nb })
-          await syncAssetBalance(from.name, nb)
-        }
-        if (to) {
-          const nb = to.balance + data.amount
-          await db.accounts.update(to.id, { balance: nb })
-          await syncAssetBalance(to.name, nb)
-        }
-
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'transaction',
-          description: `Transfer ${from?.name ?? ''} → ${to?.name ?? ''} (${formatCurrency(data.amount)})`,
-        } as any)
+      await TransferService.create({
+        fromAccountId: data.fromAccountId,
+        toAccountId: data.toAccountId,
+        amount: data.amount,
+        date: data.date,
+        time: data.time || getCurrentTime(),
+        description: data.description,
       })
       flashSaved()
     } catch (err) {
       console.error('Error saving transfer:', err)
+      transferForm.setError('amount', { message: err instanceof Error ? err.message : 'Transfer could not be saved' })
     }
   }
 
@@ -427,7 +384,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     try {
       await db.assets.add({
         id: generateUUID(), name: data.name, type: data.type, balance: data.balance,
-        valuationHistory: [{ date: new Date().toISOString().split('T')[0], value: data.balance }],
+        valuationHistory: [{ date: localDateKey(), value: data.balance }],
       } as any)
       await syncAccountToAsset(data.name, data.balance)
       flashSaved()
@@ -438,7 +395,8 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
     try {
       await db.bills.add({
         id: generateUUID(), title: data.title, amount: data.amount, dueDate: data.dueDate,
-        category: data.category, isPaid: false, isRecurring: data.isRecurring, recurrenceRule: undefined,
+        category: data.category, isPaid: false, isRecurring: data.isRecurring,
+        recurrenceRule: data.isRecurring ? 'monthly' : undefined,
       } as any)
       flashSaved()
     } catch (err) { console.error('Error saving bill:', err) }
@@ -626,7 +584,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
 async function syncAssetBalance(accountName: string, newBalance: number) {
   const matchingAsset = await db.assets.where('name').equalsIgnoreCase(accountName).first()
   if (!matchingAsset) return
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = localDateKey()
   const updatedHistory = [...matchingAsset.valuationHistory]
   const existingIndex = updatedHistory.findIndex(v => v.date === todayStr)
   if (existingIndex >= 0) updatedHistory[existingIndex].value = newBalance
@@ -644,7 +602,7 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   setPrimary: (m: PrimaryMode) => void
   form: any
   onSubmit: (data: any) => void
-  accounts: any[]
+  accounts: Account[]
   onBack: () => void
   onMore: () => void
   onNavigateToTab?: (tab: string) => void
@@ -873,14 +831,14 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
             <FieldRow icon={Wallet} accent={accent.color} label="From" error={form.formState.errors.fromAccountId?.message as string}>
               <SheetTrigger
                 placeholder="Select account"
-                value={accounts.find((a: any) => a.id === form.watch('fromAccountId'))?.name}
+                value={accounts.find((a) => a.id === form.watch('fromAccountId'))?.name}
                 onClick={() => setFromSheetOpen(true)}
               />
             </FieldRow>
             <FieldRow icon={Wallet} accent={accent.color} label="To" error={form.formState.errors.toAccountId?.message as string}>
               <SheetTrigger
                 placeholder="Select account"
-                value={accounts.find((a: any) => a.id === form.watch('toAccountId'))?.name}
+                value={accounts.find((a) => a.id === form.watch('toAccountId'))?.name}
                 onClick={() => setToSheetOpen(true)}
               />
             </FieldRow>
@@ -917,11 +875,11 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
             <FieldRow icon={Wallet} accent={accent.color} label="Payment mode" error={form.formState.errors.accountId?.message as string}>
               <SheetTrigger
                 placeholder="Select account"
-                value={accounts.find((a: any) => a.id === form.watch('accountId'))?.name}
+                value={accounts.find((a) => a.id === form.watch('accountId'))?.name}
                 onClick={() => setPaymentSheetOpen(true)}
               />
             </FieldRow>
-            {accounts.find((a: any) => a.id === form.watch('accountId'))?.type === 'card' && (
+            {accounts.find((a) => a.id === form.watch('accountId'))?.type === 'card' && (
               <p className="-mt-1 mb-2 ml-9 rounded-xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
                 {primary === 'income'
                   ? 'Money into a card (refund or cashback) lowers what you owe on it.'
@@ -1785,7 +1743,7 @@ function InlineCategoryForm({ type, existingNames, onBack, onCreated }: {
 export function PaymentModeSheet({ open, title = 'Select payment mode', accounts, value, onClose, onSelect, onManage }: {
   open: boolean
   title?: string
-  accounts: any[]
+  accounts: Account[]
   value: string
   onClose: () => void
   onSelect: (id: string) => void
@@ -1824,7 +1782,7 @@ export function PaymentModeSheet({ open, title = 'Select payment mode', accounts
     >
       <div className="space-y-2">
         {accounts.length > 0 ? (
-          accounts.map((acc: any) => {
+          accounts.map((acc) => {
             const sel = acc.id === value
             const initials = acc.name.slice(0, 2).toUpperCase()
             return (

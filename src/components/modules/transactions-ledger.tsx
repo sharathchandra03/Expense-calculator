@@ -54,7 +54,12 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   const [viewTab, setViewTab] = useState<ViewTab>(cfg.startScreen === 'calendar' ? 'calendar' : 'daily')
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [query, setQuery] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(() => {
+    try {
+      if (sessionStorage.getItem('pennyflow:open-ledger-search')) { sessionStorage.removeItem('pennyflow:open-ledger-search'); return true }
+    } catch {}
+    return false
+  })
   const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE)
   const [filterOpen, setFilterOpen] = useState(false)
   const [monthPickerOpen, setMonthPickerOpen] = useState(false)
@@ -121,10 +126,20 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
 
   // ---- actions ----
   const runDelete = async (row: LedgerRow) => {
-    try { await deleteRow(row, showUndo) } catch (e) { console.error(e); showToast('Could not delete this transaction') }
+    try {
+      await deleteRow(row, showUndo)
+    } catch (error) {
+      console.error(error)
+      showToast(error instanceof Error ? error.message : 'Could not delete this transaction', 'error')
+    }
   }
   const runDuplicate = async (row: LedgerRow) => {
-    try { await duplicateRow(row, showUndo) } catch (e) { console.error(e); showToast('Could not duplicate this transaction') }
+    try {
+      await duplicateRow(row, showUndo)
+    } catch (error) {
+      console.error(error)
+      showToast(error instanceof Error ? error.message : 'Could not duplicate this transaction', 'error')
+    }
   }
 
   const ctx: RowContext = {
@@ -201,7 +216,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
                   type="search"
                   value={query}
                   onChange={e => { setQuery(e.target.value); setSearchLimit(SEARCH_PAGE) }}
-                  placeholder="Search note, category, account, amount…"
+                  placeholder="Search note, category, tag, account, amount, date…"
                   aria-label="Search transactions"
                   className="h-11 w-full rounded-2xl bg-white/15 pl-10 pr-10 text-[14px] text-white outline-none ring-1 ring-white/20 placeholder:text-white/60 focus:bg-white/20 focus:ring-white/50 [&::-webkit-search-cancel-button]:hidden"
                 />
@@ -361,7 +376,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
             </div>
           </Panel>
           {searchRows.length === 0 ? (
-            <EmptyBlock icon={SearchX} title="No results" text={`Nothing matches “${query.trim()}”. Try a category, account, note or amount.`} />
+            <EmptyBlock icon={SearchX} title="No results" text={`Nothing matches “${query.trim()}”. Try a note, category, tag, account, amount or date.`} />
           ) : (
             <>
               {searchGroups.map((g, i) => <DayCard key={g.date} group={g} ctx={ctx} index={i} showYear />)}

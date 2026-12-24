@@ -5,7 +5,7 @@ import { getBillingRequestUser } from '@/lib/billing/server/auth'
 import { requireRazorpayConfig } from '@/lib/billing/server/config'
 import { billingFail, billingJson, billingRateLimited, billingServerError, unauthenticated } from '@/lib/billing/server/http'
 import { getBillingStore, isBillingStoreConfigured } from '@/lib/billing/server/store'
-import { chooseEffectiveSubscription } from '@/lib/billing/status'
+import { chooseManagedSubscription } from '@/lib/billing/status'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,8 +29,8 @@ export async function POST(req: Request) {
     const store = getBillingStore()
     await store.upsertCustomer(user.id, user.email)
     const existing = await store.subscriptions(user.id)
-    const effective = chooseEffectiveSubscription(existing)
-    if (effective?.provider === 'razorpay' && effective.planCode === 'plus') {
+    const effective = chooseManagedSubscription(existing)
+    if (effective && effective.planCode === 'plus' && ['trialing', 'active', 'past_due', 'paused'].includes(effective.status)) {
       return billingFail(409, 'already_subscribed', 'Plus is already active on this account.')
     }
 

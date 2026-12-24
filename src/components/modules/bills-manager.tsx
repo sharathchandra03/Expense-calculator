@@ -18,6 +18,9 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useToast } from '@/components/ui/toast-notification'
 import { useUndo } from '@/components/ui/undo-toast'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { AccountSelect } from '@/components/ui/account-select'
+import { MoneyMovementService } from '@/services/MoneyMovementService'
+import { advancePlannedDate, localDateKey } from '@/lib/planned-payment-schedule'
 
 export function BillsManager() {
   const [isAddingBill, setIsAddingBill] = useState(false)
@@ -27,12 +30,15 @@ export function BillsManager() {
   const { showToast } = useToast()
   const { showUndo } = useUndo()
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; id?: string; title?: string }>({ open: false })
+  const [payingBill, setPayingBill] = useState<Bill | null>(null)
+  const [paymentAccountId, setPaymentAccountId] = useState('')
+  const [paymentBusy, setPaymentBusy] = useState(false)
 
   // Form state
   const [formData, setFormData] = useState({
     title: '',
     amount: 0,
-    dueDate: new Date().toISOString().split('T')[0],
+    dueDate: localDateKey(),
     category: 'Utilities',
     isPaid: false,
     isRecurring: false,
@@ -40,6 +46,7 @@ export function BillsManager() {
 
   // Dexie Queries
   const allBills = useLiveQuery(() => db.bills.toArray()) ?? []
+  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
   const safeBills = Array.isArray(allBills) ? allBills : []
 
   // Filter & Search
@@ -72,6 +79,7 @@ export function BillsManager() {
           category: formData.category,
           isPaid: formData.isPaid,
           isRecurring: formData.isRecurring,
+          recurrenceRule: formData.isRecurring ? 'monthly' : undefined,
         })
       } else {
         // Add new bill
@@ -83,6 +91,7 @@ export function BillsManager() {
           category: formData.category,
           isPaid: formData.isPaid,
           isRecurring: formData.isRecurring,
+          recurrenceRule: formData.isRecurring ? 'monthly' : undefined,
         })
       }
 
@@ -90,7 +99,7 @@ export function BillsManager() {
       setFormData({
         title: '',
         amount: 0,
-        dueDate: new Date().toISOString().split('T')[0],
+        dueDate: localDateKey(),
         category: 'Utilities',
         isPaid: false,
         isRecurring: false,
@@ -119,6 +128,10 @@ export function BillsManager() {
   // Handle Delete
   const handleDelete = async (id: string) => {
     const bill = safeBills.find(b => b.id === id)
+    if (bill?.paymentTransactionId) {
+      showToast('Reopen the bill first so PennyFlow can reverse its linked payment.', 'error')
+      return
+    }
     setDeleteConfirm({ open: true, id, title: bill?.title || 'this bill' })
   }
 
@@ -139,12 +152,87 @@ export function BillsManager() {
     setDeleteConfirm({ open: false })
   }
 
-  // Handle Toggle Paid
+  // Paying a bill creates a real ledger movement. Reverting a one-time bill
+  // reverses that exact transaction instead of only changing a boolean.
   const handleTogglePaid = async (bill: Bill) => {
     try {
-      await db.bills.update(bill.id, { isPaid: !bill.isPaid })
-    } catch (err) {
-      console.error('Error updating bill:', err)
+      if (bill.isPaid) {
+        await db.transaction('rw', [db.bills, db.accounts, db.assets, db.transactions], async () => {
+          if (bill.paymentTransactionId) await MoneyMovementService.reverse(bill.paymentTransactionId)
+          await db.bills.update(bill.id, {
+            isPaid: false,
+            paymentTransactionId: undefined,
+            paidAt: undefined,
+          })
+        })
+        showToast('Bill reopened and its payment was reversed', 'success')
+        return
+      }
+      const defaultAccount = accounts.find(account => account.id === bill.accountId)
+        ?? accounts.find(account => account.type === 'bank')
+        ?? accounts.find(account => account.type === 'cash')
+        ?? accounts[0]
+      setPaymentAccountId(defaultAccount?.id ?? '')
+      setPayingBill(bill)
+    } catch (error) {
+      console.error('Error updating bill:', error)
+      showToast(error instanceof Error ? error.message : 'Bill could not be updated', 'error')
+    }
+  }
+
+  const confirmBillPayment = async () => {
+    const bill = payingBill
+    if (!bill || !paymentAccountId) {
+      showToast('Choose the account that paid this bill', 'error')
+      return
+    }
+    setPaymentBusy(true)
+    try {
+      await db.transaction('rw', [db.bills, db.accounts, db.assets, db.transactions, db.systemLogs], async () => {
+        const result = await MoneyMovementService.apply({
+          accountId: paymentAccountId,
+          type: 'expense',
+          amount: bill.amount,
+          category: bill.category,
+          accounting: 'expense',
+          sourceEntityType: 'bill',
+          sourceEntityId: bill.id,
+          description: `Bill payment: ${bill.title}`,
+          logType: 'bill',
+          date: localDateKey(),
+          tags: ['bill', bill.title],
+        })
+
+        if (bill.isRecurring) {
+          const rule = bill.recurrenceRule ?? 'monthly'
+          await db.bills.update(bill.id, {
+            dueDate: advancePlannedDate(bill.dueDate, rule, bill.dueDate),
+            isPaid: false,
+            accountId: paymentAccountId,
+            paymentTransactionId: undefined,
+            paidAt: undefined,
+          })
+        } else {
+          await db.bills.update(bill.id, {
+            isPaid: true,
+            accountId: paymentAccountId,
+            paymentTransactionId: result.transactionId,
+            paidAt: new Date().toISOString(),
+          })
+        }
+      })
+      showToast(
+        bill.isRecurring
+          ? 'Payment added to Transactions and the next bill was scheduled'
+          : 'Bill paid and added to Transactions',
+        'success',
+      )
+      setPayingBill(null)
+    } catch (error) {
+      console.error('Bill payment failed:', error)
+      showToast(error instanceof Error ? error.message : 'Bill payment could not be saved', 'error')
+    } finally {
+      setPaymentBusy(false)
     }
   }
 
@@ -155,7 +243,7 @@ export function BillsManager() {
     setFormData({
       title: '',
       amount: 0,
-      dueDate: new Date().toISOString().split('T')[0],
+      dueDate: localDateKey(),
       category: 'Utilities',
       isPaid: false,
       isRecurring: false,
@@ -398,6 +486,42 @@ export function BillsManager() {
           <Plus className="w-4 h-4" /> Add New Bill
         </Button>
       )}
+
+      <AnimatePresence>
+        {payingBill && (
+          <>
+            <motion.button
+              type="button"
+              aria-label="Close bill payment"
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[9000] bg-black/60"
+              onClick={() => !paymentBusy && setPayingBill(null)}
+            />
+            <motion.section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="bill-payment-title"
+              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
+              className="fixed inset-x-0 bottom-0 z-[9001] rounded-t-3xl bg-card p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:left-1/2 sm:max-w-md sm:-translate-x-1/2"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 id="bill-payment-title" className="text-lg font-bold">Pay {payingBill.title}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">{formatCurrency(payingBill.amount)} will appear in Transactions and reduce the selected account.</p>
+                </div>
+                <button type="button" aria-label="Close" onClick={() => setPayingBill(null)} className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary"><X className="h-4 w-4" /></button>
+              </div>
+              <div className="mt-5">
+                <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Paid from</p>
+                <AccountSelect value={paymentAccountId} onChange={setPaymentAccountId} placeholder="Choose account" />
+              </div>
+              <Button onClick={() => void confirmBillPayment()} disabled={paymentBusy || !paymentAccountId} className="mt-5 h-12 w-full">
+                {paymentBusy ? 'Recording payment…' : 'Pay and record transaction'}
+              </Button>
+            </motion.section>
+          </>
+        )}
+      </AnimatePresence>
 
       <ConfirmDialog
         isOpen={deleteConfirm.open}

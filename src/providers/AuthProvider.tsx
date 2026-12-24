@@ -1,16 +1,17 @@
 'use client'
 
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { createContext, useContext, useEffect, useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { supabase, isSupabaseConfigured, checkSupabaseReachable } from '@/lib/supabase'
-import { db } from '@/db/schema'
-import { User, Session } from '@supabase/supabase-js'
+import { LocalDataService, type LocalAccessResult } from '@/services/LocalDataService'
+import type { User, Session } from '@supabase/supabase-js'
+import { Cloud, Download, LockKeyhole, LogIn, Trash2 } from 'lucide-react'
 
 interface AuthContextType {
   user: User | null
   session: Session | null
   loading: boolean
   isConfigured: boolean
-  /** null = not yet checked, true/false = reachability of the Supabase project. */
   reachable: boolean | null
   signInWithGoogle: () => Promise<{ error?: string }>
   signOut: () => Promise<void>
@@ -28,77 +29,119 @@ const AuthContext = createContext<AuthContextType>({
   checkReachability: async () => false,
 })
 
-/**
- * Clear all local user data (IndexedDB + localStorage preferences).
- * Called on sign-out so the next user gets a clean slate.
- * Auth-related keys (supabase session) are handled by supabase.auth.signOut().
- */
-async function clearLocalUserData() {
-  try {
-    // Keep one canonical cleanup boundary so newly added tables cannot leak into
-    // the next account on the same browser.
-    await db.transaction('rw', db.tables, async () => {
-      for (const table of db.tables) await table.clear()
-    })
-  } catch (error) {
-    throw new Error(`Could not clear local user data: ${error instanceof Error ? error.message : 'unknown error'}`)
-  }
-
-  // Remove every PennyFlow user preference, including future keys. Supabase's
-  // auth session is cleared by auth.signOut before this runs.
-  const keysToRemove: string[] = []
-  for (let index = 0; index < localStorage.length; index += 1) {
-    const key = localStorage.key(index)
-    if (key && (key.startsWith('finance-os-') || key.startsWith('pennyflow-'))) keysToRemove.push(key)
-  }
-  keysToRemove.forEach((key) => localStorage.removeItem(key))
-
-  // Authenticated API responses must never survive an account switch.
-  try {
-    navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_USER_CACHES' })
-    if ('caches' in window) {
-      const names = await caches.keys()
-      await Promise.all(names.map((name) => caches.delete(name)))
-    }
-  } catch {
-    // Cache cleanup is defense-in-depth; API responses are also excluded by sw.js.
-  }
-}
-
-/**
- * Remove OAuth artifacts (?code=, ?state=, #access_token=...) from the URL
- * after the session has been established, without triggering a navigation.
- * Preserves any legitimate app params (e.g. ?tab=, ?action=).
- */
 function cleanOAuthParamsFromUrl() {
   try {
     const url = new URL(window.location.href)
     const oauthParams = ['code', 'state', 'error', 'error_description', 'provider_token']
     let changed = false
-    oauthParams.forEach((p) => {
-      if (url.searchParams.has(p)) {
-        url.searchParams.delete(p)
+    oauthParams.forEach(param => {
+      if (url.searchParams.has(param)) {
+        url.searchParams.delete(param)
         changed = true
       }
     })
-    // Implicit-flow tokens land in the hash fragment.
     if (url.hash && /access_token|refresh_token|expires_in/.test(url.hash)) {
       url.hash = ''
       changed = true
     }
-    if (changed) {
-      window.history.replaceState({}, '', url.toString())
-    }
+    if (changed) window.history.replaceState({}, '', url.toString())
   } catch {
-    // Non-fatal — URL cleanup is cosmetic.
+    // URL cleanup is cosmetic.
   }
 }
 
+function DataAccessBlocker({
+  access,
+  user,
+  onSignIn,
+  onSignOutOnly,
+  onClear,
+}: {
+  access: LocalAccessResult
+  user: User | null
+  onSignIn: () => Promise<void>
+  onSignOutOnly: () => Promise<void>
+  onClear: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState<'signin' | 'signout' | 'clear' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = async (kind: 'signin' | 'signout' | 'clear', action: () => Promise<void>) => {
+    setBusy(kind)
+    setError(null)
+    try {
+      await action()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The action could not be completed.')
+      setBusy(null)
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#f3f1fb] p-5 text-[#171326] dark:bg-[#090812] dark:text-white">
+      <section className="w-full max-w-md rounded-[28px] border border-black/5 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-[#15131f]" aria-labelledby="local-data-title">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#6d5efc]/10 text-[#6d5efc]">
+          <LockKeyhole className="h-6 w-6" />
+        </div>
+        <h1 id="local-data-title" className="mt-5 text-2xl font-bold">Your local data is locked</h1>
+        <p className="mt-2 text-sm leading-6 text-black/60 dark:text-white/65">
+          {access.reason === 'different_account'
+            ? 'This browser contains finance data owned by a different PennyFlow account. PennyFlow blocked the app before showing or uploading those records.'
+            : 'This browser contains finance data from a signed-in account. Sign in with the same account to unlock it.'}
+        </p>
+
+        <div className="mt-5 space-y-3">
+          {user ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void run('signout', onSignOutOnly)}
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#6d5efc] px-4 text-sm font-bold text-white disabled:opacity-60"
+            >
+              <LogIn className="h-4 w-4" />
+              {busy === 'signout' ? 'Signing out…' : 'Sign out and use the data owner account'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy !== null || !isSupabaseConfigured}
+              onClick={() => void run('signin', onSignIn)}
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#6d5efc] px-4 text-sm font-bold text-white disabled:opacity-60"
+            >
+              <Cloud className="h-4 w-4" />
+              {busy === 'signin' ? 'Opening sign in…' : 'Sign in to unlock'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void run('clear', onClear)}
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-red-500/20 bg-red-500/5 px-4 text-sm font-semibold text-red-600 disabled:opacity-60 dark:text-red-400"
+          >
+            {busy === 'clear' ? <Download className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+            {busy === 'clear' ? 'Creating safety backup…' : 'Back up, then clear this device'}
+          </button>
+        </div>
+        {error && <p role="alert" className="mt-4 rounded-xl bg-red-500/10 p-3 text-xs text-red-600 dark:text-red-300">{error}</p>}
+        <p className="mt-4 text-[11px] leading-5 text-black/45 dark:text-white/45">
+          Clearing this device never cancels a subscription or deletes a cloud account. Use Delete Account inside Settings for that.
+        </p>
+      </section>
+    </main>
+  )
+}
+
+const PUBLIC_PATHS = ['/privacy', '/terms', '/account-deletion', '/offline']
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname()
+  const isPublicPage = PUBLIC_PATHS.includes(pathname ?? '')
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
   const [reachable, setReachable] = useState<boolean | null>(null)
+  const [access, setAccess] = useState<LocalAccessResult | null>(null)
 
   const checkReachability = async (): Promise<boolean> => {
     const ok = await checkSupabaseReachable()
@@ -106,81 +149,70 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return ok
   }
 
+  const resolveSession = async (nextSession: Session | null) => {
+    const nextUser = nextSession?.user ?? null
+    setSession(nextSession)
+    setUser(nextUser)
+    setAccess(null)
+    const result = await LocalDataService.resolveAccess(nextUser?.id ?? null)
+    setAccess(result)
+    setLoading(false)
+    if (nextSession) cleanOAuthParamsFromUrl()
+  }
+
   useEffect(() => {
+    let active = true
     if (!isSupabaseConfigured) {
-      // No credentials — run fully local, don't attempt any auth calls.
-      setLoading(false)
-      setReachable(false)
-      return
+      LocalDataService.resolveAccess(null).then(result => {
+        if (!active) return
+        setReachable(false)
+        setAccess(result)
+        setLoading(false)
+      })
+      return () => { active = false }
     }
 
-    // In the background, confirm the configured project is actually online.
-    // If it's not (deleted/paused project, typo'd URL, or offline), the UI
-    // can warn the user instead of bouncing them to a dead login page.
-    checkSupabaseReachable().then(setReachable)
+    checkSupabaseReachable().then(value => { if (active) setReachable(value) })
+    supabase.auth.getSession()
+      .then(({ data }) => { if (active) return resolveSession(data.session) })
+      .catch(() => {
+        if (!active) return
+        LocalDataService.resolveAccess(null).then(result => {
+          if (!active) return
+          setAccess(result)
+          setLoading(false)
+        })
+      })
 
-    // Get initial session. With detectSessionInUrl + PKCE, the client
-    // exchanges the OAuth `?code=` here before resolving the session.
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-      if (session) cleanOAuthParamsFromUrl()
-    }).catch(() => {
-      // A failed getSession (e.g. dead project) shouldn't hang the app.
-      setLoading(false)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (active) void resolveSession(nextSession)
     })
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-      if (session) cleanOAuthParamsFromUrl()
-    })
-
-    return () => subscription.unsubscribe()
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
   }, [])
 
   const signInWithGoogle = async (): Promise<{ error?: string }> => {
-    if (!isSupabaseConfigured) {
-      return { error: 'Cloud sync is not configured. Missing Supabase credentials.' }
-    }
+    if (!isSupabaseConfigured) return { error: 'Cloud sign-in is not configured on this build.' }
 
-    // Verify the project is reachable BEFORE redirecting, so we don't send the
-    // user to a dead domain (the DNS_PROBE_FINISHED_NXDOMAIN screen).
     const ok = await checkSupabaseReachable()
     setReachable(ok)
     if (!ok) {
-      return {
-        error:
-          'Can\'t reach the cloud server. The Supabase project may be paused, deleted, or the URL is misconfigured. Your data is still saved locally.',
-      }
+      return { error: 'The cloud server cannot be reached. Your local data has not been changed.' }
     }
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        // Return to a clean origin so the OAuth code param doesn't collide
-        // with the app's own ?tab= / ?action= handling.
         redirectTo: window.location.origin,
-        queryParams: {
-          access_type: 'offline',
-          prompt: 'consent',
-        },
+        queryParams: { access_type: 'offline', prompt: 'consent' },
       },
     })
-    if (error) {
-      return { error: error.message }
-    }
-    // On success the browser redirects to Google; nothing else to do here.
-    return {}
+    return error ? { error: error.message } : {}
   }
 
-  const signOut = async () => {
-    // Never clear a finance database until at least one recoverable backup has
-    // completed. Plus users try cloud first; Free users automatically receive a
-    // local backup file because cloud writes may be unavailable by design.
+  const createSafetyBackup = async () => {
     let backedUp = false
     if (user) {
       const { SyncService } = await import('@/services/SyncService')
@@ -192,24 +224,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const local = await DataExportService.downloadFullBackup().catch(() => ({ success: false }))
       backedUp = local.success
     }
-    if (!backedUp) throw new Error('Sign-out stopped because PennyFlow could not create a safety backup.')
+    if (!backedUp) throw new Error('PennyFlow stopped because it could not create a complete safety backup.')
+  }
 
+  const signOut = async () => {
+    await createSafetyBackup()
+    await LocalDataService.clearDevice()
     if (isSupabaseConfigured) {
       const { error } = await supabase.auth.signOut()
       if (error) throw new Error(`Could not sign out: ${error.message}`)
     }
-
-    await clearLocalUserData()
     setUser(null)
     setSession(null)
     window.location.reload()
   }
 
-  return (
-    <AuthContext.Provider value={{ user, session, loading, isConfigured: isSupabaseConfigured, reachable, signInWithGoogle, signOut, checkReachability }}>
-      {children}
-    </AuthContext.Provider>
-  )
+  const signOutWithoutClearingOwnerData = async () => {
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.auth.signOut()
+      if (error) throw new Error(`Could not sign out: ${error.message}`)
+    }
+    window.location.reload()
+  }
+
+  const clearBlockedData = async () => {
+    if (!window.confirm('Create a complete backup, then permanently clear the finance data stored in this browser?')) return
+    const { DataExportService } = await import('@/services/DataExportService')
+    const backup = await DataExportService.downloadFullBackup()
+    if (!backup.success) throw new Error(backup.error || 'The safety backup did not complete.')
+    await LocalDataService.clearDevice({ nextOwnerUserId: user?.id })
+    setAccess(await LocalDataService.resolveAccess(user?.id ?? null))
+    window.location.reload()
+  }
+
+  const value = { user, session, loading, isConfigured: isSupabaseConfigured, reachable, signInWithGoogle, signOut, checkReachability }
+
+  // Legal pages hold no finance data and must be readable without signing in.
+  if (isPublicPage) return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+
+  if (!loading && access && !access.allowed) {
+    return (
+      <AuthContext.Provider value={value}>
+        <DataAccessBlocker
+          access={access}
+          user={user}
+          onSignIn={async () => {
+            const result = await signInWithGoogle()
+            if (result.error) throw new Error(result.error)
+          }}
+          onSignOutOnly={signOutWithoutClearingOwnerData}
+          onClear={clearBlockedData}
+        />
+      </AuthContext.Provider>
+    )
+  }
+
+  return <AuthContext.Provider value={value}>{access?.allowed ? children : null}</AuthContext.Provider>
 }
 
 export const useAuth = () => useContext(AuthContext)

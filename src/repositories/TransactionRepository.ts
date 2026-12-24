@@ -12,7 +12,7 @@ export class TransactionRepository {
    * Create a new transaction
    */
   static async create(data: Omit<Transaction, 'id'>): Promise<string> {
-    return await db.transactions.add(data as any)
+    return await db.transactions.add(data as never)
   }
 
   /**

@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useCallback } from 'react'
-import { db, generateUUID, syncAccountToAsset } from '@/db/schema'
+import { db, generateUUID, syncAccountToAsset, type Account } from '@/db/schema'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -142,7 +142,7 @@ export function CSVImport() {
   }, [])
 
   // Process a specific Excel sheet
-  const processExcelSheet = (workbook: Workbook, sheetName: string) => {
+  function processExcelSheet(workbook: Workbook, sheetName: string) {
     const sheet = workbook.getWorksheet(sheetName)
     if (!sheet) {
       showToast('This worksheet could not be found.', 'error')
@@ -240,7 +240,7 @@ export function CSVImport() {
   }
 
   // Auto-detect column mapping from headers
-  const autoDetectMapping = (headerRow: string[]) => {
+  function autoDetectMapping(headerRow: string[]) {
     const h = headerRow.map(col => col.toLowerCase())
     const isExpenseAppFormat = h.some(c => c.includes('income/expense')) || (h.includes('note') && h.includes('inr'))
 
@@ -408,7 +408,7 @@ export function CSVImport() {
             type: 'bank',
             balance: 0,
           })
-          defaultAccount = { id: newAccId, name: 'Imported Account', type: 'bank', balance: 0 } as any
+          defaultAccount = { id: newAccId, name: 'Imported Account', type: 'bank', balance: 0 } as Account
         }
 
         for (const row of toImport) {

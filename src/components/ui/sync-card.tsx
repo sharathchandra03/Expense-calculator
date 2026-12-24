@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { useAuth } from '@/providers/AuthProvider'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { SyncService } from '@/services/SyncService'
-import { Cloud, CloudOff, LogOut, Check, AlertTriangle, RefreshCw, Download, UploadCloud, LockKeyhole } from 'lucide-react'
+import { Cloud, CloudOff, LogOut, Check, AlertTriangle, RefreshCw, Download, UploadCloud, LockKeyhole, Trash2 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 export function SyncCard({ compact = false }: { compact?: boolean }) {
@@ -16,9 +16,10 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
   const [signInError, setSignInError] = useState<string | null>(null)
   const [signingIn, setSigningIn] = useState(false)
   const [rechecking, setRechecking] = useState(false)
-  const [busy, setBusy] = useState<null | 'backup' | 'restore'>(null)
+  const [busy, setBusy] = useState<null | 'backup' | 'restore' | 'delete'>(null)
   const [actionMsg, setActionMsg] = useState<string | null>(null)
   const [confirmRestore, setConfirmRestore] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const handleBackupNow = async () => {
     if (!user) return
@@ -44,6 +45,21 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
       setTimeout(() => window.location.reload(), 900)
     } else {
       setActionMsg(`Restore failed: ${res.error || 'unknown error'}`)
+    }
+  }
+
+  const handleDeleteCloud = async () => {
+    if (!user) return
+    setConfirmDelete(false)
+    setBusy('delete')
+    setActionMsg(null)
+    const result = await SyncService.deleteCloudBackup(user.id)
+    setBusy(null)
+    if (result.success) {
+      setLastSync(null)
+      setActionMsg('Cloud backup deleted. Your data on this device is unchanged.')
+    } else {
+      setActionMsg(`Delete failed: ${result.error || 'unknown error'}`)
     }
   }
 
@@ -89,7 +105,7 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
 
   if (loading) return null
 
-  if (!cloudAllowed) {
+  if (!cloudAllowed && !user) {
     if (compact) return null
     return (
       <button
@@ -147,9 +163,11 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
             <div>
               <p className="text-xs font-semibold text-foreground">{user.user_metadata?.full_name || user.email}</p>
               {cloudDown ? (
-                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Cloud unreachable — not syncing</p>
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Cloud unreachable — backup paused</p>
+              ) : !cloudAllowed ? (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">New cloud backups paused on Free</p>
               ) : (
-                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">Linked to cloud • Auto-synced</p>
+                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">PennyFlow Cloud · protected backup</p>
               )}
             </div>
           </div>
@@ -167,53 +185,62 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
           <span className="text-muted-foreground">
             Status:{' '}
             <span className={cloudDown ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
-              {cloudDown ? 'Backup paused' : 'Backed up to cloud'}
+              {cloudDown ? 'Backup paused' : cloudAllowed ? 'Atomic cloud backup enabled' : 'Restore and delete remain available'}
             </span>
           </span>
-          {formattedSync && <span className="text-muted-foreground">Last sync: {formattedSync}</span>}
+          {formattedSync && <span className="text-muted-foreground">Last backup: {formattedSync}</span>}
         </div>
 
-        {/* Manual backup / restore controls (available when the cloud is up) */}
+        {/* Restore/delete stay available after downgrade; only new writes are gated. */}
         {!cloudDown && (
           <div className="space-y-2">
-            <div className="flex gap-2">
-              <button
-                onClick={handleBackupNow}
-                disabled={busy !== null}
-                className="flex-1 h-8 rounded-lg bg-secondary text-foreground text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-secondary/80 disabled:opacity-50"
-              >
-                {busy === 'backup' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3 h-3" />}
-                Back up now
-              </button>
+            <div className="grid grid-cols-2 gap-2">
+              {cloudAllowed && (
+                <button
+                  onClick={handleBackupNow}
+                  disabled={busy !== null}
+                  className="col-span-2 h-9 rounded-lg bg-primary text-primary-foreground text-[11px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {busy === 'backup' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3 h-3" />}
+                  Back up now
+                </button>
+              )}
               <button
                 onClick={() => setConfirmRestore(true)}
                 disabled={busy !== null}
-                className="flex-1 h-8 rounded-lg bg-secondary text-foreground text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-secondary/80 disabled:opacity-50"
+                className="h-9 rounded-lg bg-secondary text-foreground text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-secondary/80 disabled:opacity-50"
               >
                 {busy === 'restore' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                Restore from cloud
+                Restore
+              </button>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                disabled={busy !== null}
+                className="h-9 rounded-lg bg-red-500/5 text-red-500 text-[11px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {busy === 'delete' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                Delete cloud copy
               </button>
             </div>
 
             {confirmRestore && (
               <div className="rounded-lg bg-secondary/60 border border-border/50 p-2.5 space-y-2">
                 <p className="text-[10px] text-muted-foreground leading-snug">
-                  Replace the data on this device with your cloud backup? This overwrites current local data with what&apos;s
-                  saved in your account.
+                  Replace every PennyFlow record and backed-up preference on this device with the complete cloud backup? The restore is validated and committed atomically.
                 </p>
                 <div className="flex gap-2">
-                  <button
-                    onClick={handleRestore}
-                    className="flex-1 h-7 rounded-md bg-primary text-primary-foreground text-[10px] font-bold hover:opacity-90"
-                  >
-                    Yes, restore
-                  </button>
-                  <button
-                    onClick={() => setConfirmRestore(false)}
-                    className="h-7 px-3 rounded-md bg-secondary text-muted-foreground text-[10px] font-semibold hover:text-foreground"
-                  >
-                    Cancel
-                  </button>
+                  <button onClick={handleRestore} className="flex-1 h-7 rounded-md bg-primary text-primary-foreground text-[10px] font-bold">Yes, restore</button>
+                  <button onClick={() => setConfirmRestore(false)} className="h-7 px-3 rounded-md bg-secondary text-muted-foreground text-[10px] font-semibold">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {confirmDelete && (
+              <div className="rounded-lg bg-red-500/5 border border-red-500/20 p-2.5 space-y-2">
+                <p className="text-[10px] text-muted-foreground leading-snug">Permanently delete your cloud backup? Data stored on this device will not be changed.</p>
+                <div className="flex gap-2">
+                  <button onClick={handleDeleteCloud} className="flex-1 h-7 rounded-md bg-red-500 text-white text-[10px] font-bold">Delete cloud copy</button>
+                  <button onClick={() => setConfirmDelete(false)} className="h-7 px-3 rounded-md bg-secondary text-muted-foreground text-[10px] font-semibold">Cancel</button>
                 </div>
               </div>
             )}
@@ -260,9 +287,9 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
               {cloudUnreachable ? <CloudOff className="w-4 h-4 text-amber-500" /> : <Cloud className="w-4 h-4 text-primary" />}
             </div>
             <div>
-              <p className="text-xs font-bold text-foreground">Sync across devices</p>
+              <p className="text-xs font-bold text-foreground">Protected cloud backup</p>
               <p className="text-[10px] text-muted-foreground">
-                {cloudUnreachable ? 'Cloud server unreachable' : 'Sign in to backup and access your data anywhere'}
+                {cloudUnreachable ? 'Cloud server unreachable' : 'Sign in to keep an account-linked recovery copy'}
               </p>
             </div>
           </div>

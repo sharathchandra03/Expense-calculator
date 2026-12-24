@@ -126,6 +126,8 @@ export interface BillingSummary {
   planCode: PlanCode
   planName: string
   subscription: BillingSubscriptionRecord | null
+  /** Live provider-managed renewal (cancellable), independent of the access grant. */
+  managedSubscription: BillingSubscriptionRecord | null
   entitlements: Record<FeatureKey, FeatureEntitlement>
   payments: PaymentHistoryItem[]
   trialEligible: boolean

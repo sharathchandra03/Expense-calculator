@@ -4,6 +4,7 @@
  */
 
 import { Transaction, Budget } from '@/db/schema'
+import { isConsumption } from '@/services/LedgerAccountingService'
 
 export interface BudgetStatus {
   budgetId: string
@@ -35,7 +36,7 @@ export class BudgetManagementService {
       .filter(tx => {
         const txDate = new Date(tx.date + 'T00:00:00')
         return (
-          tx.type === 'expense' &&
+          isConsumption(tx) &&
           tx.category.toLowerCase() === category.toLowerCase() &&
           txDate >= start &&
           // end is exclusive (it's the start of the next period) so a
@@ -195,7 +196,7 @@ export class BudgetManagementService {
     const end = new Date(endDate + 'T00:00:00')
     return transactions
       .filter(tx => {
-        if (tx.type !== 'expense') return false
+        if (!isConsumption(tx)) return false
         const txDate = new Date(tx.date + 'T00:00:00')
         if (txDate < start || txDate >= end) return false
         return tracksAll || cats.includes(tx.category.toLowerCase())

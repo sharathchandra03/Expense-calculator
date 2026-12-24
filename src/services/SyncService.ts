@@ -1,323 +1,310 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { db } from '@/db/schema'
-import { CLOUD_SYNC_TABLES, SYNC_PREFERENCE_KEYS, USER_CONTENT_TABLES, isUserDataTableName } from '@/db/user-data-registry'
+import {
+  BACKUP_PREFERENCE_KEYS,
+  CLOUD_SYNC_TABLES,
+  USER_CONTENT_TABLES,
+  USER_DATA_TABLES,
+  type UserDataTableName,
+} from '@/db/user-data-registry'
+import { DataExportService, recordBackup, type FullBackupFile } from '@/services/DataExportService'
+import { LocalDataService } from '@/services/LocalDataService'
 
-const SYNC_TABLES = CLOUD_SYNC_TABLES
+export const SYNCED_PREFERENCE_LS_KEYS: readonly string[] = BACKUP_PREFERENCE_KEYS
 
-/**
- * The actual localStorage keys that are synced. Exported so the auto-sync
- * provider can detect same-tab writes to these keys and trigger a push.
- */
-export const SYNCED_PREFERENCE_LS_KEYS: readonly string[] = Object.values(SYNC_PREFERENCE_KEYS)
+const LINKED_KEY = 'pennyflow-account-linked'
+const generationKey = (userId: string) => `pennyflow-cloud-generation:${userId}`
 
-/** Read all synced preferences from localStorage into a cloud-storable blob. */
-function buildPreferences(): Record<string, string> {
-  const prefs: Record<string, string> = {}
-  for (const [cloudKey, lsKey] of Object.entries(SYNC_PREFERENCE_KEYS)) {
-    const val = localStorage.getItem(lsKey)
-    if (val !== null) prefs[cloudKey] = val
-  }
-  return prefs
+interface CloudBackupRow {
+  generation: string
+  payload: unknown
+  checksum: string
+  backup_version: number
+  updated_at: string
 }
 
-/** Write a cloud preferences blob back into localStorage. */
-function applyPreferences(prefs: Record<string, unknown> | null | undefined): void {
-  if (!prefs) return
-  for (const [cloudKey, lsKey] of Object.entries(SYNC_PREFERENCE_KEYS)) {
-    const val = prefs[cloudKey]
-    if (val !== undefined && val !== null && val !== '') {
-      localStorage.setItem(lsKey, String(val))
-    }
+interface SyncResult {
+  success: boolean
+  error?: string
+  code?: 'conflict' | 'not_configured' | 'owner_mismatch'
+  isEmpty?: boolean
+}
+
+const LEGACY_PREFERENCE_KEYS: Record<string, string> = {
+  currency: 'finance-os-currency',
+  theme: 'finance-os-theme',
+  notifications: 'finance-os-notifications',
+  profile: 'finance-os-profile',
+  onboardingDone: 'finance-os-onboarding-done',
+  recentSearches: 'finance-os-recent-searches',
+  onboardingLastShown: 'finance-os-onboarding-last-shown',
+  appConfig: 'pennyflow-app-config',
+  hiddenCategories: 'pennyflow-hidden-categories',
+  categoryOrder: 'pennyflow-category-order',
+  customAccountTypes: 'pennyflow-custom-account-types',
+  hiddenAccountTypes: 'pennyflow-hidden-account-types',
+  dashOrder: 'pennyflow-dash-order',
+  dashHidden: 'pennyflow-dash-hidden',
+  dashCompact: 'pennyflow-dash-compact',
+  quickActions: 'pennyflow-quick-actions',
+  overviewOrder: 'pennyflow-overview-order',
+  analyticsOrder: 'pennyflow-analytics-order',
+  pennyflowTheme: 'pennyflow-theme',
+  notes: 'pennyflow-notes',
+}
+
+function randomGeneration(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function primaryKeyFor(tableName: UserDataTableName, row: unknown, index: number): string {
+  const keyPath = db.table(tableName).schema.primKey.keyPath
+  if (row && typeof row === 'object' && !Array.isArray(row) && typeof keyPath === 'string') {
+    const value = (row as Record<string, unknown>)[keyPath]
+    if (value !== undefined && value !== null) return JSON.stringify(value)
+  }
+  return `__row_${index}_${JSON.stringify(row)}`
+}
+
+/** Local rows win an ID conflict; cloud-only rows are retained. */
+function mergeBackups(local: FullBackupFile, cloud: FullBackupFile): FullBackupFile {
+  const tables = {} as Record<UserDataTableName, unknown[]>
+  for (const name of USER_DATA_TABLES) {
+    const merged = new Map<string, unknown>()
+    cloud.tables[name].forEach((row, index) => merged.set(primaryKeyFor(name, row, index), row))
+    local.tables[name].forEach((row, index) => merged.set(primaryKeyFor(name, row, index), row))
+    tables[name] = [...merged.values()]
+  }
+  return {
+    app: 'pennyflow',
+    type: 'full-backup',
+    version: 2,
+    exportDate: new Date().toISOString(),
+    tables,
+    preferences: { ...cloud.preferences, ...local.preferences },
   }
 }
 
-/**
- * SyncService — Production-safe cloud sync
- *
- * RULES:
- * 1. NEVER push empty data that would overwrite non-empty cloud data
- * 2. NEVER clear local tables during a pull unless local is confirmed empty
- * 3. On first sign-in with existing local data → MERGE into cloud (local wins)
- * 4. On sign-in with empty local → RESTORE from cloud (cloud wins)
- * 5. On subsequent syncs → push local changes to cloud (local is source of truth)
- * 6. Focus-pull is disabled — only explicit pull or initial sync triggers cloud restore
- */
+function legacyPreferences(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const localKey = LEGACY_PREFERENCE_KEYS[key]
+      ?? ((BACKUP_PREFERENCE_KEYS as readonly string[]).includes(key) ? key : undefined)
+    if (localKey && typeof raw === 'string') out[localKey] = raw
+  }
+  return out
+}
+
 export class SyncService {
-  /**
-   * Push all local IndexedDB data to Supabase.
-   * SAFETY: Will NOT push if all major tables are empty (prevents accidental cloud wipe).
-   */
-  static async pushToCloud(userId: string): Promise<{ success: boolean; error?: string }> {
-    if (!isSupabaseConfigured) return { success: false, error: 'Cloud sync not configured' }
-    try {
-      // Safety check: don't push TABLE data if the local DB appears empty
-      // (prevents overwriting a good cloud backup with nothing). Preferences
-      // are still pushed below, so prefs-only changes (dashboard layout,
-      // notes, theme, ...) are backed up even on an otherwise-empty DB.
-      const counts = await Promise.all(USER_CONTENT_TABLES.map((tableName) => db.table(tableName).count()))
-      const dataTablesEmpty = counts.every((count) => count === 0)
+  private static expectedGeneration(userId: string): string | null {
+    return localStorage.getItem(generationKey(userId))
+  }
 
-      if (dataTablesEmpty) {
-        // Skip table push to avoid wiping cloud backup, but still sync prefs.
-        await SyncService.pushPreferences(userId)
-        return { success: true }
-      }
+  private static rememberGeneration(userId: string, generation: string): void {
+    localStorage.setItem(generationKey(userId), generation)
+  }
 
-      // Read all tables in PARALLEL, then upsert in PARALLEL.
-      // The old serial loop did 19+ sequential round-trips to Supabase which
-      // blocked the main thread for seconds on every push. Reading all tables
-      // concurrently and batching the upserts eliminates that hang.
-      const reads = await Promise.all(
-        SYNC_TABLES.map(async (tableName) => {
-          const table = db.table(tableName)
-          if (!table) return { tableName, data: [] }
-          const data = await table.toArray()
-          return { tableName, data }
-        })
-      )
-
-      const upserts = await Promise.all(
-        reads.map(({ tableName, data }) =>
-          supabase
-            .from('user_data')
-            .upsert(
-              {
-                user_id: userId,
-                table_name: tableName,
-                data,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'user_id,table_name' }
-            )
-            .then(({ error }) => ({ tableName, error }))
-        )
-      )
-
-      const failed = upserts.find(r => r.error)
-      if (failed) {
-        return { success: false, error: `Failed to sync ${failed.tableName}: ${failed.error!.message}` }
-      }
-
-      // Sync localStorage preferences
-      await SyncService.pushPreferences(userId)
-
-      localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
-      return { success: true }
-    } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+  private static async fetchAtomicBackup(userId: string): Promise<{ backup: FullBackupFile; row: CloudBackupRow } | null> {
+    const { data, error } = await supabase
+      .from('user_backups')
+      .select('generation, payload, checksum, backup_version, updated_at')
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (error) {
+      // 42P01 means the launch-hardening migration has not been applied.
+      if (error.code === '42P01') return null
+      throw new Error(`Cloud backup read failed: ${error.message}`)
     }
+    if (!data) return null
+    const row = data as CloudBackupRow
+    const backup = await DataExportService.validateFullBackup(row.payload)
+    if (backup.integrity?.checksum && backup.integrity.checksum !== row.checksum) {
+      throw new Error('Cloud backup checksum metadata does not match its payload.')
+    }
+    return { backup, row }
   }
 
-  /**
-   * Push the localStorage preference bundle to the cloud `_preferences` row.
-   * Kept separate so it can run even when data tables are empty.
-   */
-  static async pushPreferences(userId: string): Promise<void> {
-    if (!isSupabaseConfigured) return
-    const preferences = buildPreferences()
-    await supabase
+  private static async fetchLegacyBackup(userId: string): Promise<FullBackupFile | null> {
+    const { data: rows, error } = await supabase
       .from('user_data')
-      .upsert({
-        user_id: userId,
-        table_name: '_preferences',
-        data: preferences,
-        updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'user_id,table_name',
-      })
+      .select('table_name, data')
+      .eq('user_id', userId)
+    if (error) throw new Error(`Legacy cloud backup read failed: ${error.message}`)
+    if (!rows?.length) return null
+
+    const tables = Object.fromEntries(
+      USER_DATA_TABLES.map(name => [name, [] as unknown[]]),
+    ) as unknown as Record<UserDataTableName, unknown[]>
+    let preferences: Record<string, string> = {}
+    for (const row of rows) {
+      if (row.table_name === '_preferences') {
+        preferences = legacyPreferences(row.data)
+      } else if ((USER_DATA_TABLES as readonly string[]).includes(row.table_name) && Array.isArray(row.data)) {
+        tables[row.table_name as UserDataTableName] = row.data
+      }
+    }
+    return DataExportService.validateFullBackup({
+      app: 'pennyflow',
+      type: 'full-backup',
+      version: 2,
+      exportDate: new Date().toISOString(),
+      tables,
+      preferences,
+    })
   }
 
-  /**
-   * Pull data from Supabase and REPLACE local IndexedDB.
-   * SAFETY: Only called when local is confirmed EMPTY (new device / fresh install).
-   * For merge scenarios, use mergeFromCloud() instead.
-   */
-  static async pullFromCloud(userId: string): Promise<{ success: boolean; error?: string; isEmpty?: boolean }> {
-    if (!isSupabaseConfigured) return { success: false, error: 'Cloud sync not configured' }
-    try {
-      const { data: rows, error } = await supabase
-        .from('user_data')
-        .select('table_name, data, updated_at')
-        .eq('user_id', userId)
+  static async pushToCloud(userId: string): Promise<SyncResult> {
+    if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
+    const owner = LocalDataService.currentOwner()
+    if (owner !== `user:${userId}`) {
+      return { success: false, code: 'owner_mismatch', error: 'This device data is not owned by the signed-in account.' }
+    }
 
+    try {
+      const backup = await DataExportService.buildFullBackup()
+      if (!backup.integrity) throw new Error('Backup integrity manifest was not created.')
+      const expected = this.expectedGeneration(userId)
+
+      // A linked/stale device with no known generation must never overwrite an
+      // existing backup. Initial guest migration uses mergeLocalIntoCloud().
+      if (!expected) {
+        const existing = await this.fetchAtomicBackup(userId)
+        if (existing) {
+          return {
+            success: false,
+            code: 'conflict',
+            error: 'A newer cloud backup already exists. Restore or merge it before backing up this device.',
+          }
+        }
+      }
+
+      const generation = randomGeneration()
+      const { error } = await supabase.rpc('save_user_backup', {
+        p_user_id: userId,
+        p_expected_generation: expected,
+        p_new_generation: generation,
+        p_payload: backup,
+        p_checksum: backup.integrity.checksum,
+        p_backup_version: backup.version,
+      })
       if (error) {
+        if (error.message.includes('backup_conflict')) {
+          return { success: false, code: 'conflict', error: 'Cloud backup changed on another device. Nothing was overwritten.' }
+        }
         return { success: false, error: error.message }
       }
 
-      if (!rows || rows.length === 0) {
-        return { success: true, isEmpty: true }
+      this.rememberGeneration(userId, generation)
+      localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
+      recordBackup('cloud')
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cloud backup failed.' }
+    }
+  }
+
+  /** Kept for callers that only know a preference changed; backups are atomic. */
+  static async pushPreferences(userId: string): Promise<void> {
+    const result = await this.pushToCloud(userId)
+    if (!result.success) throw new Error(result.error || 'Cloud backup failed.')
+  }
+
+  static async pullFromCloud(userId: string): Promise<SyncResult> {
+    if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
+    try {
+      const counts = await Promise.all(USER_CONTENT_TABLES.map(name => db.table(name).count()))
+      if (counts.some(count => count > 0)) {
+        return { success: false, error: 'Local data is not empty. Use the explicit merge or restore action.' }
       }
 
-      // Double-check: only restore if local is truly empty
-      const localCounts = await Promise.all(USER_CONTENT_TABLES.map((tableName) => db.table(tableName).count()))
-      if (localCounts.some((count) => count > 0)) {
-        // Local has data — do NOT overwrite. Use mergeFromCloud instead.
-        return { success: true, isEmpty: false }
-      }
+      const atomic = await this.fetchAtomicBackup(userId)
+      const backup = atomic?.backup ?? await this.fetchLegacyBackup(userId)
+      if (!backup) return { success: true, isEmpty: true }
 
-      // Safe to restore — local is empty
-      for (const row of rows) {
-        if (row.table_name === '_preferences') {
-          applyPreferences(row.data as Record<string, unknown>)
-          continue
-        }
-
-        if (!isUserDataTableName(row.table_name)) continue
-        const table = db.table(row.table_name)
-
-        const cloudData = row.data as unknown[]
-        if (!Array.isArray(cloudData) || cloudData.length === 0) continue
-
-        // Clear and restore (safe because we confirmed local is empty above)
-        await table.clear()
-        await table.bulkAdd(cloudData)
-
-        // Restore profile to localStorage as backup
-        if (row.table_name === 'userProfile' && cloudData.length > 0) {
-          const value = cloudData[0]
-          if (value && typeof value === 'object' && !Array.isArray(value)) {
-            const profile = value as Record<string, unknown>
-            const name = typeof profile.name === 'string' ? profile.name : ''
-            const email = typeof profile.email === 'string' ? profile.email : ''
-            const avatar = typeof profile.avatar === 'string' ? profile.avatar : undefined
-            const currency = typeof profile.currency === 'string' ? profile.currency : undefined
-            localStorage.setItem('finance-os-profile', JSON.stringify({ name, email, avatar }))
-            if (currency) localStorage.setItem('finance-os-currency', currency)
-          }
-        }
-      }
-
+      await DataExportService.restoreFullBackup(backup)
+      if (atomic) this.rememberGeneration(userId, atomic.row.generation)
+      this.markAccountLinked(userId)
       localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
       return { success: true }
-    } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cloud restore failed.' }
     }
   }
 
-  /**
-   * Merge local guest data INTO cloud account on first sign-in.
-   * Strategy: Local data wins (it's the most recent user activity).
-   * Cloud data for tables that are empty locally gets restored.
-   * This preserves guest data while also restoring any previous cloud data the user had.
-   */
-  static async mergeLocalIntoCloud(userId: string): Promise<{ success: boolean; error?: string }> {
-    if (!isSupabaseConfigured) return { success: false, error: 'Cloud sync not configured' }
+  static async mergeLocalIntoCloud(userId: string): Promise<SyncResult> {
+    if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
     try {
-      // First, fetch what's in the cloud
-      const { data: rows, error } = await supabase
-        .from('user_data')
-        .select('table_name, data, updated_at')
-        .eq('user_id', userId)
+      const local = await DataExportService.buildFullBackup()
+      const atomic = await this.fetchAtomicBackup(userId)
+      const cloud = atomic?.backup ?? await this.fetchLegacyBackup(userId)
 
-      if (error) {
-        // If cloud fetch fails, just push local data
-        return await SyncService.pushToCloud(userId)
+      if (cloud) {
+        const merged = mergeBackups(local, cloud)
+        await DataExportService.restoreFullBackup(merged)
       }
+      if (atomic) this.rememberGeneration(userId, atomic.row.generation)
 
-      const cloudDataMap: Record<string, unknown[]> = {}
-      if (rows) {
-        for (const row of rows) {
-          if (row.table_name === '_preferences') continue
-          if (Array.isArray(row.data)) {
-            cloudDataMap[row.table_name] = row.data
-          }
-        }
-      }
-
-      // For each table: if local has data → keep local (push to cloud later)
-      // If local is empty but cloud has data → restore cloud data locally
-      for (const tableName of SYNC_TABLES) {
-        const table = db.table(tableName)
-
-        const localCount = await table.count()
-        const cloudData = cloudDataMap[tableName]
-
-        if (localCount === 0 && cloudData && cloudData.length > 0) {
-          // Local empty, cloud has data → restore from cloud
-          await table.bulkAdd(cloudData)
-        }
-        // If local has data → it stays (will be pushed to cloud below)
-      }
-
-      // Now push the merged result to cloud
-      return await SyncService.pushToCloud(userId)
-    } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+      const result = await this.pushToCloud(userId)
+      if (result.success) this.markAccountLinked(userId)
+      return result
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cloud merge failed.' }
     }
   }
 
-  /**
-   * Force-restore from cloud, REPLACING local data.
-   *
-   * Unlike pullFromCloud (which only restores when local is empty), this is the
-   * explicit "get my old data back" action the user triggers from Settings.
-   * It clears each synced table and repopulates it from the cloud copy, so a
-   * user who reinstalled — or is on a device with stale/partial data — can pull
-   * their real account back on demand. Guarded by a confirmation in the UI.
-   *
-   * Returns isEmpty:true (and changes nothing) if the account has no cloud data.
-   */
-  static async forceRestoreFromCloud(userId: string): Promise<{ success: boolean; error?: string; isEmpty?: boolean }> {
-    if (!isSupabaseConfigured) return { success: false, error: 'Cloud sync not configured' }
+  static async forceRestoreFromCloud(userId: string): Promise<SyncResult> {
+    if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
     try {
-      const { data: rows, error } = await supabase
-        .from('user_data')
-        .select('table_name, data, updated_at')
-        .eq('user_id', userId)
+      const atomic = await this.fetchAtomicBackup(userId)
+      const backup = atomic?.backup ?? await this.fetchLegacyBackup(userId)
+      if (!backup) return { success: true, isEmpty: true }
 
-      if (error) return { success: false, error: error.message }
-      if (!rows || rows.length === 0) return { success: true, isEmpty: true }
-
-      for (const row of rows) {
-        if (row.table_name === '_preferences') {
-          applyPreferences(row.data as Record<string, unknown>)
-          continue
-        }
-
-        if (!isUserDataTableName(row.table_name)) continue
-        const table = db.table(row.table_name)
-
-        const cloudData = row.data as unknown[]
-        if (!Array.isArray(cloudData)) continue
-
-        // Replace local table contents with the cloud copy.
-        await table.clear()
-        if (cloudData.length > 0) await table.bulkAdd(cloudData)
-      }
-
+      await DataExportService.restoreFullBackup(backup)
+      if (atomic) this.rememberGeneration(userId, atomic.row.generation)
+      this.markAccountLinked(userId)
       localStorage.setItem('pennyflow-last-sync', new Date().toISOString())
-      SyncService.markAccountLinked(userId)
       return { success: true }
-    } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : 'Unknown error' }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cloud restore failed.' }
     }
   }
 
-  /**
-   * Get last sync timestamp
-   */
+  /** Existing cloud data remains readable and deletable after downgrade. */
+  static async deleteCloudBackup(userId: string): Promise<SyncResult> {
+    if (!isSupabaseConfigured) return { success: false, code: 'not_configured', error: 'Cloud backup is not configured.' }
+    try {
+      const [{ error: atomicError }, { error: legacyError }] = await Promise.all([
+        supabase.from('user_backups').delete().eq('user_id', userId),
+        supabase.from('user_data').delete().eq('user_id', userId),
+      ])
+      if (atomicError && atomicError.code !== '42P01') throw atomicError
+      if (legacyError) throw legacyError
+      localStorage.removeItem(generationKey(userId))
+      localStorage.removeItem('pennyflow-last-sync')
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cloud backup deletion failed.' }
+    }
+  }
+
   static getLastSync(): string | null {
     return localStorage.getItem('pennyflow-last-sync')
   }
 
-  /**
-   * Check if this user has ever synced before
-   */
   static hasEverSynced(): boolean {
-    return !!localStorage.getItem('pennyflow-last-sync')
+    return Boolean(localStorage.getItem('pennyflow-last-sync'))
   }
 
-  /**
-   * Mark that the user's account has been linked (first sign-in merge done)
-   */
   static markAccountLinked(userId: string): void {
-    localStorage.setItem('pennyflow-account-linked', userId)
+    localStorage.setItem(LINKED_KEY, userId)
+    LocalDataService.claimForUser(userId)
   }
 
-  /**
-   * Check if this device has already been linked to this user
-   */
   static isAccountLinked(userId: string): boolean {
-    return localStorage.getItem('pennyflow-account-linked') === userId
+    return localStorage.getItem(LINKED_KEY) === userId
   }
 }
+
+// Keep this export for modules that enumerate cloud-covered tables.
+export const SYNC_TABLES = CLOUD_SYNC_TABLES

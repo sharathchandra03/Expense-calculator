@@ -1,58 +1,65 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import React, { useMemo, useState } from 'react'
+import { AnimatePresence } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID } from '@/db/schema'
-import { formatCurrency, cn } from '@/lib/utils'
-import {
-  Heart, TrendingUp, Clock, AlertCircle, Check, X,
-  ChevronRight, Calendar, Percent, User, Trash2, Edit2, History, Plus, CheckCircle2
-} from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { CheckCircle2, History, Pencil, Plus, Trash2, Handshake, AlertTriangle, Search } from 'lucide-react'
+import { db, generateUUID, type Lending } from '@/db/schema'
+import { cn, formatCurrency } from '@/lib/utils'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 import { AmountInput } from '@/components/ui/amount-input'
-import { Select } from '@/components/ui/select'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { DatePicker } from '@/components/ui/date-picker'
-import { useUndo } from '@/components/ui/undo-toast'
-import { useToast } from '@/components/ui/toast-notification'
-import { AccountSelect } from '@/components/ui/account-select'
-import { LendingService } from '@/services/LendingService'
 import { Amount } from '@/components/ui/amount'
+import { AccountSelect } from '@/components/ui/account-select'
+import { DatePicker } from '@/components/ui/date-picker'
+import { SegmentedControl } from '@/components/ui/segmented-control'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { useToast } from '@/components/ui/toast-notification'
+import { useUndo } from '@/components/ui/undo-toast'
+import { BottomSheet } from '@/components/modules/ledger/ledger-ui'
 import { LendingHistorySheet } from '@/components/modules/lending-history-sheet'
+import {
+  ActionPill, EmptyPanel, Field, HeroIconButton, HeroStat, PersonAvatar, PrimaryButton, ScreenHero,
+  SoftCard, StatusChip, textInputClass,
+} from '@/components/ui/people-kit'
+import { LendingService } from '@/services/LendingService'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
+
+type Filter = 'all' | 'lent' | 'borrowed'
+type InterestType = Lending['interestType']
 
 /** Pick a sensible default account: last used, else bank, else cash, else the first one. */
 function useDefaultAccount() {
-  const accounts = useLiveQuery(() => db.accounts.toArray())
-  const list = React.useMemo(() => (Array.isArray(accounts) ? accounts : []), [accounts])
-  const defaultId = React.useMemo(() => {
+  const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
+  const defaultId = useMemo(() => {
     const last = SmartDefaultsService.getLastUsedAccount()
-    return (
-      (last && list.find(a => a.id === last)?.id) ||
-      list.find(a => a.type === 'bank')?.id ||
-      list.find(a => a.type === 'cash')?.id ||
-      list[0]?.id ||
-      ''
-    )
-  }, [list])
-  return { accounts: list, defaultId }
+    return (last && accounts.find(a => a.id === last)?.id)
+      || accounts.find(a => a.type === 'bank')?.id
+      || accounts.find(a => a.type === 'cash')?.id
+      || accounts[0]?.id
+      || ''
+  }, [accounts])
+  return { accounts, defaultId }
 }
 
-/** Checklist of where a recorded payment will appear. */
-function WhereItShowsUp({ lines }: { lines: { label: string; value: string }[] }) {
+const daysUntil = (due: string) => {
+  const today = new Date(`${localDateKey()}T00:00:00`).getTime()
+  const target = new Date(`${due.slice(0, 10)}T00:00:00`).getTime()
+  return Math.round((target - today) / 86_400_000)
+}
+
+const fmtDate = (value: string) =>
+  new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+
+/** Explains where a recorded payment will show up, before the user commits. */
+function Impact({ lines }: { lines: { label: string; value: string }[] }) {
   return (
-    <div className="rounded-xl border border-primary/15 bg-primary/5 px-3 py-2.5">
-      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">When you save, this updates</p>
-      <ul className="space-y-1.5">
-        {lines.map(l => (
-          <li key={l.label} className="flex items-start gap-2 text-[11.5px] leading-snug">
-            <CheckCircle2 className="mt-px h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />
-            <span className="min-w-0">
-              <span className="font-semibold text-foreground">{l.label}</span>
-              <span className="text-muted-foreground"> · {l.value}</span>
-            </span>
+    <div className="rounded-2xl border border-primary/15 bg-primary/5 p-3.5">
+      <p className="mb-2 text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">When you save, this updates</p>
+      <ul className="space-y-2">
+        {lines.map(line => (
+          <li key={line.label} className="flex items-start gap-2 text-[12.5px] leading-snug">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" />
+            <span><span className="font-semibold text-foreground">{line.label}</span><span className="text-muted-foreground"> · {line.value}</span></span>
           </li>
         ))}
       </ul>
@@ -60,1100 +67,450 @@ function WhereItShowsUp({ lines }: { lines: { label: string; value: string }[] }
   )
 }
 
-/** Small info line explaining which transaction will be created. */
-function ImpactNote({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="rounded-xl bg-primary/5 border border-primary/15 px-3 py-2 text-[11px] leading-snug text-muted-foreground">
-      {children}
-    </p>
-  )
-}
-
-interface LendingRecord {
-  id: string
-  contactName: string
-  type: 'lent' | 'borrowed'
-  amount: number
-  interestRate: number
-  interestType: 'none' | 'simple' | 'compound'
-  expectedRepaymentDate?: string
-  status: 'active' | 'paid'
-  createdAt: string
-  description?: string
-}
-
 export function LendingDashboard() {
-  const [filterType, setFilterType] = useState<'all' | 'lent' | 'borrowed'>('all')
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editTab, setEditTab] = useState<'edit' | 'payment'>('edit')
-  const [showNewForm, setShowNewForm] = useState(false)
-  // Confirmation dialog state
-  const [confirmAction, setConfirmAction] = useState<{ type: 'delete'; id: string; name: string } | null>(null)
-  const [settleId, setSettleId] = useState<string | null>(null)
+  const lending = useLiveQuery(() => db.lending.toArray()) ?? []
+  const { showToast } = useToast()
+  const { showUndo } = useUndo()
+
+  const [filter, setFilter] = useState<Filter>('all')
+  const [search, setSearch] = useState('')
+  const [sheet, setSheet] = useState<
+    | { kind: 'record'; id?: string }
+    | { kind: 'payment'; id: string }
+    | { kind: 'settle'; id: string }
+    | null
+  >(null)
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [historyJustRecorded, setHistoryJustRecorded] = useState(false)
+  const [deleting, setDeleting] = useState<Lending | null>(null)
 
-  const { showUndo } = useUndo()
-  const lending = useLiveQuery(() => db.lending.toArray()) || []
-
-  // Calculate interest accrued
-  const calculateAccruedInterest = (record: LendingRecord) => {
-    if (record.interestType === 'none') return 0
-
-    const createdDate = new Date(record.createdAt)
-    const now = new Date()
-    const daysElapsed = Math.floor((now.getTime() - createdDate.getTime()) / (1000 * 60 * 60 * 24))
-
-    if (record.interestType === 'simple') {
-      return (record.amount * record.interestRate * daysElapsed) / (100 * 365)
-    }
-
-    // Compound interest (annually)
-    const yearsElapsed = daysElapsed / 365
-    return record.amount * (Math.pow(1 + record.interestRate / 100, yearsElapsed) - 1)
-  }
-
-  // Filtered and sorted lending records
-  const filteredLending = useMemo(() => {
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase()
     return lending
-      .filter((l) => filterType === 'all' || l.type === filterType)
-      .map((l) => ({
-        ...l,
-        accruedInterest: calculateAccruedInterest(l as LendingRecord),
-      }))
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  }, [lending, filterType])
-
-  // Summary metrics
-  const metrics = useMemo(() => {
-    const lent = filteredLending
-      .filter((l) => l.type === 'lent')
-      .reduce((sum, l) => sum + l.amount, 0)
-
-    const borrowed = filteredLending
-      .filter((l) => l.type === 'borrowed')
-      .reduce((sum, l) => sum + l.amount, 0)
-
-    const pendingInterest = filteredLending.reduce((sum, l) => sum + l.accruedInterest, 0)
-
-    const activeCount = filteredLending.filter((l) => l.status === 'active').length
-
-    return { lent, borrowed, pendingInterest, activeCount }
-  }, [filteredLending])
-
-  // Overdue detection
-  const overdueRecords = useMemo(() => {
-    const now = new Date()
-    return filteredLending.filter((l) => {
-      if (!l.expectedRepaymentDate) return false
-      const dueDate = new Date(l.expectedRepaymentDate)
-      return l.status === 'active' && dueDate < now
-    })
-  }, [filteredLending])
-
-  const handleDelete = async (id: string) => {
-    const record = lending.find(l => l.id === id)
-    if (!record) return
-    try {
-      await db.lending.delete(id)
-      showUndo(`${record.contactName} deleted`, async () => {
-        await db.lending.add(record)
+      .filter(l => filter === 'all' || l.type === filter)
+      .filter(l => !q || `${l.contactName} ${l.description ?? ''}`.toLowerCase().includes(q))
+      .map(l => {
+        const active = l.status === 'active'
+        const accrued = LendingService.accruedInterest(l)
+        const days = active && l.expectedRepaymentDate ? daysUntil(l.expectedRepaymentDate) : null
+        return { record: l, active, accrued, days, overdue: days !== null && days < 0 }
       })
-    } catch {
-      // Delete failed silently
-    }
-  }
+      .sort((a, b) =>
+        Number(b.active) - Number(a.active)
+        || Number(b.overdue) - Number(a.overdue)
+        || (a.days ?? 9e9) - (b.days ?? 9e9)
+        || b.record.createdAt.localeCompare(a.record.createdAt))
+  }, [lending, filter, search])
 
-  const daysUntilDue = (dueDate: string) => {
-    const due = new Date(dueDate)
-    const now = new Date()
-    const diffTime = due.getTime() - now.getTime()
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
-    return diffDays
+  // Totals count only money still outstanding (settled records no longer count).
+  const totals = useMemo(() => {
+    const active = lending.filter(l => l.status === 'active')
+    const lent = active.filter(l => l.type === 'lent')
+    const borrowed = active.filter(l => l.type === 'borrowed')
+    const sum = (list: Lending[]) => list.reduce((s, l) => s + (Number(l.amount) || 0), 0)
+    const interest = (list: Lending[]) => list.reduce((s, l) => s + LendingService.accruedInterest(l), 0)
+    return {
+      owedToYou: sum(lent),
+      youOwe: sum(borrowed),
+      interestEarned: interest(lent),
+      interestOwed: interest(borrowed),
+      overdue: active.filter(l => l.expectedRepaymentDate && daysUntil(l.expectedRepaymentDate) < 0).length,
+    }
+  }, [lending])
+
+  const sheetRecord = sheet && 'id' in sheet && sheet.id ? lending.find(l => l.id === sheet.id) : undefined
+
+  const confirmDelete = async () => {
+    const target = deleting
+    setDeleting(null)
+    if (!target) return
+    try {
+      const reversed = await LendingService.removeRecord(target.id)
+      showToast(reversed > 0 ? `${target.contactName} deleted and ${reversed} transaction${reversed === 1 ? '' : 's'} reversed` : `${target.contactName} deleted`, 'success')
+    } catch {
+      showToast('Could not delete this record', 'error')
+    }
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-6">
-      {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="sticky top-0 bg-background/80 backdrop-blur-md z-10 py-4 -mx-4 px-4"
+    <div className="flex flex-col pb-6">
+      <ScreenHero
+        title="Lending"
+        subtitle="Money you lent and money you borrowed"
+        action={<HeroIconButton label="Add record" onClick={() => setSheet({ kind: 'record' })}><Plus className="h-5 w-5" /></HeroIconButton>}
       >
-        <h1 className="text-xl font-bold text-foreground">Lending & Interest</h1>
-        <p className="text-xs text-muted-foreground mt-1">Track money lent and borrowed with interest calculations</p>
-      </motion.div>
+        <div className="grid grid-cols-2 gap-3">
+          <HeroStat label="Owed to you">
+            <Amount value={totals.owedToYou} size="lg" className="text-white" />
+            {totals.interestEarned > 0 && <p className="mt-0.5 text-[11px] font-medium text-white/70">+ {formatCurrency(totals.interestEarned)} interest</p>}
+          </HeroStat>
+          <HeroStat label="You owe">
+            <Amount value={totals.youOwe} size="lg" className="text-white" />
+            {totals.interestOwed > 0 && <p className="mt-0.5 text-[11px] font-medium text-white/70">+ {formatCurrency(totals.interestOwed)} interest</p>}
+          </HeroStat>
+        </div>
+        {totals.overdue > 0 && (
+          <p className="mt-3 flex items-center gap-1.5 text-[12.5px] font-semibold text-white">
+            <AlertTriangle className="h-4 w-4" /> {totals.overdue} {totals.overdue === 1 ? 'payment is' : 'payments are'} overdue
+          </p>
+        )}
+      </ScreenHero>
 
-      {/* Overdue Alert */}
-      {overdueRecords.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-start gap-3"
-        >
-          <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold text-red-600 dark:text-red-400 text-sm">
-              {overdueRecords.length} overdue payment{overdueRecords.length > 1 ? 's' : ''}
-            </p>
-            <p className="text-xs text-red-600/80 dark:text-red-400/80 mt-1">
-              You have {overdueRecords.length} lending record{overdueRecords.length > 1 ? 's' : ''} past their due date
-            </p>
+      <div className="mt-5 space-y-3">
+        <SegmentedControl<Filter>
+          ariaLabel="Filter lending"
+          value={filter}
+          onChange={setFilter}
+          options={[{ value: 'all', label: 'All' }, { value: 'lent', label: 'Lent' }, { value: 'borrowed', label: 'Borrowed' }]}
+        />
+        {lending.length > 3 && (
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or note" aria-label="Search lending"
+              className="h-12 w-full rounded-2xl border border-border bg-card pl-11 pr-4 text-[14.5px] placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20" />
           </div>
-        </motion.div>
-      )}
+        )}
+      </div>
 
-      {/* Key Metrics */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 }}
-        className="grid grid-cols-2 gap-3"
-      >
-        {[
-          {
-            label: 'Money Lent',
-            value: formatCurrency(metrics.lent),
-            icon: Heart,
-            color: 'text-pink-500',
-            bg: 'bg-pink-500/10',
-          },
-          {
-            label: 'Money Borrowed',
-            value: formatCurrency(metrics.borrowed),
-            icon: TrendingUp,
-            color: 'text-blue-500',
-            bg: 'bg-blue-500/10',
-          },
-          {
-            label: 'Accrued Interest',
-            value: formatCurrency(metrics.pendingInterest),
-            icon: Percent,
-            color: 'text-emerald-500',
-            bg: 'bg-emerald-500/10',
-          },
-          {
-            label: 'Active Records',
-            value: String(metrics.activeCount),
-            icon: Clock,
-            color: 'text-indigo-500',
-            bg: 'bg-indigo-500/10',
-          },
-        ].map((metric, i) => {
-          const Icon = metric.icon
+      <div className="mt-4 space-y-3">
+        {rows.length === 0 ? (
+          <EmptyPanel
+            icon={Handshake}
+            title={lending.length === 0 ? 'No lending records yet' : 'Nothing matches'}
+            text={lending.length === 0 ? 'Track money you lent or borrowed, with interest, repayments and a full history for each person.' : 'Try another filter or search.'}
+            action={lending.length === 0 ? (
+              <button onClick={() => setSheet({ kind: 'record' })} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-5 text-[14px] font-bold text-primary-foreground"><Plus className="h-4 w-4" />Add a record</button>
+            ) : undefined}
+          />
+        ) : rows.map(({ record, active, accrued, days, overdue }) => {
+          const summary = LendingService.summarize(record)
+          const lent = record.type === 'lent'
+          const hasInterest = record.interestType !== 'none' && record.interestRate > 0
           return (
-            <motion.div
-              key={i}
-              whileHover={{ scale: 1.02 }}
-              className="p-4 rounded-2xl bg-card border border-border/50 shadow-sm flex flex-col items-center text-center space-y-2"
-            >
-              <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center', metric.bg)}>
-                <Icon className={cn('w-5 h-5', metric.color)} />
+            <SoftCard key={record.id} className={cn('p-4', !active && 'opacity-75')}>
+              <div className="flex items-start gap-3">
+                <PersonAvatar name={record.contactName} size={44} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[16px] font-bold text-foreground">{record.contactName}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <StatusChip tone={lent ? 'good' : 'warn'}>{lent ? 'Lent' : 'Borrowed'}</StatusChip>
+                    {!active && <StatusChip tone="good">Settled</StatusChip>}
+                    {overdue && <StatusChip tone="bad">{Math.abs(days!)} {Math.abs(days!) === 1 ? 'day' : 'days'} overdue</StatusChip>}
+                    {active && days !== null && !overdue && <StatusChip tone={days <= 7 ? 'warn' : 'neutral'}>{days === 0 ? 'Due today' : `Due in ${days} ${days === 1 ? 'day' : 'days'}`}</StatusChip>}
+                  </div>
+                </div>
+                <div className="flex flex-shrink-0 items-center">
+                  <button onClick={() => setSheet({ kind: 'record', id: record.id })} aria-label={`Edit ${record.contactName}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground active:bg-secondary"><Pencil className="h-4 w-4" /></button>
+                  <button onClick={() => setDeleting(record)} aria-label={`Delete ${record.contactName}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground active:bg-secondary"><Trash2 className="h-4 w-4" /></button>
+                </div>
               </div>
-              <p className="text-[9px] text-muted-foreground uppercase font-bold tracking-wider">{metric.label}</p>
-              <p className="text-sm font-bold text-foreground">{metric.value}</p>
-            </motion.div>
+
+              <div className="mt-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  {active ? (lent ? 'Still owes you' : 'You still owe') : 'Original amount'}
+                </p>
+                <Amount value={active ? record.amount : summary.total} size="hero" className="mt-0.5 block text-foreground" />
+                <p className="mt-1 text-[12.5px] text-muted-foreground">
+                  {hasInterest
+                    ? <>{record.interestRate}% {record.interestType} · accrued <span className="font-semibold text-emerald-600 dark:text-emerald-400">{formatCurrency(accrued)}</span>
+                        {active && accrued > 0 && <> · total <span className="font-semibold text-foreground">{formatCurrency(record.amount + accrued)}</span></>}</>
+                    : 'No interest'}
+                </p>
+              </div>
+
+              {summary.repaid > 0 && (
+                <div className="mt-3">
+                  <div className="mb-1.5 flex items-center justify-between text-[12px]">
+                    <span className="text-muted-foreground">{lent ? 'Received' : 'Paid'} <span className="font-semibold text-foreground">{formatCurrency(summary.repaid)}</span> of {formatCurrency(summary.total)}</span>
+                    <span className="font-bold text-emerald-600">{Math.round(summary.progress)}%</span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${summary.progress}%` }} /></div>
+                </div>
+              )}
+
+              <p className="mt-3 text-[12px] text-muted-foreground">
+                {record.expectedRepaymentDate ? `Due ${fmtDate(record.expectedRepaymentDate)}` : 'No due date'}
+                {summary.lastRepayment && ` · last payment ${fmtDate(summary.lastRepayment.date)}`}
+              </p>
+
+              <div className="mt-3 flex gap-2">
+                {active && <ActionPill tone="primary" onClick={() => setSheet({ kind: 'payment', id: record.id })}><Plus className="h-3.5 w-3.5" strokeWidth={2.4} />Payment</ActionPill>}
+                <ActionPill onClick={() => { setHistoryJustRecorded(false); setHistoryId(record.id) }}><History className="h-3.5 w-3.5" />History</ActionPill>
+                {active && <ActionPill tone="success" onClick={() => setSheet({ kind: 'settle', id: record.id })}><CheckCircle2 className="h-3.5 w-3.5" />Settle</ActionPill>}
+              </div>
+            </SoftCard>
           )
         })}
-      </motion.div>
+      </div>
 
-      {/* Filter Tabs */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.2 }}
-        className="flex gap-2 p-1 bg-secondary rounded-xl w-fit"
-      >
-        {(['all', 'lent', 'borrowed'] as const).map((type) => (
-          <button
-            key={type}
-            onClick={() => setFilterType(type)}
-            className={cn(
-              'px-4 py-2 rounded-lg text-xs font-semibold uppercase transition-all',
-              filterType === type
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {type === 'all' ? 'All' : type === 'lent' ? 'Lent' : 'Borrowed'}
-          </button>
-        ))}
-      </motion.div>
-
-      {/* Lending Records */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
-        className="space-y-3"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-foreground">Records</h2>
-          <Button
-            size="sm"
-            onClick={() => setShowNewForm(!showNewForm)}
-            className="text-xs"
-          >
-            + Add Record
-          </Button>
-        </div>
-
-        {/* New Record Form */}
-        {showNewForm && <NewLendingForm onClose={() => setShowNewForm(false)} />}
-
-        {/* Lending Records List */}
-        {filteredLending.length > 0 ? (
-          <div className="space-y-3">
-            <AnimatePresence>
-              {filteredLending.map((record, i) => {
-                const daysLeft = record.expectedRepaymentDate ? daysUntilDue(record.expectedRepaymentDate) : 0
-                const isOverdue = daysLeft < 0
-                const isActive = record.status === 'active'
-                const summary = LendingService.summarize(record)
-
-                return (
-                  <motion.div
-                    key={record.id}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 20 }}
-                    transition={{ delay: i * 0.05 }}
-                    className={cn(
-                      'p-4 rounded-2xl border transition-all',
-                      isActive
-                        ? 'bg-secondary/50 border-border/50 hover:border-primary/30'
-                        : 'bg-secondary/30 border-border/30 opacity-60'
-                    )}
-                  >
-                    <div className="space-y-3.5">
-                      {/* Header: avatar, name, type, actions */}
-                      <div className="flex items-start gap-3">
-                        <div className={cn(
-                          'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-[15px] font-bold',
-                          record.type === 'lent' ? 'bg-pink-500/15 text-pink-500' : 'bg-blue-500/15 text-blue-500'
-                        )}>
-                          {record.contactName.trim().charAt(0).toUpperCase() || <User className="h-4 w-4" />}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <p className="truncate text-[15px] font-bold text-foreground">{record.contactName}</p>
-                            <span className={cn(
-                              'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
-                              record.type === 'lent'
-                                ? 'bg-pink-500/15 text-pink-600 dark:text-pink-400'
-                                : 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                            )}>
-                              {record.type === 'lent' ? 'Lent' : 'Borrowed'}
-                            </span>
-                            {!isActive && (
-                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">Settled</span>
-                            )}
-                          </div>
-                          {record.description && (
-                            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{record.description}</p>
-                          )}
-                        </div>
-                        <div className="flex flex-shrink-0 items-center">
-                          <button
-                            onClick={() => { setEditTab('edit'); setEditingId(record.id) }}
-                            className="rounded-full p-2 transition-colors hover:bg-primary/10"
-                            aria-label="Edit lending record"
-                          >
-                            <Edit2 className="h-4 w-4 text-muted-foreground" />
-                          </button>
-                          <button
-                            onClick={() => setConfirmAction({ type: 'delete', id: record.id, name: record.contactName })}
-                            className="rounded-full p-2 transition-colors hover:bg-destructive/10"
-                            aria-label="Delete lending record"
-                          >
-                            <Trash2 className="h-4 w-4 text-muted-foreground" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Outstanding + interest */}
-                      <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                          {isActive ? (record.type === 'lent' ? 'Still owes you' : 'You still owe') : 'Original amount'}
-                        </p>
-                        <Amount value={isActive ? record.amount : summary.total} size="lg" className="mt-0.5 block text-foreground" />
-                        <p className="mt-1 text-[12px] text-muted-foreground">
-                          {record.interestType !== 'none' || record.interestRate > 0
-                            ? <>Interest {record.interestRate}% · Accrued <span className="font-semibold text-emerald-500">{formatCurrency(record.accruedInterest)}</span>
-                                {record.accruedInterest > 0 && isActive && <> · Total due <span className="font-semibold text-foreground">{formatCurrency(record.amount + record.accruedInterest)}</span></>}</>
-                            : 'No interest'}
-                        </p>
-                      </div>
-
-                      {/* Repayment progress (only once something has been paid back) */}
-                      {summary.repaid > 0 && (
-                        <div>
-                          <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                            <span className="text-muted-foreground">
-                              {record.type === 'lent' ? 'Received' : 'Paid'} <span className="font-semibold text-foreground">{formatCurrency(summary.repaid)}</span> of {formatCurrency(summary.total)}
-                            </span>
-                            <span className="font-bold text-emerald-500">{Math.round(summary.progress)}%</span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                            <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${summary.progress}%` }} />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Due date */}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
-                        <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="text-muted-foreground">Due</span>
-                        <span className="font-semibold text-foreground">
-                          {record.expectedRepaymentDate ? new Date(record.expectedRepaymentDate).toLocaleDateString() : 'N/A'}
-                        </span>
-                        {isActive && record.expectedRepaymentDate && (
-                          <span className={cn(
-                            'rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
-                            isOverdue ? 'bg-red-500/15 text-red-500' : 'bg-secondary text-muted-foreground'
-                          )}>
-                            {isOverdue ? `${Math.abs(daysLeft)} days overdue` : daysLeft === 0 ? 'today' : `in ${daysLeft} days`}
-                          </span>
-                        )}
-                        {summary.lastRepayment && (
-                          <span className="ml-auto text-[11px] text-muted-foreground">
-                            Last payment {new Date(summary.lastRepayment.date + 'T00:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short' })}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Actions: three small, equal pills */}
-                      <div className={cn('grid gap-2 pt-0.5', isActive ? 'grid-cols-3' : 'grid-cols-1')}>
-                        {isActive && (
-                          <button
-                            onClick={() => { setEditTab('payment'); setEditingId(record.id) }}
-                            className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-3 text-[12px] font-semibold text-primary transition-colors hover:bg-primary/15"
-                          >
-                            <Plus className="h-3.5 w-3.5" strokeWidth={2.4} /> Payment
-                          </button>
-                        )}
-                        <button
-                          onClick={() => { setHistoryJustRecorded(false); setHistoryId(record.id) }}
-                          className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border/70 bg-card px-3 text-[12px] font-semibold text-foreground transition-colors hover:bg-secondary"
-                        >
-                          <History className="h-3.5 w-3.5" strokeWidth={2.2} /> History
-                        </button>
-                        {isActive && (
-                          <button
-                            onClick={() => setSettleId(record.id)}
-                            className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-500/12 px-3 text-[12px] font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2.2} /> Settle
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </motion.div>
-                )
-              })}
-            </AnimatePresence>
-          </div>
-        ) : (
-          <div className="text-center py-12 bg-secondary/20 rounded-xl border border-dashed border-border">
-            <Heart className="w-12 h-12 text-muted-foreground/40 mx-auto mb-3" />
-            <p className="text-sm font-bold text-muted-foreground">No lending records yet</p>
-            <p className="text-xs text-muted-foreground/75 mt-1">Add your first lending record to get started</p>
-          </div>
-        )}
-      </motion.div>
-
-      {/* Edit Lending Form */}
       <AnimatePresence>
-        {editingId && (
-          <EditLendingForm
-            recordId={editingId}
-            initialTab={editTab}
-            lending={lending}
-            onClose={() => setEditingId(null)}
-            onRecorded={(id) => { setHistoryJustRecorded(true); setHistoryId(id) }}
-          />
+        {sheet?.kind === 'record' && (
+          <RecordSheet key={sheet.id ?? 'new'} record={sheetRecord} contacts={[...new Set(lending.map(l => l.contactName))]} onClose={() => setSheet(null)} />
         )}
-      </AnimatePresence>
-
-      {/* Per-borrower payment history */}
-      <AnimatePresence>
+        {sheet?.kind === 'payment' && sheetRecord && (
+          <PaymentSheet key={sheet.id} record={sheetRecord} onClose={() => setSheet(null)}
+            onRecorded={() => { setSheet(null); setHistoryJustRecorded(true); setHistoryId(sheetRecord.id) }} />
+        )}
+        {sheet?.kind === 'settle' && sheetRecord && (
+          <SettleSheet key={sheet.id} record={sheetRecord} accrued={LendingService.accruedInterest(sheetRecord)} onClose={() => setSheet(null)}
+            onSettled={undo => { setSheet(null); showUndo(`${sheetRecord.contactName} marked as settled`, undo) }} />
+        )}
         {historyId && (
-          <LendingHistorySheet
-            key={historyId}
-            recordId={historyId}
-            justRecorded={historyJustRecorded}
+          <LendingHistorySheet key={historyId} recordId={historyId} justRecorded={historyJustRecorded}
             onClose={() => { setHistoryId(null); setHistoryJustRecorded(false) }}
-            onRecordPayment={(id) => {
-              setHistoryId(null)
-              setHistoryJustRecorded(false)
-              setEditTab('payment')
-              setEditingId(id)
-            }}
-          />
+            onRecordPayment={id => { setHistoryId(null); setHistoryJustRecorded(false); setSheet({ kind: 'payment', id }) }} />
         )}
-      </AnimatePresence>
-
-      {/* Confirmation Dialog */}
-      {/* Settle: records the repayment as a real transaction */}
-      <AnimatePresence>
-        {settleId && (() => {
-          const rec = filteredLending.find(l => l.id === settleId) ?? lending.find(l => l.id === settleId)
-          if (!rec) return null
-          const accrued = 'accruedInterest' in rec ? Number((rec as { accruedInterest: number }).accruedInterest) || 0 : 0
-          return (
-            <SettleLendingModal
-              key={settleId}
-              record={rec as LendingRecord}
-              accruedInterest={accrued}
-              onClose={() => setSettleId(null)}
-              onSettled={(name, undo) => {
-                setSettleId(null)
-                showUndo(`${name} marked as settled`, undo)
-              }}
-            />
-          )
-        })()}
       </AnimatePresence>
 
       <ConfirmDialog
-        isOpen={!!confirmAction}
-        title="Delete Lending Record?"
-        message={`Are you sure you want to delete the record for "${confirmAction?.name ?? ''}"? You can undo this action.`}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        variant="danger"
-        onConfirm={() => {
-          if (confirmAction) handleDelete(confirmAction.id)
-          setConfirmAction(null)
-        }}
-        onCancel={() => setConfirmAction(null)}
+        isOpen={!!deleting}
+        title="Delete this record?"
+        message={deleting ? `${deleting.contactName}'s record and its history are removed. Every payment it created in Transactions is reversed and your account balances are restored.` : ''}
+        confirmLabel="Delete and reverse"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleting(null)}
       />
     </div>
   )
 }
 
-function NewLendingForm({ onClose }: { onClose: () => void }) {
+/* ───────────────────── Add / edit a record ───────────────────── */
+
+function RecordSheet({ record, contacts, onClose }: { record?: Lending; contacts: string[]; onClose: () => void }) {
   const { showToast } = useToast()
   const { accounts, defaultId } = useDefaultAccount()
+  const editing = !!record
+  const [type, setType] = useState<'lent' | 'borrowed'>(record?.type ?? 'lent')
+  const [name, setName] = useState(record?.contactName ?? '')
+  const [amount, setAmount] = useState(record ? String(record.amount) : '')
+  const [interestType, setInterestType] = useState<InterestType>(record?.interestType ?? 'none')
+  const [rate, setRate] = useState(record?.interestRate ? String(record.interestRate) : '')
+  const [due, setDue] = useState(record?.expectedRepaymentDate ?? '')
+  const [note, setNote] = useState(record?.description ?? '')
   const [accountId, setAccountId] = useState('')
-  const [data, setData] = useState({
-    contactName: '',
-    type: 'lent' as 'lent' | 'borrowed',
-    amount: '' as string | number,
-    interestRate: '' as string | number,
-    interestType: 'none' as 'none' | 'simple' | 'compound',
-    expectedRepaymentDate: '',
-    description: '',
-  })
+  const [busy, setBusy] = useState(false)
 
-  const effectiveAccountId = accountId || defaultId
+  const acct = accountId || defaultId
   const hasAccounts = accounts.length > 0
-  const amountNum = parseFloat(String(data.amount)) || 0
+  const value = parseFloat(amount) || 0
+  const delta = editing ? Math.round((value - (Number(record!.amount) || 0)) * 100) / 100 : value
+  const movesMoney = hasAccounts && !!acct && delta !== 0
+  const rateNum = parseFloat(rate) || 0
+  const monthly = interestType === 'none' || rateNum <= 0 ? 0 : value * (rateNum / 100) / 12
 
-  const handleSubmit = async () => {
-    if (!data.contactName || !data.amount || !data.expectedRepaymentDate) {
-      showToast('Please fill in contact name, amount, and repayment date')
-      return
-    }
-    if (amountNum <= 0) {
-      showToast('Enter an amount greater than zero')
-      return
-    }
+  const problem = !name.trim() ? 'Enter who this is with.' : !(value > 0) ? 'Enter an amount greater than zero.'
+    : interestType !== 'none' && !(rateNum > 0) ? 'Enter the interest rate.' : null
 
+  const save = async () => {
+    if (problem) { showToast(problem, 'error'); return }
+    setBusy(true)
     try {
-      const recordMoney = hasAccounts && !!effectiveAccountId
-      await db.transaction('rw', LendingService.TABLES, async () => {
-        const newId = generateUUID()
-        await db.lending.add({
-          id: newId,
-          ...data,
-          contactName: data.contactName.trim(),
-          amount: amountNum,
-          interestRate: parseFloat(String(data.interestRate)) || 0,
-          status: 'active',
-          createdAt: new Date().toISOString(),
-          history: [],
-        })
-        await LendingService.record({
-          recordId: newId,
-          kind: data.type,
-          contact: data.contactName.trim(),
-          event: 'initial',
-          amount: amountNum,
-          accountId: recordMoney ? effectiveAccountId : undefined,
-        })
-      })
-      showToast(recordMoney ? 'Saved and recorded in your transactions' : 'Lending record saved')
-      onClose()
-    } catch (err) {
-      console.error('Error adding lending record:', err)
-      showToast('Could not save the record')
-    }
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: 'auto' }}
-      exit={{ opacity: 0, height: 0 }}
-      className="p-4 bg-secondary/50 border border-border/50 rounded-lg space-y-3"
-    >
-      <Input
-        placeholder="Contact name"
-        value={data.contactName}
-        onChange={(e) => setData({ ...data, contactName: e.target.value })}
-        className="text-sm"
-      />
-
-      <div className="grid grid-cols-2 gap-2">
-        <Select
-          value={data.type}
-          onChange={(e) => setData({ ...data, type: e.target.value as 'lent' | 'borrowed' })}
-        >
-          <option value="lent">Lent</option>
-          <option value="borrowed">Borrowed</option>
-        </Select>
-
-        <AmountInput
-          placeholder="Amount"
-          value={data.amount as string}
-          onChange={(val) => setData({ ...data, amount: val })}
-          className="text-sm"
-        />
-      </div>
-
-      {/* Which account the money moves through */}
-      {hasAccounts ? (
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-muted-foreground uppercase">
-            {data.type === 'lent' ? 'Paid from account' : 'Received in account'}
-          </label>
-          <AccountSelect value={effectiveAccountId} onChange={setAccountId} placeholder="Select account" />
-          {amountNum > 0 && (
-            <ImpactNote>
-              {LendingService.describeImpact(data.type, 'principal', amountNum)} Your account balance updates too.
-            </ImpactNote>
-          )}
-        </div>
-      ) : (
-        <ImpactNote>Add an account to also record this as a transaction.</ImpactNote>
-      )}
-
-      <div className="grid grid-cols-2 gap-2">
-        <Input
-          type="number"
-          placeholder="Interest Rate %"
-          value={data.interestRate}
-          onChange={(e) => setData({ ...data, interestRate: e.target.value })}
-          className="text-sm"
-        />
-
-        <Select
-          value={data.interestType}
-          onChange={(e) => setData({ ...data, interestType: e.target.value as 'none' | 'simple' | 'compound' })}
-        >
-          <option value="none">No Interest</option>
-          <option value="simple">Simple</option>
-          <option value="compound">Compound</option>
-        </Select>
-      </div>
-
-      <DatePicker
-        value={data.expectedRepaymentDate}
-        onChange={(d) => setData({ ...data, expectedRepaymentDate: d })}
-        placeholder="Expected repayment date"
-      />
-
-      <Input
-        placeholder="Notes (optional)"
-        value={data.description}
-        onChange={(e) => setData({ ...data, description: e.target.value })}
-        className="text-sm"
-      />
-
-      <div className="flex gap-2">
-        <Button
-          onClick={handleSubmit}
-          className="flex-1 text-sm"
-        >
-          Save
-        </Button>
-        <Button
-          variant="outline"
-          onClick={onClose}
-          className="flex-1 text-sm"
-        >
-          <X className="w-4 h-4 mr-2" />
-          Cancel
-        </Button>
-      </div>
-    </motion.div>
-  )
-}
-
-
-function EditLendingForm({ recordId, lending, initialTab = 'edit', onClose, onRecorded }: { recordId: string; lending: LendingRecord[]; initialTab?: 'edit' | 'payment'; onClose: () => void; onRecorded?: (id: string) => void }) {
-  const record = lending.find((l) => l.id === recordId)
-  const { showToast } = useToast()
-  const { accounts, defaultId } = useDefaultAccount()
-  const [accountId, setAccountId] = useState('')
-  const [activeTab, setActiveTab] = useState<'edit' | 'payment'>(initialTab)
-  const [paymentAmount, setPaymentAmount] = useState('')
-  const [paymentNote, setPaymentNote] = useState('')
-  const [data, setData] = useState({
-    contactName: record?.contactName || '',
-    type: (record?.type || 'lent') as 'lent' | 'borrowed',
-    amount: record?.amount?.toString() || '',
-    interestRate: record?.interestRate?.toString() || '0',
-    interestType: (record?.interestType || 'none') as 'none' | 'simple' | 'compound',
-    expectedRepaymentDate: record?.expectedRepaymentDate || '',
-    description: record?.description || '',
-  })
-
-  if (!record) return null
-
-  const kind = record.type
-  const effectiveAccountId = accountId || defaultId
-  const hasAccounts = accounts.length > 0
-  const canRecordMoney = hasAccounts && !!effectiveAccountId
-
-  // Outstanding principal as stored in the database (always fresh after a payment)
-  const outstanding = Number(record.amount) || 0
-  const newPrincipal = parseFloat(data.amount) || 0
-  const principalDelta = Math.round((newPrincipal - outstanding) * 100) / 100
-  const paymentNum = parseFloat(paymentAmount) || 0
-
-  const handleSave = async () => {
-    if (!data.contactName || !data.amount) return
-    if (newPrincipal <= 0) {
-      showToast('Enter an amount greater than zero')
-      return
-    }
-    try {
-      const name = data.contactName.trim()
       const patch = {
-        contactName: name,
-        interestRate: parseFloat(data.interestRate) || 0,
-        interestType: data.interestType,
-        expectedRepaymentDate: data.expectedRepaymentDate,
-        description: data.description,
+        contactName: name.trim(),
+        interestType,
+        interestRate: interestType === 'none' ? 0 : rateNum,
+        expectedRepaymentDate: due || undefined,
+        description: note.trim() || undefined,
       }
       await db.transaction('rw', LendingService.TABLES, async () => {
-        if (principalDelta !== 0) {
-          // The amount changed: log it in the history and, if an account is chosen, record the money movement.
-          await LendingService.record({
-            recordId,
-            kind,
-            contact: name,
-            event: principalDelta > 0 ? 'increase' : 'decrease',
-            amount: Math.abs(principalDelta),
-            accountId: canRecordMoney ? effectiveAccountId : undefined,
-            patch,
-          })
+        if (!record) {
+          const id = generateUUID()
+          await db.lending.add({ id, ...patch, type, amount: value, status: 'active', createdAt: new Date().toISOString(), history: [] })
+          await LendingService.record({ recordId: id, kind: type, contact: patch.contactName, event: 'initial', amount: value, accountId: movesMoney ? acct : undefined })
+        } else if (delta !== 0) {
+          await LendingService.record({ recordId: record.id, kind: record.type, contact: patch.contactName, event: delta > 0 ? 'increase' : 'decrease', amount: Math.abs(delta), accountId: movesMoney ? acct : undefined, patch })
         } else {
-          await db.lending.update(recordId, patch)
+          await db.lending.update(record.id, patch)
         }
       })
-      if (principalDelta !== 0 && canRecordMoney) showToast('Amount updated and recorded in your transactions')
+      showToast(movesMoney ? 'Saved and recorded in Transactions' : 'Saved', 'success')
       onClose()
     } catch {
-      showToast('Could not save changes')
+      showToast('Could not save the record', 'error')
+      setBusy(false)
     }
   }
 
-  const handleRecordPayment = async () => {
-    if (!paymentNum || paymentNum <= 0) {
-      showToast('Please enter a valid payment amount')
-      return
-    }
-    if (paymentNum > outstanding) {
-      showToast('Payment cannot exceed the remaining amount')
-      return
-    }
+  const direction = editing ? (delta > 0 ? 'principal' : 'repayment') : 'principal'
+  const flowKind = editing ? record!.type : type
 
+  return (
+    <BottomSheet title={editing ? 'Edit record' : 'New record'} subtitle={editing ? record!.contactName : 'Lend or borrow money'} onClose={onClose} tall
+      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!!problem}>{editing ? 'Save changes' : 'Save record'}</PrimaryButton>}>
+      <div className="space-y-5 pt-1">
+        {!editing && (
+          <SegmentedControl<'lent' | 'borrowed'> ariaLabel="Lent or borrowed" size="lg" value={type} onChange={setType}
+            options={[{ value: 'lent', label: 'I lent', color: '#10b981' }, { value: 'borrowed', label: 'I borrowed', color: '#f59e0b' }]} />
+        )}
+        <Field label="Person">
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Name" maxLength={60} className={textInputClass} />
+          {!editing && contacts.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {contacts.slice(0, 6).map(c => <button key={c} type="button" onClick={() => setName(c)} className="h-8 rounded-full bg-secondary px-3 text-[12.5px] font-semibold text-muted-foreground">{c}</button>)}
+            </div>
+          )}
+        </Field>
+        <Field label={editing ? 'Amount outstanding' : 'Amount'} hint={editing && delta !== 0 ? `${delta > 0 ? 'Increased' : 'Reduced'} by ${formatCurrency(Math.abs(delta))}.` : undefined}>
+          <AmountInput value={amount} onChange={setAmount} placeholder="0" className="h-14 text-[24px] font-bold" />
+        </Field>
+
+        {hasAccounts && delta !== 0 && value > 0 && (
+          <Field label={LendingService.txnType(flowKind, direction) === 'expense' ? 'Paid from' : 'Received in'}>
+            <AccountSelect value={acct} onChange={setAccountId} placeholder="Choose account" />
+            <p className="mt-2 text-[12px] leading-snug text-muted-foreground">{LendingService.describeImpact(flowKind, direction, delta)} Your account balance updates too.</p>
+          </Field>
+        )}
+
+        <Field label="Interest">
+          <SegmentedControl<InterestType> ariaLabel="Interest type" value={interestType} onChange={setInterestType}
+            options={[{ value: 'none', label: 'None' }, { value: 'simple', label: 'Simple' }, { value: 'compound', label: 'Compound' }]} />
+          {interestType !== 'none' && (
+            <div className="mt-3">
+              <input value={rate} inputMode="decimal" onChange={e => setRate(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="Annual rate %" aria-label="Annual interest rate" className={textInputClass} />
+              <p className="mt-1.5 text-[12px] text-muted-foreground">
+                {interestType === 'simple' ? 'Simple: rate on the outstanding amount, by day.' : 'Compound: interest compounds monthly.'}
+                {monthly > 0 && ` About ${formatCurrency(monthly)} a month at the start.`}
+              </p>
+            </div>
+          )}
+        </Field>
+        <Field label="Due date"><DatePicker value={due} onChange={setDue} placeholder="Optional" /></Field>
+        <Field label="Note"><input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional" maxLength={120} className={textInputClass} /></Field>
+      </div>
+    </BottomSheet>
+  )
+}
+
+/* ───────────────────────── Record a payment ───────────────────────── */
+
+function PaymentSheet({ record, onClose, onRecorded }: { record: Lending; onClose: () => void; onRecorded: () => void }) {
+  const { showToast } = useToast()
+  const { accounts, defaultId } = useDefaultAccount()
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [accountId, setAccountId] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const kind = record.type
+  const outstanding = Number(record.amount) || 0
+  const value = parseFloat(amount) || 0
+  const acct = accountId || defaultId
+  const willRecord = accounts.length > 0 && !!acct
+  const incoming = LendingService.txnType(kind, 'repayment') === 'income'
+  const quick = [0.25, 0.5].map(f => Math.round(outstanding * f * 100) / 100).filter(v => v > 0 && v < outstanding)
+
+  const save = async () => {
+    if (!(value > 0)) { showToast('Enter a payment amount', 'error'); return }
+    if (value > outstanding + 0.004) { showToast('A payment cannot be more than what is outstanding', 'error'); return }
+    setBusy(true)
     try {
       await db.transaction('rw', LendingService.TABLES, async () => {
-        await LendingService.record({
-          recordId,
-          kind,
-          contact: record.contactName,
-          event: 'repayment',
-          amount: paymentNum,
-          accountId: canRecordMoney ? effectiveAccountId : undefined,
-          note: paymentNote.trim() || undefined,
-        })
+        await LendingService.record({ recordId: record.id, kind, contact: record.contactName, event: value >= outstanding - 0.004 ? 'settlement' : 'repayment', amount: value, accountId: willRecord ? acct : undefined, note: note.trim() || undefined })
       })
-
-      showToast(`Payment of ${formatCurrency(paymentNum)} recorded${canRecordMoney ? ' in Transactions' : ''}`)
-      // Jump straight to the history so the new entry is visible.
-      onRecorded?.(recordId)
-      onClose()
+      showToast(`Payment of ${formatCurrency(value)} recorded`, 'success')
+      onRecorded()
     } catch {
-      showToast('Failed to record payment')
+      showToast('Could not record the payment', 'error')
+      setBusy(false)
     }
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-card border border-border/60 rounded-3xl p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-foreground">Edit Lending Record</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-secondary">
-            <X className="w-4 h-4 text-muted-foreground" />
-          </button>
+    <BottomSheet title={kind === 'lent' ? 'Payment received' : 'Payment made'} subtitle={record.contactName} onClose={onClose} tall
+      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!(value > 0)}>Record payment</PrimaryButton>}>
+      <div className="space-y-5 pt-1">
+        <div className="rounded-2xl bg-secondary/60 p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Outstanding</p>
+          <Amount value={outstanding} size="hero" className="mt-0.5 block" />
         </div>
-
-        {/* Tab Switcher */}
-        <div className="flex p-1 bg-secondary rounded-xl">
-          <button
-            onClick={() => setActiveTab('edit')}
-            className={cn(
-              'flex-1 py-2 rounded-lg text-xs font-semibold transition-all',
-              activeTab === 'edit'
-                ? 'bg-card text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            Edit Details
-          </button>
-          <button
-            onClick={() => setActiveTab('payment')}
-            className={cn(
-              'flex-1 py-2 rounded-lg text-xs font-semibold transition-all',
-              activeTab === 'payment'
-                ? 'bg-card text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            Record Payment
-          </button>
-        </div>
-
-        {activeTab === 'edit' ? (
-          <>
-            <Input
-              placeholder="Contact name"
-              value={data.contactName}
-              onChange={(e) => setData({ ...data, contactName: e.target.value })}
-              className="text-sm"
-            />
-
-            <div className="grid grid-cols-2 gap-2">
-              {/* Type is fixed once money has been recorded against it */}
-              <div className="flex h-11 items-center justify-center rounded-2xl border border-border/70 bg-secondary text-[13px] font-semibold text-muted-foreground">
-                {kind === 'lent' ? 'Lent' : 'Borrowed'}
-              </div>
-
-              <AmountInput
-                placeholder="Amount"
-                value={data.amount}
-                onChange={(val) => setData({ ...data, amount: val })}
-                className="text-sm"
-              />
-            </div>
-
-            {/* Amount changed: show exactly what will be recorded */}
-            {principalDelta !== 0 && newPrincipal > 0 && (
-              canRecordMoney ? (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase">
-                    {LendingService.txnType(kind, principalDelta > 0 ? 'principal' : 'repayment') === 'expense'
-                      ? 'Paid from account'
-                      : 'Received in account'}
-                  </label>
-                  <AccountSelect value={effectiveAccountId} onChange={setAccountId} placeholder="Select account" />
-                  <ImpactNote>
-                    Amount {principalDelta > 0 ? 'increased' : 'reduced'} by {formatCurrency(Math.abs(principalDelta))}.{' '}
-                    {LendingService.describeImpact(kind, principalDelta > 0 ? 'principal' : 'repayment', principalDelta)}
-                  </ImpactNote>
-                </div>
-              ) : (
-                <ImpactNote>Add an account to also record amount changes as transactions.</ImpactNote>
-              )
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                type="number"
-                placeholder="Interest Rate %"
-                value={data.interestRate}
-                onChange={(e) => setData({ ...data, interestRate: e.target.value })}
-                className="text-sm"
-              />
-
-              <Select
-                value={data.interestType}
-                onChange={(e) => setData({ ...data, interestType: e.target.value as 'none' | 'simple' | 'compound' })}
-              >
-                <option value="none">No Interest</option>
-                <option value="simple">Simple</option>
-                <option value="compound">Compound</option>
-              </Select>
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-muted-foreground uppercase">Expected Repayment Date</label>
-              <DatePicker
-                value={data.expectedRepaymentDate}
-                onChange={(d) => setData({ ...data, expectedRepaymentDate: d })}
-                className="mt-1.5"
-                placeholder="Select date"
-              />
-            </div>
-
-            <Input
-              placeholder="Notes (optional)"
-              value={data.description}
-              onChange={(e) => setData({ ...data, description: e.target.value })}
-              className="text-sm"
-            />
-
-            <div className="flex gap-2 pt-1">
-              <Button onClick={handleSave} className="flex-1 text-sm">
-                Save Changes
-              </Button>
-              <Button variant="outline" onClick={onClose} className="flex-1 text-sm">
-                Cancel
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Payment Recording Section */}
-            <div className="p-3 bg-secondary/50 rounded-xl border border-border/30 space-y-1">
-              <p className="text-[10px] text-muted-foreground uppercase font-semibold">Outstanding Balance</p>
-              <p className="text-lg font-bold text-foreground">{formatCurrency(outstanding)}</p>
-              <p className="text-[10px] text-muted-foreground">
-                {kind === 'lent' ? 'Owed by' : 'Owed to'} {record.contactName}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-muted-foreground uppercase">
-                  {kind === 'lent' ? 'Amount received' : 'Amount paid'}
-                </label>
-                <AmountInput
-                  placeholder={kind === 'lent' ? 'Enter amount received' : 'Enter amount paid'}
-                  value={paymentAmount}
-                  onChange={(val) => setPaymentAmount(val)}
-                  className="text-sm mt-1.5"
-                />
-              </div>
-
-              {/* Quick amount buttons */}
-              <div className="flex flex-wrap gap-2">
-                {[1000, 2000, 5000, 10000].map((amt) => {
-                  if (amt > outstanding) return null
-                  return (
-                    <button
-                      key={amt}
-                      onClick={() => setPaymentAmount(amt.toString())}
-                      className="px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors"
-                    >
-                      +{amt >= 1000 ? `${amt / 1000}K` : amt}
-                    </button>
-                  )
-                })}
-                <button
-                  onClick={() => setPaymentAmount(String(outstanding))}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors"
-                >
-                  Full Amount
-                </button>
-              </div>
-
-              {canRecordMoney ? (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase">
-                    {kind === 'lent' ? 'Received in account' : 'Paid from account'}
-                  </label>
-                  <AccountSelect value={effectiveAccountId} onChange={setAccountId} placeholder="Select account" />
-                  {paymentNum > 0 && (
-                    <WhereItShowsUp
-                      lines={[
-                        {
-                          label: 'Transactions',
-                          value: `${LendingService.txnType(kind, 'repayment') === 'income' ? 'Income' : 'Expense'} · ${kind === 'lent' ? 'Lending' : 'Borrowing'} · ${formatCurrency(paymentNum)}`,
-                        },
-                        {
-                          label: accounts.find(a => a.id === effectiveAccountId)?.name ?? 'Account',
-                          value: `Balance ${LendingService.txnType(kind, 'repayment') === 'income' ? '+' : '-'}${formatCurrency(paymentNum)}`,
-                        },
-                        {
-                          label: `${record.contactName}'s history`,
-                          value: `${kind === 'lent' ? 'Still owes' : 'You still owe'} ${formatCurrency(Math.max(0, outstanding - paymentNum))}`,
-                        },
-                      ]}
-                    />
-                  )}
-                </div>
-              ) : (
-                <ImpactNote>Add an account to also record payments as transactions.</ImpactNote>
-              )}
-
-              <div>
-                <label className="text-xs font-semibold text-muted-foreground uppercase">Note (optional)</label>
-                <Input
-                  placeholder="e.g., Paid via UPI"
-                  value={paymentNote}
-                  onChange={(e) => setPaymentNote(e.target.value)}
-                  className="text-sm mt-1.5"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <Button onClick={handleRecordPayment} className="flex-1 text-sm">
-                Record Payment
-              </Button>
-              <Button variant="outline" onClick={onClose} className="flex-1 text-sm">
-                Cancel
-              </Button>
-            </div>
-          </>
+        <Field label={kind === 'lent' ? 'Amount received' : 'Amount paid'}>
+          <AmountInput value={amount} onChange={setAmount} placeholder="0" className="h-14 text-[24px] font-bold" />
+          <div className="mt-3 flex flex-wrap gap-2">
+            {quick.map(v => <button key={v} type="button" onClick={() => setAmount(String(v))} className="h-9 rounded-full bg-primary/10 px-3.5 text-[13px] font-semibold text-primary">{formatCurrency(v)}</button>)}
+            <button type="button" onClick={() => setAmount(String(outstanding))} className="h-9 rounded-full bg-emerald-500/10 px-3.5 text-[13px] font-semibold text-emerald-600">Full {formatCurrency(outstanding)}</button>
+          </div>
+        </Field>
+        {willRecord && (
+          <Field label={kind === 'lent' ? 'Received in' : 'Paid from'}>
+            <AccountSelect value={acct} onChange={setAccountId} placeholder="Choose account" />
+          </Field>
         )}
-      </motion.div>
-    </motion.div>
+        <Field label="Note"><input value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Paid via UPI" maxLength={80} className={textInputClass} /></Field>
+        {value > 0 && (
+          <Impact lines={[
+            ...(willRecord ? [
+              { label: 'Transactions', value: `${incoming ? 'Income' : 'Expense'} · ${kind === 'lent' ? 'Lending' : 'Borrowing'} · ${formatCurrency(value)}` },
+              { label: accounts.find(a => a.id === acct)?.name ?? 'Account', value: `Balance ${incoming ? '+' : '-'}${formatCurrency(value)}` },
+            ] : []),
+            { label: `${record.contactName}'s history`, value: `${kind === 'lent' ? 'Still owes' : 'You still owe'} ${formatCurrency(Math.max(0, outstanding - value))}` },
+          ]} />
+        )}
+      </div>
+    </BottomSheet>
   )
 }
 
-/* Settle: closes the record and records the final repayment as a real transaction. */
-function SettleLendingModal({
-  record,
-  accruedInterest,
-  onClose,
-  onSettled,
-}: {
-  record: LendingRecord
-  accruedInterest: number
-  onClose: () => void
-  onSettled: (name: string, undo: () => Promise<void>) => void
-}) {
+/* ──────────────────────────── Settle ──────────────────────────── */
+
+function SettleSheet({ record, accrued, onClose, onSettled }: { record: Lending; accrued: number; onClose: () => void; onSettled: (undo: () => Promise<void>) => void }) {
   const { showToast } = useToast()
   const { accounts, defaultId } = useDefaultAccount()
-  const [accountId, setAccountId] = useState('')
-  const [recordMoney, setRecordMoney] = useState(true)
-
   const kind = record.type
   const principal = Number(record.amount) || 0
-  const interest = Math.round(accruedInterest * 100) / 100
+  const interest = Math.round(accrued * 100) / 100
   const suggested = Math.round((principal + interest) * 100) / 100
   const [amount, setAmount] = useState(String(suggested))
+  const [recordMoney, setRecordMoney] = useState(true)
+  const [accountId, setAccountId] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  const effectiveAccountId = accountId || defaultId
-  const hasAccounts = accounts.length > 0
-  const amountNum = parseFloat(amount) || 0
-  const willRecord = recordMoney && hasAccounts && !!effectiveAccountId && amountNum > 0
+  const acct = accountId || defaultId
+  const value = parseFloat(amount) || 0
+  const willRecord = recordMoney && accounts.length > 0 && !!acct && value > 0
 
-  const handleConfirm = async () => {
+  const confirm = async () => {
+    setBusy(true)
     try {
       let entryId = ''
       await db.transaction('rw', LendingService.TABLES, async () => {
-        const entry = await LendingService.record({
-          recordId: record.id,
-          kind,
-          contact: record.contactName,
-          event: 'settlement',
-          amount: amountNum,
-          accountId: willRecord ? effectiveAccountId : undefined,
-          note: 'Settled',
-        })
+        const entry = await LendingService.record({ recordId: record.id, kind, contact: record.contactName, event: 'settlement', amount: value, accountId: willRecord ? acct : undefined, note: interest > 0 ? 'Settled, including interest' : 'Settled' })
         entryId = entry.id
       })
-      onSettled(record.contactName, async () => {
-        await db.transaction('rw', LendingService.TABLES, async () => {
-          await LendingService.removeEntry(record.id, entryId)
-        })
+      onSettled(async () => {
+        await db.transaction('rw', LendingService.TABLES, async () => { await LendingService.removeEntry(record.id, entryId) })
       })
     } catch {
-      showToast('Could not settle this record')
+      showToast('Could not settle this record', 'error')
+      setBusy(false)
     }
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-card border border-border/60 rounded-3xl p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-foreground">Mark as settled</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-secondary" aria-label="Close">
-            <X className="w-4 h-4 text-muted-foreground" />
-          </button>
+    <BottomSheet title="Settle up" subtitle={record.contactName} onClose={onClose}
+      footer={<PrimaryButton onClick={() => void confirm()} busy={busy} disabled={!(value >= 0)}>Mark as settled</PrimaryButton>}>
+      <div className="space-y-5 pt-1">
+        <div className="space-y-2 rounded-2xl bg-secondary/60 p-4 text-[13.5px]">
+          <div className="flex justify-between"><span className="text-muted-foreground">Principal</span><span className="font-semibold">{formatCurrency(principal)}</span></div>
+          {interest > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Accrued interest</span><span className="font-semibold text-emerald-600">{formatCurrency(interest)}</span></div>}
+          <div className="flex justify-between border-t border-border pt-2"><span className="font-bold">Total due</span><span className="font-extrabold">{formatCurrency(suggested)}</span></div>
         </div>
-
-        <div className="rounded-xl border border-border/30 bg-secondary/50 p-3 space-y-1.5 text-xs">
-          <div className="flex justify-between"><span className="text-muted-foreground">Principal</span><span className="font-semibold text-foreground">{formatCurrency(principal)}</span></div>
-          {interest > 0 && (
-            <div className="flex justify-between"><span className="text-muted-foreground">Accrued interest</span><span className="font-semibold text-emerald-500">{formatCurrency(interest)}</span></div>
-          )}
-          <div className="flex justify-between border-t border-border/30 pt-1.5"><span className="font-semibold text-foreground">Total due</span><span className="font-bold text-foreground">{formatCurrency(suggested)}</span></div>
-        </div>
-
-        <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase">
-            {kind === 'lent' ? 'Amount received' : 'Amount paid'}
-          </label>
-          <AmountInput value={amount} onChange={setAmount} className="text-sm mt-1.5" />
-        </div>
-
-        {hasAccounts ? (
-          <div className="space-y-2">
-            <label className="flex items-center gap-2.5 text-[13px] font-medium text-foreground cursor-pointer">
-              <input
-                type="checkbox"
-                checked={recordMoney}
-                onChange={(e) => setRecordMoney(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
+        <Field label={kind === 'lent' ? 'Amount received' : 'Amount paid'} hint="Change this if you settled for a different amount.">
+          <AmountInput value={amount} onChange={setAmount} className="h-14 text-[24px] font-bold" />
+        </Field>
+        {accounts.length > 0 && (
+          <div className="space-y-3">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[14px] font-medium">
+              <input type="checkbox" checked={recordMoney} onChange={e => setRecordMoney(e.target.checked)} className="h-5 w-5 accent-primary" />
               Record this in my transactions
             </label>
             {recordMoney && (
-              <>
-                <label className="text-xs font-semibold text-muted-foreground uppercase block">
-                  {kind === 'lent' ? 'Received in account' : 'Paid from account'}
-                </label>
-                <AccountSelect value={effectiveAccountId} onChange={setAccountId} placeholder="Select account" />
-                {amountNum > 0 && (
-                  <ImpactNote>{LendingService.describeImpact(kind, 'repayment', amountNum)} Your account balance updates too.</ImpactNote>
-                )}
-              </>
+              <Field label={kind === 'lent' ? 'Received in' : 'Paid from'} hint={value > 0 ? `${LendingService.describeImpact(kind, 'repayment', value)} Your account balance updates too.` : undefined}>
+                <AccountSelect value={acct} onChange={setAccountId} placeholder="Choose account" />
+              </Field>
             )}
           </div>
-        ) : (
-          <ImpactNote>Add an account to also record the settlement as a transaction.</ImpactNote>
         )}
-
-        <div className="flex gap-2 pt-1">
-          <Button onClick={handleConfirm} className="flex-1 text-sm">Mark Settled</Button>
-          <Button variant="outline" onClick={onClose} className="flex-1 text-sm">Cancel</Button>
-        </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </BottomSheet>
   )
 }

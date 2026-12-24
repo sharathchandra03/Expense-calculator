@@ -35,8 +35,6 @@ const comparisonFeatures: FeatureKey[] = [
   'advanced_analytics',
   'advanced_insights',
   'cloud_sync',
-  'bank_sync',
-  'automation_rules',
   'advanced_export',
 ]
 
@@ -139,6 +137,13 @@ export function Billing({ onNavigateToTab }: BillingProps) {
             })
             await refresh()
             showToast(verified.message, verified.active ? 'success' : 'info')
+            if (!verified.active) {
+              // Webhooks are the authority; poll briefly instead of trusting the browser.
+              for (let attempt = 0; attempt < 6; attempt += 1) {
+                await new Promise(resolve => setTimeout(resolve, 3000))
+                await refresh()
+              }
+            }
           } catch (caught) {
             showToast(caught instanceof Error ? caught.message : 'Payment verification failed.', 'error')
           } finally {
@@ -185,10 +190,10 @@ export function Billing({ onNavigateToTab }: BillingProps) {
 
   const plusPrice = PLAN_CATALOG.plus[period].india
   const annualSavings = PLAN_CATALOG.plus.monthly.india.amount * 12 - PLAN_CATALOG.plus.annual.india.amount
-  const providerManaged = summary.subscription?.provider === 'razorpay'
-  const cancelAvailable = providerManaged
-    && !summary.subscription?.cancelAtPeriodEnd
-    && ['active', 'trialing', 'past_due'].includes(summary.subscription?.status ?? '')
+  const managed = summary.managedSubscription
+  const cancelAvailable = Boolean(managed)
+    && !managed?.cancelAtPeriodEnd
+    && ['active', 'trialing', 'past_due', 'authenticated'].includes(managed?.status ?? '')
 
   return (
     <div className="space-y-6 pb-8">
@@ -253,7 +258,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Sparkles className="h-5 w-5" /></span>
             <div>
               <h2 className="text-[18px] font-bold tracking-tight text-foreground">Move to Plus when automation saves you time</h2>
-              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Manual tracking and data export stay free. Plus adds maintained sync, bank import and deeper analysis.</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Manual tracking and data export stay free. Plus adds protected cloud backup, deeper analysis and advanced exports. Bank import and automation rules are coming soon and are not part of what you pay for today.</p>
             </div>
           </div>
 
@@ -276,7 +281,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
           </div>
 
           <div className="space-y-2.5">
-            {['cloud_sync', 'bank_sync', 'advanced_analytics', 'advanced_insights'].map((key) => (
+            {['cloud_sync', 'advanced_analytics', 'advanced_insights'].map((key) => (
               <div key={key} className="flex items-center gap-2.5 text-[13px] text-foreground">
                 <Check className="h-4 w-4 text-emerald-500" />
                 {FEATURE_CATALOG[key as FeatureKey].label}

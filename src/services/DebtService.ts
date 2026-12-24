@@ -17,9 +17,10 @@
  * wired to the user's actual balances.
  */
 
-import { db, DebtRecord, DebtPayment, generateUUID } from '@/db/schema'
+import { db, DebtRecord, DebtPayment, generateUUID, type LendingEntry } from '@/db/schema'
 import { MoneyMovementService } from '@/services/MoneyMovementService'
 import { formatCurrency } from '@/lib/utils'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 export type DebtStrategy = 'avalanche' | 'snowball'
 
@@ -44,6 +45,7 @@ export interface StrategyComparison {
 }
 
 const MAX_MONTHS = 600
+const round2 = (value: number) => Math.round(value * 100) / 100
 
 export class DebtService {
   /** Sort debts according to the chosen strategy. */
@@ -59,71 +61,72 @@ export class DebtService {
    * current priority debt each month (classic debt-snowball/avalanche cascade).
    */
   static simulate(debts: DebtRecord[], extra: number, strategy: DebtStrategy): PayoffProjection | null {
-    const valid = debts.filter(d => d.balance > 0 && d.minimumPayment > 0)
+    const valid = debts.filter(debt => debt.balance > 0 && debt.minimumPayment > 0)
     if (valid.length === 0) return null
 
     const sorted = this.orderDebts(valid, strategy)
-    const remaining = sorted.map(d => ({ id: d.id, name: d.name, balance: d.balance, interestRate: d.interestRate, minimumPayment: d.minimumPayment, currentBalance: d.balance }))
+    const remaining = sorted.map(debt => ({
+      id: debt.id,
+      name: debt.name,
+      interestRate: debt.interestRate,
+      minimumPayment: debt.minimumPayment,
+      currentBalance: debt.balance,
+    }))
     const payoffMonth: Record<string, number> = {}
-
+    const monthlyBudget = valid.reduce((sum, debt) => sum + debt.minimumPayment, 0) + Math.max(0, extra)
     let totalInterestPaid = 0
     let months = 0
 
-    while (remaining.some(d => d.currentBalance > 0) && months < MAX_MONTHS) {
-      months++
-      let availableExtra = extra
-      const priorityIdx = remaining.findIndex(d => d.currentBalance > 0)
+    while (remaining.some(debt => debt.currentBalance > 0.004) && months < MAX_MONTHS) {
+      months += 1
 
-      for (let i = 0; i < remaining.length; i++) {
-        if (remaining[i].currentBalance <= 0) continue
-        const monthlyRate = remaining[i].interestRate / 100 / 12
-        const interest = remaining[i].currentBalance * monthlyRate
+      // Interest accrues once for the month.
+      for (const debt of remaining) {
+        if (debt.currentBalance <= 0) continue
+        const interest = debt.currentBalance * (debt.interestRate / 100 / 12)
+        debt.currentBalance += interest
         totalInterestPaid += interest
-        remaining[i].currentBalance += interest
-
-        const payment = Math.min(remaining[i].minimumPayment, remaining[i].currentBalance)
-        remaining[i].currentBalance -= payment
-
-        if (i === priorityIdx && availableExtra > 0) {
-          const extraApplied = Math.min(availableExtra, remaining[i].currentBalance)
-          remaining[i].currentBalance -= extraApplied
-          availableExtra -= extraApplied
-        }
-        if (remaining[i].currentBalance < 0.01) {
-          remaining[i].currentBalance = 0
-          if (!payoffMonth[remaining[i].id]) payoffMonth[remaining[i].id] = months
-        }
       }
 
-      // Cascade leftover extra onto the next unpaid debt.
-      if (availableExtra > 0) {
-        for (let i = 0; i < remaining.length; i++) {
-          if (remaining[i].currentBalance <= 0 || i === priorityIdx) continue
-          const extraApplied = Math.min(availableExtra, remaining[i].currentBalance)
-          remaining[i].currentBalance -= extraApplied
-          availableExtra -= extraApplied
-          if (remaining[i].currentBalance < 0.01) {
-            remaining[i].currentBalance = 0
-            if (!payoffMonth[remaining[i].id]) payoffMonth[remaining[i].id] = months
-          }
-          if (availableExtra <= 0) break
+      // Keep one fixed monthly budget. Minimum payments from cleared debts roll
+      // into the current priority debt instead of disappearing.
+      let available = monthlyBudget
+      for (const debt of remaining) {
+        if (debt.currentBalance <= 0 || available <= 0) continue
+        const payment = Math.min(debt.minimumPayment, debt.currentBalance, available)
+        debt.currentBalance -= payment
+        available -= payment
+      }
+      for (const debt of remaining) {
+        if (debt.currentBalance <= 0 || available <= 0) continue
+        const payment = Math.min(debt.currentBalance, available)
+        debt.currentBalance -= payment
+        available -= payment
+      }
+
+      for (const debt of remaining) {
+        if (debt.currentBalance < 0.005) {
+          debt.currentBalance = 0
+          payoffMonth[debt.id] ??= months
         }
       }
     }
 
+    // A projection that does not amortize within 50 years is unsafe to present
+    // as a real debt-free date.
+    if (remaining.some(debt => debt.currentBalance > 0.004)) return null
+
     const debtFreeDate = new Date()
     debtFreeDate.setMonth(debtFreeDate.getMonth() + months)
-    const totalDebt = valid.reduce((s, d) => s + d.balance, 0)
-    const totalMinPayment = valid.reduce((s, d) => s + d.minimumPayment, 0)
-
+    const totalDebt = valid.reduce((sum, debt) => sum + debt.balance, 0)
     return {
       months,
-      totalInterestPaid: Math.round(totalInterestPaid),
+      totalInterestPaid: Math.round(totalInterestPaid * 100) / 100,
       debtFreeDate,
       totalDebt,
-      totalPaid: Math.round(totalDebt + totalInterestPaid),
-      monthlyPayment: totalMinPayment + extra,
-      payoffOrder: sorted.map(d => ({ id: d.id, name: d.name, payoffMonth: payoffMonth[d.id] || months })),
+      totalPaid: Math.round((totalDebt + totalInterestPaid) * 100) / 100,
+      monthlyPayment: monthlyBudget,
+      payoffOrder: sorted.map(debt => ({ id: debt.id, name: debt.name, payoffMonth: payoffMonth[debt.id] })),
     }
   }
 
@@ -145,7 +148,29 @@ export class DebtService {
     }
   }
 
-  /** Interest accrued this month on a balance at an annual rate. */
+  /** Interest accrued for an explicit date range, using actual days. */
+  static accruedInterest(balance: number, annualRate: number, fromDate: string, toDate: string): number {
+    const from = new Date(`${fromDate}T00:00:00`)
+    const to = new Date(`${toDate}T00:00:00`)
+    const days = Math.max(0, Math.round((to.getTime() - from.getTime()) / 86_400_000))
+    return Math.max(0, balance * (annualRate / 100) * (days / 365))
+  }
+
+  /**
+   * How a payment is applied: accrued interest first, the rest reduces the
+   * balance. Used by both the preview and the real write so they always agree.
+   */
+  static paymentSplit(debt: DebtRecord, amount: number, date: string) {
+    const lastPaymentDate = debt.payments?.at(-1)?.date
+    const accruedFrom = debt.lastInterestAccruedAt || lastPaymentDate || debt.createdAt.slice(0, 10) || date
+    const interest = round2(this.accruedInterest(debt.balance, debt.interestRate, accruedFrom, date))
+    const pay = round2(Math.min(amount, debt.balance + interest))
+    const interestPortion = round2(Math.min(interest, pay))
+    const principalPortion = round2(Math.max(0, pay - interestPortion))
+    return { pay, interest, interestPortion, principalPortion, newBalance: round2(Math.max(0, debt.balance - principalPortion)) }
+  }
+
+  /** Interest accrued in an average month (used only for planning previews). */
   static monthlyInterest(balance: number, annualRate: number): number {
     return Math.max(0, balance * (annualRate / 100 / 12))
   }
@@ -170,39 +195,40 @@ export class DebtService {
         const debt = await db.debts.get(debtId)
         if (!debt || debt.balance <= 0) return
 
-        const interest = this.monthlyInterest(debt.balance, debt.interestRate)
-        // The payment covers interest first; the rest reduces principal.
-        const pay = Math.min(amount, debt.balance + interest)
-        const interestPortion = Math.min(interest, pay)
-        const principalPortion = Math.max(0, pay - interestPortion)
-        const newBalance = Math.max(0, debt.balance - principalPortion)
+        const paymentDate = opts.date || localDateKey()
+        const split = this.paymentSplit(debt, amount, paymentDate)
+        const { pay, interestPortion, principalPortion, newBalance } = split
 
         const accountId = opts.accountId || debt.accountId
         let transactionId: string | undefined
 
         if (accountId) {
           const account = await db.accounts.get(accountId)
-          if (account) {
-            const res = await MoneyMovementService.apply({
-              accountId,
-              type: 'expense',
-              amount: pay,
-              category: 'Debt Payment',
-              description: `Payment on ${debt.name}`,
-              logType: 'system',
-              date: opts.date,
-              tags: ['debt', debt.name],
-            })
-            transactionId = res.transactionId
-          }
+          if (!account) throw new Error('The payment account no longer exists. Choose another account before logging this payment.')
+          const res = await MoneyMovementService.apply({
+            accountId,
+            type: 'expense',
+            amount: pay,
+            category: 'Debt Payment',
+            accounting: 'debt_principal',
+            sourceEntityType: 'debt',
+            sourceEntityId: debt.id,
+            principalAmount: principalPortion,
+            interestAmount: interestPortion,
+            description: `Payment on ${debt.name}`,
+            logType: 'system',
+            date: paymentDate,
+            tags: ['debt', debt.name],
+          })
+          transactionId = res.transactionId
         }
 
         const payment: DebtPayment = {
           id: generateUUID(),
-          date: opts.date || new Date().toISOString().split('T')[0],
+          date: paymentDate,
           amount: pay,
-          principal: Math.round(principalPortion),
-          interest: Math.round(interestPortion),
+          principal: principalPortion,
+          interest: interestPortion,
           accountId,
           transactionId,
           note: opts.note,
@@ -213,15 +239,28 @@ export class DebtService {
           balance: newBalance,
           payments: [...(debt.payments || []), payment],
           status: nowPaid ? 'paid' : 'active',
+          lastInterestAccruedAt: paymentDate,
         })
 
-        // Keep a linked Lending 'borrowed' record in sync.
+        // Keep a linked Lending 'borrowed' record and its timeline in sync.
         if (debt.lendingId) {
           const lending = await db.lending.get(debt.lendingId)
           if (lending) {
+            const entry: LendingEntry = {
+              id: payment.id,
+              kind: nowPaid ? 'settlement' : 'repayment',
+              date: paymentDate,
+              amount: principalPortion,
+              balanceAfter: newBalance,
+              accountId,
+              transactionId,
+              note: opts.note || `Debt Planner payment on ${debt.name}`,
+              createdAt: new Date().toISOString(),
+            }
             await db.lending.update(debt.lendingId, {
               amount: newBalance,
               status: nowPaid ? 'paid' : 'active',
+              history: [...(lending.history || []), entry],
             })
           }
         }
@@ -302,8 +341,43 @@ export class DebtService {
     return id
   }
 
+  /**
+   * Undo one logged payment: reverses its ledger transaction, puts the
+   * principal back on the balance and removes the matching Lending entry.
+   */
+  static async removePayment(debtId: string, paymentId: string): Promise<void> {
+    await db.transaction('rw', [db.debts, db.lending, db.accounts, db.assets, db.transactions, db.systemLogs], async () => {
+      const debt = await db.debts.get(debtId)
+      const payment = debt?.payments?.find(p => p.id === paymentId)
+      if (!debt || !payment) return
+      if (payment.transactionId) await MoneyMovementService.reverse(payment.transactionId)
+
+      const payments = (debt.payments ?? []).filter(p => p.id !== paymentId)
+      const balance = round2(debt.balance + payment.principal)
+      await db.debts.update(debtId, {
+        balance,
+        payments,
+        status: balance > 0 ? 'active' : 'paid',
+        lastInterestAccruedAt: payments.at(-1)?.date,
+      })
+
+      if (debt.lendingId) {
+        const lending = await db.lending.get(debt.lendingId)
+        if (lending) {
+          const history = (lending.history ?? []).filter(e => e.id !== paymentId)
+          await db.lending.update(debt.lendingId, { amount: balance, status: balance > 0 ? 'active' : 'paid', history })
+        }
+      }
+    })
+  }
+
+  /** Delete a debt. Payments already made stay in Transactions (the money did leave). */
   static async delete(debtId: string): Promise<void> {
-    await db.debts.delete(debtId)
+    await db.transaction('rw', [db.debts, db.plannedPayments], async () => {
+      const debt = await db.debts.get(debtId)
+      if (debt?.reminderPlanId) await db.plannedPayments.delete(debt.reminderPlanId)
+      await db.debts.delete(debtId)
+    })
   }
 
   /** Totals for the planner header. */

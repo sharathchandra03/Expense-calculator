@@ -286,7 +286,7 @@ export class AnalyticsService {
       similar[key].push(new Date(tx.date))
     })
 
-    const recurring: Array<any> = []
+    const recurring: Array<{ description: string; amount: number; frequency: 'weekly' | 'monthly' | 'yearly' | 'daily'; occurrences: number }> = []
 
     Object.entries(similar).forEach(([key, dates]) => {
       if (dates.length < minOccurrences) return

@@ -55,7 +55,7 @@ export interface LendingSummary {
 export class LendingService {
   /** Tables a surrounding db.transaction must include. */
   static get TABLES() {
-    return [db.lending, db.accounts, db.assets, db.transactions, db.systemLogs]
+    return [db.lending, db.accounts, db.assets, db.transactions, db.systemLogs, db.debts]
   }
 
   /** Whether money leaves (expense) or arrives (income) for a given entry kind. */
@@ -124,6 +124,9 @@ export class LendingService {
         type: this.entryTxnType(kind, event),
         amount,
         category: LENDING_CATEGORY[kind],
+        accounting: kind === 'lent' ? 'lending_principal' : 'borrowing_principal',
+        sourceEntityType: 'lending',
+        sourceEntityId: recordId,
         description: this.describe(kind, event, contact, note),
         logType: 'lending',
         tags: ['lending'],
@@ -153,6 +156,15 @@ export class LendingService {
       update.status = balanceAfter <= 0 ? 'paid' : 'active'
     }
     await db.lending.update(recordId, update)
+
+    // Keep a Debt Planner debt that mirrors this record in step with it.
+    if (event !== 'initial') {
+      const debt = await db.debts.filter(d => d.lendingId === recordId).first()
+      if (debt) {
+        const remaining = event === 'settlement' ? 0 : balanceAfter
+        await db.debts.update(debt.id, { balance: remaining, status: remaining <= 0 ? 'paid' : 'active' })
+      }
+    }
     return entry
   }
 
@@ -186,6 +198,25 @@ export class LendingService {
       status,
       history: this.recomputeBalances(remaining),
     })
+  }
+
+  /**
+   * Delete a whole record AND reverse every ledger transaction its history
+   * created, so account balances and reports go back to how they were.
+   */
+  static async removeRecord(recordId: string): Promise<number> {
+    let reversed = 0
+    await db.transaction('rw', this.TABLES, async () => {
+      const rec = await db.lending.get(recordId)
+      if (!rec) return
+      for (const entry of rec.history ?? []) {
+        if (!entry.transactionId) continue
+        await MoneyMovementService.reverse(entry.transactionId)
+        reversed += 1
+      }
+      await db.lending.delete(recordId)
+    })
+    return reversed
   }
 
   /** Re-derive each entry's running balance after a removal. */
@@ -229,6 +260,47 @@ export class LendingService {
       if (b.kind === 'initial' && a.kind !== 'initial') return 1
       return a.createdAt.localeCompare(b.createdAt)
     })
+  }
+
+  /**
+   * THE interest calculation for every screen. Interest accrues on the
+   * outstanding principal over time, so repayments and increases change the
+   * base from their own date instead of rewriting the past.
+   *   simple   : principal x rate x days / 365
+   *   compound : monthly compounding on each period's principal
+   * A settled record owes no further interest.
+   */
+  static accruedInterest(rec: Pick<Lending, 'amount' | 'interestRate' | 'interestType' | 'createdAt' | 'status' | 'history'>, asOf: Date = new Date()): number {
+    if (rec.status === 'paid' || rec.interestType === 'none' || !(rec.interestRate > 0)) return 0
+    const rate = rec.interestRate / 100
+    const day = (value: string) => {
+      const d = new Date(`${value.slice(0, 10)}T00:00:00`)
+      return Number.isNaN(d.getTime()) ? null : d
+    }
+    const end = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate())
+    const start = day(rec.createdAt || '')
+    if (!start) return 0
+
+    // Period boundaries: (date, principal from that date).
+    const periods: Array<{ from: Date; principal: number }> = []
+    const entries = this.timeline(rec as Lending).filter(e => e.kind !== 'settlement')
+    for (const e of entries) {
+      const from = e.kind === 'initial' ? start : (day(e.date) ?? start)
+      periods.push({ from, principal: e.balanceAfter })
+    }
+    if (periods.length === 0) periods.push({ from: start, principal: Number(rec.amount) || 0 })
+    periods.sort((a, b) => a.from.getTime() - b.from.getTime())
+
+    let total = 0
+    periods.forEach((period, i) => {
+      const to = periods[i + 1]?.from ?? end
+      const days = Math.max(0, Math.round((Math.min(to.getTime(), end.getTime()) - period.from.getTime()) / 86_400_000))
+      if (days === 0 || period.principal <= 0) return
+      total += rec.interestType === 'simple'
+        ? period.principal * rate * (days / 365)
+        : period.principal * (Math.pow(1 + rate / 12, days / 30.4375) - 1)
+    })
+    return round2(total)
   }
 
   static summarize(rec: Lending): LendingSummary {

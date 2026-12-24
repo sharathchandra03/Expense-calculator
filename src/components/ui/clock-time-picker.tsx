@@ -34,6 +34,8 @@ export function ClockTimePicker({ open, value, onConfirm, onCancel, accent }: Cl
   const [keyboard, setKeyboard] = useState(false)
   const dialRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
+  // Mirrors the ref so rendering never reads a ref value.
+  const [dragging, setDragging] = useState(false)
 
   // Hydrate from incoming value whenever the dialog opens
   useEffect(() => {
@@ -85,13 +87,14 @@ export function ClockTimePicker({ open, value, onConfirm, onCancel, accent }: Cl
       if (h === 0) h = 12
       setHour(h)
     } else {
-      let m = Math.round(angle / 6) % 60
+      const m = Math.round(angle / 6) % 60
       setMinute(m)
     }
   }, [mode])
 
   const onPointerDown = (e: React.PointerEvent) => {
     draggingRef.current = true
+    setDragging(true)
     ;(e.target as Element).setPointerCapture?.(e.pointerId)
     handleFromPointer(e.clientX, e.clientY)
   }
@@ -102,6 +105,7 @@ export function ClockTimePicker({ open, value, onConfirm, onCancel, accent }: Cl
   const onPointerUp = () => {
     if (!draggingRef.current) return
     draggingRef.current = false
+    setDragging(false)
     // After choosing an hour, advance to minutes for a one-gesture flow
     if (mode === 'hour') setTimeout(() => setMode('minute'), 180)
   }
@@ -209,7 +213,7 @@ export function ClockTimePicker({ open, value, onConfirm, onCancel, accent }: Cl
                       backgroundColor: accentColor,
                       transform: `translate(-50%, -100%) rotate(${handAngle}deg)`,
                       transformOrigin: 'bottom center',
-                      transition: draggingRef.current ? 'none' : 'transform 0.18s ease',
+                      transition: dragging ? 'none' : 'transform 0.18s ease',
                     }}
                   />
 

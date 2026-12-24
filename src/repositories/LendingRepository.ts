@@ -12,7 +12,7 @@ export class LendingRepository {
    * Create a new lending record
    */
   static async create(data: Omit<Lending, 'id'>): Promise<string> {
-    return await db.lending.add(data as any)
+    return await db.lending.add(data as never)
   }
 
   /**

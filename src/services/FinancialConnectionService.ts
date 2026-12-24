@@ -124,6 +124,7 @@ export class FinancialConnectionService {
         body: JSON.stringify(from ? { from } : {}),
       })
       const result = await ImportService.ingest(res.consent, res.data)
+      await ImportService.reconcileManualEntries().catch(() => 0)
       await db.financialConnections.put(res.consent)
       return result
     } catch (e) {

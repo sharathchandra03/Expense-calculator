@@ -4,8 +4,14 @@ import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { db, getProfile, saveProfile } from '@/db/schema'
 import { SyncCard } from '@/components/ui/sync-card'
-import { FeatureGate } from '@/components/billing/feature-gate'
 import { invalidateCurrencyCache, getCurrencySymbol, cn } from '@/lib/utils'
+import { csvRow } from '@/lib/csv'
+import { useAuth } from '@/providers/AuthProvider'
+import { LocalDataService } from '@/services/LocalDataService'
+import { SyncService } from '@/services/SyncService'
+import { DataExportService } from '@/services/DataExportService'
+import { supabase } from '@/lib/supabase'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 import { useTheme } from '@/providers/ThemeProvider'
 import {
   ArrowLeft, ChevronRight, Check, Crown, Trash2,
@@ -17,7 +23,6 @@ import { ProfileAvatar, useProfileIdentity } from '@/components/ui/fintech'
 import { useAppLock } from '@/providers/AppLockProvider'
 import { AppConfig, getAppConfig, updateAppConfig } from '@/lib/app-config'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/category-icons'
-import { isBackupPreferenceKey, isUserDataTableName } from '@/db/user-data-registry'
 
 /* ─────────────────────────── Static option data ─────────────────────────── */
 
@@ -75,17 +80,11 @@ const WEEK_START_OPTIONS = [
   { value: 'saturday', label: 'Saturday' },
 ]
 
-const APP_ICONS: { id: AppConfig['appIcon']; glyph: string; bg: string; fg: string }[] = [
-  { id: 'default', glyph: '📊', bg: 'bg-black', fg: 'text-white' },
-  { id: 'dollar', glyph: '$', bg: 'bg-black', fg: 'text-white' },
-  { id: 'rupee', glyph: '₹', bg: 'bg-black', fg: 'text-white' },
-  { id: 'rupee-gold', glyph: '₹', bg: 'bg-[#0f4c5c]', fg: 'text-amber-400' },
-]
-
 /* ─────────────────────────── Main component ─────────────────────────── */
 
 export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) => void } = {}) {
   const { theme, setTheme: setProviderTheme } = useTheme()
+  const { user, session } = useAuth()
   const profile = useProfileIdentity()
   const [currency, setCurrency] = useState('INR')
   const [config, setConfig] = useState<AppConfig>(getAppConfig)
@@ -135,27 +134,22 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 
   /* ── Backup / Restore / Export / Import ── */
   const handleBackup = async () => {
-    try {
-      const mod = await import('@/services/DataExportService')
-      const res = await mod.DataExportService.downloadFullBackup()
-      flash(res.success ? 'Backup saved to your device' : (res.error || 'Backup failed'))
-    } catch {
-      flash('Backup failed')
-    }
+    const result = await DataExportService.downloadFullBackup()
+    flash(result.success ? 'Complete backup saved to your device' : (result.error || 'Backup failed'))
   }
 
-  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+  const handleRestoreFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
     if (!file) return
     try {
-      const data = JSON.parse(await file.text())
-      await restoreFromBackupObject(data)
-      flash('Data restored — reloading…')
+      const parsed: unknown = JSON.parse(await file.text())
+      await DataExportService.restoreFullBackup(parsed)
+      flash('Complete backup restored — reloading…')
       setTimeout(() => window.location.reload(), 900)
-    } catch {
-      flash('Could not read backup file')
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Could not restore this backup')
     }
-    e.target.value = ''
+    event.target.value = ''
   }
 
   const handleExportTransactions = async () => {
@@ -163,10 +157,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
       const txns = await db.transactions.toArray()
       if (!txns.length) { flash('No transactions to export'); return }
       const headers = ['Date', 'Type', 'Category', 'Amount', 'Account', 'Description']
-      const rows = txns.map((t) => [
-        t.date ?? '', t.type ?? '', t.category ?? '', t.amount ?? '', t.accountId ?? '',
-        `"${String(t.description ?? '').replace(/"/g, '""')}"`,
-      ].join(','))
+      const rows = txns.map((t) => csvRow([t.date ?? '', t.type ?? '', t.category ?? '', t.amount ?? '', t.accountId ?? '', t.description ?? '']))
       const csv = [headers.join(','), ...rows].join('\n')
       downloadBlob(csv, `pennyflow-transactions-${today()}.csv`, 'text/csv')
       flash('Transactions exported as CSV')
@@ -183,30 +174,53 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
 
   /* ── Danger zone ── */
   const handleDeleteData = async () => {
-    try {
-      await Promise.all([
-        db.transactions.clear(), db.accounts.clear(), db.assets.clear(), db.lending.clear(),
-        db.bills.clear(), db.goals.clear(), db.budgets.clear(), db.investments.clear(),
-        db.customCategories.clear(), db.notifications.clear(),
-      ])
-    } catch {}
     setShowReset(false)
-    flash('All data cleared')
-    setTimeout(() => window.location.reload(), 900)
+    try {
+      const backup = await DataExportService.downloadFullBackup()
+      if (!backup.success) throw new Error(backup.error || 'A safety backup could not be created.')
+
+      if (user) {
+        const cloud = await SyncService.deleteCloudBackup(user.id)
+        if (!cloud.success) throw new Error(cloud.error || 'The cloud copy could not be deleted.')
+      }
+
+      await LocalDataService.clearDevice({ nextOwnerUserId: user?.id, preserveTheme: true })
+      flash('All local and cloud finance data was cleared')
+      setTimeout(() => window.location.reload(), 900)
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Data was not cleared')
+    }
   }
 
   const handleDeleteAccount = async () => {
-    try {
-      await Promise.all([
-        db.transactions.clear(), db.accounts.clear(), db.assets.clear(), db.lending.clear(),
-        db.bills.clear(), db.goals.clear(), db.budgets.clear(), db.investments.clear(),
-        db.customCategories.clear(), db.notifications.clear(),
-      ])
-      localStorage.clear()
-    } catch {}
     setShowDeleteAccount(false)
-    flash('Account deleted')
-    setTimeout(() => window.location.reload(), 900)
+    try {
+      const backup = await DataExportService.downloadFullBackup()
+      if (!backup.success) throw new Error(backup.error || 'A safety backup could not be created.')
+
+      if (user) {
+        const token = session?.access_token
+        if (!token) throw new Error('Please sign in again before deleting your account.')
+        const response = await fetch('/api/account', {
+          method: 'DELETE',
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ confirmation: 'DELETE' }),
+        })
+        const result = await response.json().catch(() => null) as { error?: { message?: string } } | null
+        if (!response.ok) throw new Error(result?.error?.message || 'Account deletion could not be completed.')
+      }
+
+      await LocalDataService.clearDevice({ preserveTheme: false })
+      if (user) await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined)
+      flash(user ? 'Account and stored data deleted' : 'Local data deleted')
+      setTimeout(() => window.location.assign('/'), 900)
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Account was not deleted')
+    }
   }
 
   const currencySymbol = getCurrencySymbol(currency)
@@ -259,29 +273,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
       </AnimatePresence>
 
       <div className="space-y-6 px-4 pb-10 pt-6">
-        {/* ─────────────── App Icon ─────────────── */}
-        <Section title="App Icon">
-          <div className="flex justify-between gap-3 rounded-[20px] border border-border bg-card p-4 shadow-card">
-            {APP_ICONS.map(icon => {
-              const active = config.appIcon === icon.id
-              return (
-                <button
-                  key={icon.id}
-                  onClick={() => { setCfg('appIcon', icon.id); flash('App icon updated') }}
-                  className={cn(
-                    'flex h-16 w-16 items-center justify-center rounded-2xl text-2xl font-bold transition-all',
-                    icon.bg, icon.fg,
-                    active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background scale-105' : 'opacity-80 hover:opacity-100',
-                  )}
-                  aria-label={`App icon ${icon.id}`}
-                >
-                  <span className={cn(icon.id === 'default' && 'rounded-full bg-white/10 p-1')}>{icon.glyph}</span>
-                </button>
-              )
-            })}
-          </div>
-        </Section>
-
         {/* ─────────────── Appearance ─────────────── */}
         <Section title="Appearance">
           <Card>
@@ -434,17 +425,15 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             <NavRow label="Restore Data" description="Restore from an existing backup (.bk file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Download} />
             <NavRow label="Export Transactions" description="Export data to a spreadsheet or a PDF" onClick={handleExportTransactions} chevron={false} icon={Upload} />
             <NavRow label="Import Transactions" description="Import data from a spreadsheet (.csv file)" onClick={() => importRef.current?.click()} chevron={false} icon={Upload} />
-            <NavRow label="Export Attachments" description="Export all attachments to a .zip file" onClick={() => navigate('receipts')} chevron={false} icon={Paperclip} last />
+            <NavRow label="Export Attachments" description="Export all receipt photos as a .zip file" onClick={() => navigate('receipts')} chevron={false} icon={Paperclip} last />
           </Card>
           <input ref={restoreRef} type="file" accept=".bk,.json" className="hidden" onChange={handleRestoreFile} />
           <input ref={importRef} type="file" accept=".csv" className="hidden" onChange={handleImportTransactions} />
         </Section>
 
-        {/* ─────────────── Cloud Sync ─────────────── */}
-        <Section title="Cloud Sync">
-          <FeatureGate feature="cloud_sync" compact onUpgrade={() => navigate('billing')}>
-            <SyncCard />
-          </FeatureGate>
+        {/* ─────────────── Cloud Backup ─────────────── */}
+        <Section title="Cloud Backup">
+          <SyncCard />
         </Section>
 
         {/* ─────────────── Security ─────────────── */}
@@ -477,8 +466,9 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         <Section title="More">
           <Card>
             <SimpleRow label="Plan & billing" onClick={() => navigate('billing')} />
-            <SimpleRow label="Privacy Policy" onClick={() => navigate('about')} />
-            <SimpleRow label="Terms of Service" onClick={() => navigate('about')} />
+            <SimpleRow label="Privacy Policy" onClick={() => window.location.assign('/privacy')} />
+            <SimpleRow label="Terms of Service" onClick={() => window.location.assign('/terms')} />
+            <SimpleRow label="Account Deletion" onClick={() => window.location.assign('/account-deletion')} />
             <SimpleRow label="Contact Us" onClick={() => navigate('support')} />
             <SimpleRow label="About App" onClick={() => navigate('about')} last />
           </Card>
@@ -500,18 +490,20 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
       <ConfirmSheet
         open={showReset}
         icon={Trash2}
-        title="Delete Data & Start Afresh?"
-        body="This permanently clears all your financial data on this device. Make sure you have a backup first."
-        confirmLabel="Delete Data"
+        title="Delete all finance data?"
+        body="PennyFlow will first save a complete backup, then clear every finance record from this device and your PennyFlow cloud backup. Your sign-in and subscription remain active."
+        confirmLabel="Back up & delete data"
         onConfirm={handleDeleteData}
         onCancel={() => setShowReset(false)}
       />
       <ConfirmSheet
         open={showDeleteAccount}
         icon={Trash2}
-        title="Delete Account?"
-        body="This removes all your data and settings from this device. This action cannot be undone."
-        confirmLabel="Delete Account"
+        title={user ? 'Permanently delete account?' : 'Clear local PennyFlow data?'}
+        body={user
+          ? 'PennyFlow will save a complete local backup, stop active renewal, revoke bank consents, delete cloud data and support attachments, then remove your sign-in account. This cannot be undone.'
+          : 'You are using PennyFlow as a guest. A complete backup will be saved before every local record and setting is cleared.'}
+        confirmLabel={user ? 'Back up & delete account' : 'Back up & clear device'}
         onConfirm={handleDeleteAccount}
         onCancel={() => setShowDeleteAccount(false)}
       />
@@ -876,7 +868,7 @@ function ConfirmSheet({ open, icon: Icon, title, body, confirmLabel, onConfirm, 
 /* ─────────────────────────── Helpers ─────────────────────────── */
 
 function today() {
-  return new Date().toISOString().split('T')[0]
+  return localDateKey()
 }
 
 function downloadBlob(content: string, filename: string, type: string) {
@@ -897,42 +889,3 @@ function formatTime(hhmm: string, fmt: '12h' | '24h') {
   return `${hr}:${String(m).padStart(2, '0')} ${period}`
 }
 
-/**
- * Fallback restore for a PennyFlow backup file. Supports the current
- * FullBackupFile shape (`{ tables: {...}, preferences: {...} }`) as well as the
- * older `{ data: {...} }` / flat export shapes.
- */
-async function restoreFromBackupObject(data: unknown) {
-  const obj = (data ?? {}) as {
-    tables?: Record<string, unknown[]>
-    data?: Record<string, unknown[]>
-    preferences?: Record<string, unknown>
-    profile?: Record<string, unknown>
-  }
-  // Preferred: the full-backup "tables" map produced by DataExportService.
-  const tablesMap: Record<string, unknown[]> =
-    obj.tables && typeof obj.tables === 'object'
-      ? obj.tables
-      : (obj.data && typeof obj.data === 'object' ? obj.data : (obj as Record<string, unknown[]>))
-
-  for (const [name, rows] of Object.entries(tablesMap || {})) {
-    if (!Array.isArray(rows) || !isUserDataTableName(name)) continue
-    const table = db.table(name)
-    try {
-      await table.clear()
-      await table.bulkAdd(rows)
-    } catch {
-      // Skip invalid rows while preserving the rest of a verified backup.
-    }
-  }
-
-  // Restore preferences from the full-backup shape.
-  if (obj.preferences && typeof obj.preferences === 'object') {
-    for (const [key, value] of Object.entries(obj.preferences)) {
-      if (!isBackupPreferenceKey(key)) continue
-      try { localStorage.setItem(key, String(value)) } catch {}
-    }
-  }
-
-  if (obj.profile) { try { await saveProfile(obj.profile) } catch {} }
-}

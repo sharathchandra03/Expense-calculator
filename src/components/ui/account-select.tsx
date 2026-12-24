@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID } from '@/db/schema'
+import { db, generateUUID, type Account } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
 import { ChevronDown, Check, Plus, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -70,7 +70,7 @@ export function AccountSelect({ value, onChange, placeholder, className, error }
       await db.accounts.add({
         id,
         name,
-        type: newType as any,
+        type: newType as Account['type'],
         balance: 0,
       })
       handleSelect(id)

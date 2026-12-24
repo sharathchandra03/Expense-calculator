@@ -5,13 +5,14 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Download, CalendarRange, ArrowUpRight, ArrowDownRight, Banknote, Landmark, CreditCard, Wallet, TrendingUp, Bitcoin } from 'lucide-react'
 import { ProfileAvatar, SectionHeader, useProfileIdentity } from '@/components/ui/fintech'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
 import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { cashFlowTransactions, isConsumption, isEarnedIncome, summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 /* ------------------------------------------------------------------ *
  * Types & constants
@@ -119,7 +120,7 @@ function PayModeGroup({ group, total }: { group: { type: string; value: number; 
 /* ------------------------------------------------------------------ *
  * Component
  * ------------------------------------------------------------------ */
-export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budgets') => void } = {}) {
+export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budgets' | 'statistics') => void } = {}) {
   const { displayName, avatar } = useProfileIdentity()
   const [period, setPeriod] = useState<Period>('month')
   const [selectedDay, setSelectedDay] = useState<number | null>(null)
@@ -214,15 +215,14 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     })
   }, [safeTx, range])
 
-  const spendingTx = periodTx.filter(t => t.type === 'expense')
-  const incomeTx = periodTx.filter(t => t.type === 'income')
+  const spendingTx = React.useMemo(() => cashFlowTransactions(periodTx, 'expense'), [periodTx])
+  const incomeTx = React.useMemo(() => cashFlowTransactions(periodTx, 'income'), [periodTx])
 
-  /* ---- Summary ---- */
+  /* ---- Summary: one canonical treatment for transfers, principal and refunds. ---- */
   const summary = React.useMemo(() => {
-    const spending = spendingTx.reduce((s, t) => s + t.amount, 0)
-    const income = incomeTx.reduce((s, t) => s + t.amount, 0)
-    return { spending, income, net: income - spending }
-  }, [spendingTx, incomeTx])
+    const flow = summarizeCashFlow(periodTx)
+    return { spending: flow.expenses, income: flow.income, net: flow.net }
+  }, [periodTx])
 
   /* ---- Previous period (same length, directly before) for the % change and ghost bars ---- */
   const prevRange = React.useMemo(() => {
@@ -250,7 +250,7 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   const prevSpendingTx = React.useMemo(() => {
     if (!prevRange) return []
     return safeTx.filter(t => {
-      if (t.type !== 'expense') return false
+      if (!isConsumption(t)) return false
       const d = new Date(t.date + 'T00:00:00')
       return d >= prevRange.start && d <= prevRange.end
     })
@@ -344,8 +344,8 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   /* ---- Payment modes ---- */
   const paymentData = React.useMemo(() => {
     let src = periodTx
-    if (payMode === 'spending') src = periodTx.filter(t => t.type === 'expense' && t.category !== 'Transfer')
-    else if (payMode === 'income') src = periodTx.filter(t => t.type === 'income' && t.category !== 'Transfer')
+    if (payMode === 'spending') src = periodTx.filter(isConsumption)
+    else if (payMode === 'income') src = periodTx.filter(isEarnedIncome)
     else src = periodTx.filter(t => t.category === 'Transfer')
 
     const map: Record<string, { value: number; type: string }> = {}
@@ -393,6 +393,15 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
           <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Overview</h1>
         </div>
         <div className="flex items-center gap-2">
+          {onNavigateToTab && (
+            <button
+              onClick={() => onNavigateToTab('statistics')}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary shadow-card transition-transform active:scale-90"
+              aria-label="Open statistics"
+            >
+              <ChartNoAxesCombined className="h-[18px] w-[18px]" strokeWidth={2.2} />
+            </button>
+          )}
           <button
             onClick={() => setPeriod(p => (p === 'custom' ? 'month' : 'custom'))}
             className={cn(

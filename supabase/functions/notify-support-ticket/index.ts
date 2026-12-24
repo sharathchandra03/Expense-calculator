@@ -56,6 +56,28 @@ function esc(s: unknown): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function safeUrl(value: unknown): string | null {
+  try {
+    const url = new URL(String(value ?? ''))
+    const base = new URL(SUPABASE_URL)
+    return url.protocol === 'https:' && url.host === base.host ? url.toString() : null
+  } catch {
+    return null
+  }
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder()
+  const x = enc.encode(a)
+  const y = enc.encode(b)
+  if (x.length !== y.length) return false
+  let diff = 0
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i]
+  return diff === 0
 }
 
 function row(label: string, value: unknown): string {
@@ -91,11 +113,15 @@ async function freshSignedUrls(atts: TicketAttachment[]): Promise<TicketAttachme
 
 Deno.serve(async (req) => {
   // Simple shared-secret gate so only our DB trigger can invoke this.
-  if (NOTIFY_SHARED_SECRET) {
-    const provided = req.headers.get('x-notify-secret')
-    if (provided !== NOTIFY_SHARED_SECRET) {
-      return new Response('Unauthorized', { status: 401 })
-    }
+  // Fail closed: without a configured secret nobody may invoke this function.
+  if (req.method !== 'POST' || !NOTIFY_SHARED_SECRET) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+  if (!timingSafeEqual(req.headers.get('x-notify-secret') ?? '', NOTIFY_SHARED_SECRET)) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+  if (Number(req.headers.get('content-length') ?? 0) > 200_000) {
+    return new Response('Payload too large', { status: 413 })
   }
 
   if (!RESEND_API_KEY || !SUPPORT_NOTIFY_EMAIL) {
@@ -120,8 +146,8 @@ Deno.serve(async (req) => {
   const attachments = await freshSignedUrls(ticket.attachments ?? [])
   const attachmentsHtml = attachments.length
     ? attachments.map((a, i) =>
-        a.url
-          ? `<a href="${esc(a.url)}" style="display:inline-block;margin:4px 8px 4px 0;padding:6px 12px;background:#eef2ff;color:#4c3fd6;border-radius:8px;font-size:12px;text-decoration:none">📎 ${esc(a.name || `Screenshot ${i + 1}`)}</a>`
+        safeUrl(a.url)
+          ? `<a href="${esc(safeUrl(a.url))}" style="display:inline-block;margin:4px 8px 4px 0;padding:6px 12px;background:#eef2ff;color:#4c3fd6;border-radius:8px;font-size:12px;text-decoration:none">📎 ${esc(a.name || `Screenshot ${i + 1}`)}</a>`
           : `<span style="font-size:12px;color:#9ca3af">${esc(a.name)} (upload failed)</span>`
       ).join('')
     : '<span style="font-size:13px;color:#9ca3af">No attachments</span>'

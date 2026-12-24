@@ -1,21 +1,17 @@
 /**
- * Operator (admin) allowlist for the in-app Support Admin Inbox.
+ * Operator menu visibility only. Real authorization is enforced server-side by
+ * Supabase (`support_admins` / `billing_admins`, keyed by immutable user UUID).
  *
- * This client-side list controls whether the Admin Inbox UI is *shown*. Actual
- * data access is enforced server-side by Supabase (see migration
- * 20260929000200_support_admin_access.sql — the `support_operators` table +
- * SECURITY DEFINER RPCs). Keep the two in sync: an email must be in BOTH places
- * to both see the menu entry and be able to load tickets.
- *
- * >>> Replace with your own operator email(s).
+ * Configure with NEXT_PUBLIC_OPERATOR_EMAILS (comma separated). Nothing is
+ * hard-coded, so no personal identity ships in the public bundle.
  */
-export const OPERATOR_EMAILS: string[] = [
-  'ksharath2003@gmail.com',
-]
+export const OPERATOR_EMAILS: string[] = (process.env.NEXT_PUBLIC_OPERATOR_EMAILS ?? '')
+  .split(',')
+  .map(email => email.trim().toLowerCase())
+  .filter(Boolean)
 
-/** Case-insensitive check that an email is an operator. */
+/** Case-insensitive check used only to show or hide operator menu entries. */
 export function isOperatorEmail(email: string | null | undefined): boolean {
   if (!email) return false
-  const e = email.trim().toLowerCase()
-  return OPERATOR_EMAILS.some(o => o.trim().toLowerCase() === e)
+  return OPERATOR_EMAILS.includes(email.trim().toLowerCase())
 }

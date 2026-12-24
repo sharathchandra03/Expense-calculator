@@ -1,4 +1,9 @@
 import Dexie, { type Table } from 'dexie';
+import type { LedgerAccountingKind } from '@/services/LedgerAccountingService';
+
+/** Untyped historical rows seen only inside one-off upgrade callbacks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type LegacyRow = any;
 
 // Define transaction structure
 export interface Transaction {
@@ -25,6 +30,20 @@ export interface Transaction {
   paymentMode?: string; // UPI | IMPS | NEFT | CARD | ATM | …
   confidence?: number; // 0..1 auto-categorisation confidence
   isSimulated?: boolean; // true for sandbox data — must always be labelled
+  /** Canonical accounting meaning used by every report and insight. */
+  accounting?: LedgerAccountingKind;
+  /** Stable ID shared by both legs of one transfer/card payment. */
+  movementId?: string;
+  /** Direct link to the other leg when one exists. */
+  contraTransactionId?: string;
+  /** Feature record that owns this row (generic ledger edits/deletes are blocked). */
+  sourceEntityType?: 'goal' | 'debt' | 'lending' | 'investment' | 'bill' | 'planned_payment' | 'split' | 'shared_wallet';
+  sourceEntityId?: string;
+  /** Optional split for debt/loan payments. */
+  principalAmount?: number;
+  interestAmount?: number;
+  /** True when a manually entered row was matched to its bank record (kept, not duplicated). */
+  reconciledWithImport?: boolean;
 }
 
 // One line in a lending record's history: the original loan, each repayment,
@@ -80,6 +99,12 @@ export interface Bill {
   isPaid: boolean;
   isRecurring: boolean;
   recurrenceRule?: 'monthly' | 'yearly';
+  /** Ledger/account connection for a completed payment. */
+  accountId?: string;
+  paymentTransactionId?: string;
+  paidAt?: string;
+  /** Recurring bill this occurrence was rolled from. */
+  seriesId?: string;
 }
 
 // Define goals structure
@@ -138,6 +163,8 @@ export interface Account {
   paymentModes?: PaymentMode[];
   // Automated bank connection (set only for accounts created by an AA import).
   linkedAccountId?: string; // LinkedAccount.id
+  /** Credit card annual interest rate (%), used by the Debt Planner. */
+  apr?: number;
   maskedNumber?: string;
   isSimulated?: boolean;
 }
@@ -250,19 +277,34 @@ export interface ExpenseTemplate {
 }
 
 // Phase 1.2: Split Expenses
+export interface SplitParticipant {
+  name: string;
+  /** What this person's share of the bill is. */
+  amount: number;
+  settled: boolean;
+  /** Raw input for the chosen split mode (percent, shares or exact amount). */
+  input?: number;
+  settledAt?: string; // ISO timestamp
+  /** Ledger entry created when this share was settled (reversible). */
+  settlementTransactionId?: string;
+  settlementAccountId?: string;
+}
 export interface SplitExpense {
   id: string;
-  transactionId: string; // Links to the original transaction
+  /** Ledger expense created when YOU paid the bill ('' for legacy or someone-else-paid splits). */
+  transactionId: string;
   totalAmount: number;
-  paidBy: string; // Name of who paid
-  splitType: 'equal' | 'custom' | 'percentage';
-  participants: Array<{
-    name: string;
-    amount: number;
-    settled: boolean;
-  }>;
+  paidBy: string; // Name of who paid ("You" for the app owner)
+  splitType: 'equal' | 'custom' | 'percentage' | 'shares';
+  participants: SplitParticipant[];
   createdAt: string;
   notes?: string;
+  description?: string;
+  category?: string;
+  /** YYYY-MM-DD the bill happened. */
+  date?: string;
+  /** Account that paid the bill when you paid it. */
+  accountId?: string;
 }
 
 // Phase 2.10: Subscription Tracker
@@ -313,6 +355,13 @@ export interface SharedWalletExpense {
   /** Per-member split of this expense. */
   shares?: SharedWalletExpenseShare[];
   createdAt?: string;
+  /** 'settlement' = a payment between two members that squares up balances. */
+  kind?: 'expense' | 'settlement';
+  /** Settlement recipient (the payer is `paidBy`). */
+  toMemberId?: string;
+  /** Ledger entry created for the app owner's side of this entry (reversible). */
+  transactionId?: string;
+  accountId?: string;
 }
 
 export interface SharedWallet {
@@ -326,6 +375,8 @@ export interface SharedWallet {
   createdAt: string;
   updatedAt?: string; // NEW
   archived?: boolean; // NEW
+  /** Accent colour key for the wallet card. */
+  color?: string;
 }
 
 // Debt record for Debt Planner
@@ -356,6 +407,10 @@ export interface DebtRecord {
   payments?: DebtPayment[]; // NEW: full payment history
   status?: 'active' | 'paid'; // NEW
   createdAt: string;
+  /** Date through which interest was last accrued by a recorded payment. */
+  lastInterestAccruedAt?: string;
+  /** Recurring reminder in Planned Payments for this debt's monthly payment. */
+  reminderPlanId?: string;
 }
 
 // User Profile (stored in DB instead of localStorage for persistence)
@@ -755,14 +810,14 @@ class PennyFlowDatabase extends Dexie {
       supportTickets: 'id, category, status, priority, createdAt, syncStatus',
     }).upgrade(async (tx) => {
       // Backfill goals: status, createdAt, contributions
-      await tx.table('goals').toCollection().modify((g: any) => {
+      await tx.table('goals').toCollection().modify((g: LegacyRow) => {
         if (!g.status) g.status = g.currentAmount >= g.targetAmount ? 'achieved' : 'active'
         if (!g.createdAt) g.createdAt = new Date().toISOString()
         if (!Array.isArray(g.contributions)) g.contributions = []
         if (typeof g.priority !== 'string') g.priority = 'medium'
       })
       // Backfill debts: originalBalance, status, payments, kind
-      await tx.table('debts').toCollection().modify((d: any) => {
+      await tx.table('debts').toCollection().modify((d: LegacyRow) => {
         if (typeof d.originalBalance !== 'number') d.originalBalance = d.balance
         if (!d.status) d.status = d.balance > 0 ? 'active' : 'paid'
         if (!Array.isArray(d.payments)) d.payments = []
@@ -799,7 +854,7 @@ class PennyFlowDatabase extends Dexie {
       // Backfill budgets: ensure every budget has a `categories` array so the
       // new multi-category UI can render consistently. Single-category budgets
       // get a one-item array built from their existing `category`.
-      await tx.table('budgets').toCollection().modify((b: any) => {
+      await tx.table('budgets').toCollection().modify((b: LegacyRow) => {
         if (!Array.isArray(b.categories)) {
           b.categories = b.category ? [b.category] : []
         }
@@ -841,7 +896,7 @@ class PennyFlowDatabase extends Dexie {
           ? crypto.randomUUID()
           : Math.random().toString(36).slice(2) + Date.now().toString(36)
 
-      await tx.table('sharedWallets').toCollection().modify((w: any) => {
+      await tx.table('sharedWallets').toCollection().modify((w: LegacyRow) => {
         if (typeof w.archived !== 'boolean') w.archived = false
         if (!w.updatedAt) w.updatedAt = w.createdAt || new Date().toISOString()
 
@@ -849,7 +904,7 @@ class PennyFlowDatabase extends Dexie {
         // transactions that stored `paidBy` as a name can be re-pointed to ids.
         const nameToId: Record<string, string> = {}
         if (Array.isArray(w.members)) {
-          w.members = w.members.map((m: any) => {
+          w.members = w.members.map((m: LegacyRow) => {
             const id = m.id || genId()
             if (m.name) nameToId[String(m.name).toLowerCase()] = id
             return {
@@ -864,7 +919,7 @@ class PennyFlowDatabase extends Dexie {
         }
 
         if (Array.isArray(w.transactions)) {
-          w.transactions = w.transactions.map((t: any) => {
+          w.transactions = w.transactions.map((t: LegacyRow) => {
             // If paidBy looks like a member name, map it to that member's id.
             let paidBy = t.paidBy
             if (paidBy && nameToId[String(paidBy).toLowerCase()]) {
@@ -923,6 +978,70 @@ class PennyFlowDatabase extends Dexie {
     // transactions/accounts only gain optional fields (no index change).
     this.version(14).stores({
       transactions: 'id, date, type, category, accountId',
+      lending: 'id, contactName, type, status, createdAt',
+      assets: 'id, name, type',
+      bills: 'id, title, dueDate, isPaid',
+      goals: 'id, title, targetDate, status',
+      accounts: 'id, name, type',
+      systemLogs: 'id, timestamp, type',
+      budgets: 'id, category, period',
+      customCategories: 'id, name, type',
+      tags: 'id, name',
+      investments: 'id, name, symbol, accountId',
+      notifications: 'id, type, timestamp',
+      financialBriefs: 'id, period, startDate',
+      templates: 'id, name, category, type',
+      splits: 'id, transactionId, createdAt',
+      subscriptions: 'id, name, cycle, isActive',
+      sharedWallets: 'id, name, inviteCode, archived',
+      debts: 'id, name, status, createdAt',
+      userProfile: 'id',
+      supportTickets: 'id, category, status, priority, createdAt, syncStatus',
+      plannedPayments: 'id, date, type, status',
+      financialConnections: 'id, provider, status',
+      linkedAccounts: 'id, consentId, providerAccountRef, fiType',
+      syncHistory: 'id, consentId, startedAt',
+      importedTransactions: 'id, consentId, linkedAccountId, timestamp, date, mode, accounting',
+      transactionOverrides: 'id',
+      classificationPrefs: 'id',
+    });
+
+    // Version 15 — stable transfer identity and feature ownership metadata.
+    // Existing rows remain valid; optional indexes make paired movements and
+    // owning feature records queryable without changing any stored values.
+    this.version(15).stores({
+      transactions: 'id, date, type, category, accountId, movementId, sourceEntityType, sourceEntityId',
+      lending: 'id, contactName, type, status, createdAt',
+      assets: 'id, name, type',
+      bills: 'id, title, dueDate, isPaid',
+      goals: 'id, title, targetDate, status',
+      accounts: 'id, name, type',
+      systemLogs: 'id, timestamp, type',
+      budgets: 'id, category, period',
+      customCategories: 'id, name, type',
+      tags: 'id, name',
+      investments: 'id, name, symbol, accountId',
+      notifications: 'id, type, timestamp',
+      financialBriefs: 'id, period, startDate',
+      templates: 'id, name, category, type',
+      splits: 'id, transactionId, createdAt',
+      subscriptions: 'id, name, cycle, isActive',
+      sharedWallets: 'id, name, inviteCode, archived',
+      debts: 'id, name, status, createdAt',
+      userProfile: 'id',
+      supportTickets: 'id, category, status, priority, createdAt, syncStatus',
+      plannedPayments: 'id, date, type, status',
+      financialConnections: 'id, provider, status',
+      linkedAccounts: 'id, consentId, providerAccountRef, fiType',
+      syncHistory: 'id, consentId, startedAt',
+      importedTransactions: 'id, consentId, linkedAccountId, timestamp, date, mode, accounting',
+      transactionOverrides: 'id',
+      classificationPrefs: 'id',
+    });
+
+    // Version 16 — index imported transaction links so manual rows can be reconciled quickly.
+    this.version(16).stores({
+      transactions: 'id, date, type, category, accountId, movementId, sourceEntityType, sourceEntityId, importedId',
       lending: 'id, contactName, type, status, createdAt',
       assets: 'id, name, type',
       bills: 'id, title, dueDate, isPaid',

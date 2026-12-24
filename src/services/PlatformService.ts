@@ -39,7 +39,7 @@ export class PlatformService {
     }
 
     // Check for Capacitor native runtime
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
     if (win.Capacitor?.isNativePlatform?.()) {
       const platform = win.Capacitor.getPlatform?.()
       if (platform === 'android') {
@@ -55,7 +55,7 @@ export class PlatformService {
     // Check if running as installed PWA (standalone mode)
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as any).standalone === true ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true ||
       document.referrer.includes('android-app://')
 
     if (isStandalone) {
@@ -169,4 +169,10 @@ export class PlatformService {
     this.cachedPlatform = null
     this.cachedCapabilities = null
   }
+}
+
+/** Capacitor injects this global only inside the native wrapper. */
+type CapacitorWindow = Window & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Capacitor?: any
 }

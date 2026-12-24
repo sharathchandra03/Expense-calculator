@@ -12,6 +12,8 @@ import { db } from '@/db/schema'
 import { PlatformService } from './PlatformService'
 import { FinancialHealthService } from './FinancialHealthService'
 import { formatCurrency } from '@/lib/utils'
+import { isConsumption } from '@/services/LedgerAccountingService'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 export type WidgetType = 'netWorth' | 'cashBalance' | 'todaySpending' | 'upcomingBills' | 'quickAdd' | 'flowScore'
 
@@ -124,9 +126,9 @@ export class WidgetService {
         }
 
         case 'todaySpending': {
-          const today = new Date().toISOString().split('T')[0]
+          const today = localDateKey()
           const txs = await db.transactions.where('date').equals(today).toArray()
-          const spent = txs.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
+          const spent = txs.filter(isConsumption).reduce((s, t) => s + t.amount, 0)
           return { type, title: "Today's Spending", primaryValue: formatCurrency(spent), secondaryValue: `${txs.length} transactions`, icon: '📊', color: '#ef4444', lastUpdated: now }
         }
 
@@ -145,12 +147,12 @@ export class WidgetService {
         }
 
         case 'flowScore': {
-          const [transactions, lending, assets, bills, budgets, goals, investments, accounts] = await Promise.all([
+          const [transactions, lending, assets, bills, budgets, goals, investments, accounts, debts] = await Promise.all([
             db.transactions.toArray(), db.lending.toArray(), db.assets.toArray(),
             db.bills.toArray(), db.budgets.toArray(), db.goals.toArray(),
-            db.investments.toArray(), db.accounts.toArray(),
+            db.investments.toArray(), db.accounts.toArray(), db.debts.toArray(),
           ])
-          const health = FinancialHealthService.calculate({ transactions, lending, assets, bills, budgets, goals, investments, accounts })
+          const health = FinancialHealthService.calculate({ transactions, lending, assets, bills, budgets, goals, investments, accounts, debts })
           return { type, title: 'Health Score', primaryValue: `${health.score}`, secondaryValue: FinancialHealthService.getScoreLabel(health.score), icon: '💚', color: FinancialHealthService.getScoreColor(health.score), lastUpdated: now }
         }
 
@@ -175,7 +177,7 @@ export class WidgetService {
     }
 
     // If Capacitor native bridge is available, push to native widget
-    const win = window as any
+    const win = window as unknown as CapacitorWindow
     if (win.Capacitor?.isNativePlatform?.() && win.Capacitor?.Plugins?.PennyFlowWidget) {
       try {
         await win.Capacitor.Plugins.PennyFlowWidget.updateWidgets({ data: JSON.stringify(data) })
@@ -195,4 +197,10 @@ export class WidgetService {
 
     return () => clearInterval(id)
   }
+}
+
+/** Capacitor injects this global only inside the native wrapper. */
+type CapacitorWindow = Window & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Capacitor?: any
 }

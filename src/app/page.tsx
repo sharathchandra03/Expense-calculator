@@ -81,6 +81,7 @@ export default function Home() {
   const [launchDone, setLaunchDone] = useState(false)
   const handleLaunchComplete = React.useCallback(() => setLaunchDone(true), [])
   const [isUpdating, setIsUpdating] = useState(false)
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)
   const scrollRef = React.useRef<HTMLDivElement>(null)
 
   // Global unhandled rejection handler — surfaces async errors that would
@@ -120,8 +121,18 @@ export default function Home() {
 
   // Handle browser back button (popstate)
   useEffect(() => {
-    // Push initial state for dashboard
-    window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
+    // Keep ?action= (PWA shortcuts) and ?tab= (reload deep links) until they are
+    // consumed below; only normalise the plain dashboard URL.
+    const initial = new URLSearchParams(window.location.search)
+    const deepTab = initial.get('tab')
+    if (deepTab && /^[a-z]+$/.test(deepTab)) {
+      setActiveTab(deepTab as TabType)
+      window.history.replaceState({ tab: deepTab }, '', window.location.pathname + window.location.search)
+    } else if (initial.get('action')) {
+      window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname + window.location.search)
+    } else {
+      window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
+    }
 
     const handlePopState = (event: PopStateEvent) => {
       if (event.state?.tab) {
@@ -220,6 +231,7 @@ export default function Home() {
     const action = urlParams.get('action')
     if (action === 'add-expense') {
       setIsQuickAddOpen(true)
+      window.history.replaceState({ tab: 'dashboard' }, '', window.location.pathname)
     } else if (action === 'ledger') {
       setActiveTab('ledger')
       window.history.pushState({ tab: 'ledger' }, '', '?tab=ledger')
@@ -258,26 +270,17 @@ export default function Home() {
       navigator.serviceWorker
         .register('/sw.js')
         .then((registration) => {
-          // A new worker was found — wait until it finishes installing, then
-          // ask it to skip waiting so it activates and takes over immediately.
-          const promoteWaitingWorker = (worker: ServiceWorker | null) => {
-            if (!worker) return
-            worker.addEventListener('statechange', () => {
-              // Only force-activate if there is already a controller (i.e. this
-              // is an update, not the very first install).
-              if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-                worker.postMessage({ type: 'SKIP_WAITING' })
-              }
-            })
+          // Never force-activate mid-session: an automatic reload can discard a
+          // transaction the user is typing. Offer the update and wait for consent.
+          const offerUpdate = (worker: ServiceWorker | null) => {
+            if (worker && navigator.serviceWorker.controller) setWaitingWorker(worker)
           }
-
-          // If an update is already waiting when we register, promote it.
-          if (registration.waiting && navigator.serviceWorker.controller) {
-            registration.waiting.postMessage({ type: 'SKIP_WAITING' })
-          }
-
+          offerUpdate(registration.waiting)
           registration.addEventListener('updatefound', () => {
-            promoteWaitingWorker(registration.installing)
+            const installing = registration.installing
+            installing?.addEventListener('statechange', () => {
+              if (installing.state === 'installed') offerUpdate(installing)
+            })
           })
         })
         .catch(() => {})
@@ -299,7 +302,7 @@ export default function Home() {
     try {
       switch (activeTab) {
         case 'dashboard':
-          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAdd={openQuickAdd} />
+          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={openQuickAdd} />
         case 'wallet':
           return <WalletScreen key="wallet" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={openQuickAdd} onSearch={() => setIsSearchOpen(true)} />
         case 'insights':
@@ -309,11 +312,11 @@ export default function Home() {
             </FeatureGate>
           )
         case 'ledger':
-          return <TransactionsLedger key="ledger" onNavigateToTab={(tab) => handleTabChange(tab as any)} onQuickAdd={() => openQuickAdd()} />
+          return <TransactionsLedger key="ledger" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={() => openQuickAdd()} />
         case 'accounts':
           return <AccountManager key="accounts" />
         case 'analytics':
-          return <Analytics key="analytics" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <Analytics key="analytics" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'statistics':
           return (
             <FeatureGate feature="advanced_analytics" onUpgrade={() => handleTabChange('billing')}>
@@ -356,27 +359,27 @@ export default function Home() {
         case 'csvimport':
           return <CSVImport key="csvimport" />
         case 'settings':
-          return <Settings key="settings" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <Settings key="settings" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'about':
           return <AboutApp key="about" />
         case 'support':
-          return <HelpSupport key="support" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <HelpSupport key="support" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'faq':
-          return <FAQ key="faq" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <FAQ key="faq" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'supportadmin':
           return <SupportAdmin key="supportadmin" />
         case 'health':
-          return <FinancialHealthDetail key="health" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <FinancialHealthDetail key="health" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'more':
-          return <MorePage key="more" onNavigateToTab={(tab) => handleTabChange(tab)} onBackupClick={() => setIsBackupOpen(true)} backupVersion={backupVersion} />
+          return <MorePage key="more" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onBackupClick={() => setIsBackupOpen(true)} backupVersion={backupVersion} />
         case 'dayview':
-          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <DayView key="dayview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'calendarview':
-          return <CalendarViewPage key="calendarview" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <CalendarViewPage key="calendarview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'customview':
-          return <CustomView key="customview" onNavigateToTab={(tab) => handleTabChange(tab)} />
+          return <CustomView key="customview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'plannedpayments':
-          return <PlannedPayments key="plannedpayments" onNavigateToTab={(tab) => handleTabChange(tab as any)} />
+          return <PlannedPayments key="plannedpayments" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'connect':
           return <ConnectAccounts key="connect" />
         case 'billing':
@@ -384,7 +387,7 @@ export default function Home() {
         case 'billingadmin':
           return <BillingAdmin key="billingadmin" />
         default:
-          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab)} onQuickAdd={openQuickAdd} />
+          return <Dashboard key="dashboard" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} onQuickAdd={openQuickAdd} />
       }
     } catch (error) {
       console.error('Error rendering module:', error)
@@ -414,7 +417,7 @@ export default function Home() {
         {/* Plain native scroll container. Keep it free of framer-motion layout
             tracking, popLayout exits and overscroll tricks: those interrupted
             touch scrolling on phones after the first swipe. */}
-        <div
+        <main id="main-content"
           ref={scrollRef}
           className="app-scroll no-scrollbar flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden pb-24 bg-background safe-top"
         >
@@ -429,7 +432,7 @@ export default function Home() {
               {dbReady ? renderModule() : null}
             </ErrorBoundary>
           </motion.div>
-        </div>
+        </main>
         {/* Navigation */}
         <BottomNav
           activeTab={activeTab}
@@ -464,6 +467,23 @@ export default function Home() {
         <AnimatePresence>
           {!launchDone && <AppLaunch key="launch" ready={dbReady} onComplete={handleLaunchComplete} />}
         </AnimatePresence>
+        {waitingWorker && !isUpdating && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-foreground px-4 py-2.5 text-background shadow-elevated"
+          >
+            <span className="whitespace-nowrap text-[13px] font-semibold">Update available</span>
+            <button
+              type="button"
+              onClick={() => { setIsUpdating(true); waitingWorker.postMessage({ type: 'SKIP_WAITING' }) }}
+              className="min-h-9 rounded-xl bg-background px-3 text-[13px] font-bold text-foreground"
+            >
+              Update now
+            </button>
+            <button type="button" aria-label="Dismiss update" onClick={() => setWaitingWorker(null)} className="px-1 text-[13px] opacity-70">Later</button>
+          </div>
+        )}
         {/* App-update toast: shown briefly before the tab reloads into the new version */}
         <AnimatePresence>
           {isUpdating && (

@@ -19,6 +19,8 @@
 import Dexie from 'dexie'
 import { db, Transaction, generateUUID, syncAccountToAsset, SystemLog } from '@/db/schema'
 import { SmartDefaultsService } from '@/services/SmartDefaultsService'
+import { localDateKey } from '@/lib/planned-payment-schedule'
+import type { LedgerAccountingKind } from '@/services/LedgerAccountingService'
 
 export interface MoneyMovement {
   /** Account to move money to/from. */
@@ -37,6 +39,13 @@ export interface MoneyMovement {
   date?: string
   /** Optional tags to attach to the created transaction. */
   tags?: string[]
+  /** Accounting meaning. Defaults to earned income or consumption. */
+  accounting?: LedgerAccountingKind
+  /** Feature record that owns this movement. */
+  sourceEntityType?: Transaction['sourceEntityType']
+  sourceEntityId?: string
+  principalAmount?: number
+  interestAmount?: number
 }
 
 export interface MoneyMovementResult {
@@ -61,17 +70,26 @@ export class MoneyMovementService {
 
       const magnitude = Math.abs(movement.amount)
       const delta = movement.type === 'expense' ? -magnitude : magnitude
-      const newBalance = account.balance + delta
+      const managed = !account.linkedAccountId
+      const newBalance = managed ? account.balance + delta : account.balance
 
-      await db.accounts.update(account.id, { balance: newBalance })
-      await syncAccountToAsset(account.name, newBalance)
+      if (managed) {
+        await db.accounts.update(account.id, { balance: newBalance })
+        await syncAccountToAsset(account.name, newBalance)
+      }
 
       const transactionId = generateUUID()
       const txn: Transaction = {
         id: transactionId,
-        date: movement.date || new Date().toISOString().split('T')[0],
+        date: movement.date || localDateKey(),
         type: movement.type,
         category: movement.category,
+        accounting: movement.accounting ?? (movement.type === 'income' ? 'income' : 'expense'),
+        sourceEntityType: movement.sourceEntityType,
+        sourceEntityId: movement.sourceEntityId,
+        principalAmount: movement.principalAmount,
+        interestAmount: movement.interestAmount,
+        source: 'manual',
         amount: magnitude,
         accountId: account.id,
         description: movement.description,
@@ -114,7 +132,7 @@ export class MoneyMovementService {
       const txn = await db.transactions.get(transactionId)
       if (!txn) return
       const account = await db.accounts.get(txn.accountId)
-      if (account) {
+      if (account && !account.linkedAccountId) {
         // Undo the original delta: an expense had subtracted, so add back.
         const restore = txn.type === 'expense' ? account.balance + txn.amount : account.balance - txn.amount
         await db.accounts.update(account.id, { balance: restore })

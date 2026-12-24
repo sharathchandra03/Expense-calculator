@@ -198,7 +198,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isLocked, isBiometricEnabled, isBiometricAvailable])
 
-  const attemptBiometricUnlock = async () => {
+  async function attemptBiometricUnlock() {
     setBiometricAttempting(true)
     try {
       const success = await authenticateWithBiometric()

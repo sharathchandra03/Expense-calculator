@@ -12,6 +12,7 @@
 import type { Account, Bill, Budget, Goal, Lending, PlannedPayment, Subscription, Transaction } from '@/db/schema'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { formatCurrency } from '@/lib/utils'
+import { isConsumption, isEarnedIncome } from '@/services/LedgerAccountingService'
 
 export type InsightKind = 'alert' | 'opportunity' | 'pattern' | 'win'
 
@@ -70,12 +71,11 @@ export interface InsightReport {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-const NON_SPEND = new Set(['transfer', 'lending', 'borrowing', 'debt', 'debt payment', 'adjustment', 'balance adjustment'])
 // Whole-word matches only (so "Coffee" isn't mistaken for a "fee").
 const FIXED_RE = /\b(rent|emi|loans?|insurance|utilit\w*|bills?|subscriptions?|education|fees?|tuition|mortgage|tax(es)?)\b/i
 
-const isSpend = (t: Transaction) => t.type === 'expense' && !NON_SPEND.has(t.category.trim().toLowerCase())
-const isIncome = (t: Transaction) => t.type === 'income' && !NON_SPEND.has(t.category.trim().toLowerCase())
+const isSpend = isConsumption
+const isIncome = isEarnedIncome
 const isFixedCategory = (c: string) => FIXED_RE.test(c)
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

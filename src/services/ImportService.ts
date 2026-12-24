@@ -57,6 +57,29 @@ function localParts(iso: string) {
   }
 }
 
+
+const DAY_MS = 86_400_000
+const dayDiff = (a: string, b: string) =>
+  Math.abs(Math.round((new Date(`${a}T00:00:00`).getTime() - new Date(`${b}T00:00:00`).getTime()) / DAY_MS))
+
+/**
+ * Unambiguous manual-entry match for a bank record: same account, direction and
+ * amount, dated within a day. Zero or several candidates means no match, so a
+ * wrong merge is never guessed.
+ */
+async function findManualMatch(accountId: string, type: Transaction['type'], amount: number, date: string): Promise<Transaction | null> {
+  const candidates = await db.transactions
+    .where('accountId').equals(accountId)
+    .filter(t =>
+      t.type === type
+      && !t.importedId
+      && t.source !== 'imported'
+      && t.category !== 'Transfer'
+      && Math.abs(t.amount - amount) < 0.01
+      && dayDiff(t.date, date) <= 1)
+    .toArray()
+  return candidates.length === 1 ? candidates[0] : null
+}
 async function cardPurchasesTracked(): Promise<boolean> {
   return (await db.accounts.where('type').equals('card').count()) > 0
 }
@@ -323,13 +346,14 @@ export class ImportService {
 
     for (const row of rows) {
       const ledgerId = ledgerIdFor(row.id)
-      const existing = await db.transactions.get(ledgerId)
+      const existing = (await db.transactions.get(ledgerId))
+        ?? (await db.transactions.where('importedId').equals(row.id).first())
       const eff = ImportService.effective(row, overrides.get(row.id), isTracked)
 
       const countable = !eff.hidden && !isExcludedFromCashFlow(eff.kind)
       const net = row.direction === 'debit' ? Math.max(0, Math.round((row.amount - (refundTotals.get(row.id) ?? 0)) * 100) / 100) : row.amount
       if (!countable || net <= 0) {
-        if (existing) await db.transactions.delete(ledgerId)
+        if (existing && !existing.reconciledWithImport) await db.transactions.delete(existing.id)
         continue
       }
       const account = linked.get(row.linkedAccountId)
@@ -337,8 +361,30 @@ export class ImportService {
       const type: Transaction['type'] = row.direction === 'debit' ? 'expense' : 'income'
 
       if (existing) {
-        await db.transactions.update(ledgerId, { type, category: eff.category, amount: net, confidence: row.confidence, paymentMode: row.mode })
+        // A matched manual row keeps the user's own category unless they override it.
+        const keepUserCategory = existing.reconciledWithImport && !overrides.get(row.id)?.category
+        await db.transactions.update(existing.id, {
+          type,
+          ...(keepUserCategory ? {} : { category: eff.category, accounting: eff.kind }),
+          amount: net,
+          confidence: row.confidence,
+          paymentMode: row.mode,
+        })
       } else {
+        const { date: bankDate } = localParts(row.timestamp)
+        const manual = await findManualMatch(account.localAccountId, type, net, bankDate)
+        if (manual) {
+          await db.transactions.update(manual.id, {
+            importedId: row.id,
+            source: 'imported',
+            reconciledWithImport: true,
+            paymentMode: row.mode,
+            confidence: 1,
+            notes: manual.notes ?? row.narration,
+            isSimulated: row.isSimulated,
+          })
+          continue
+        }
         const { date, time } = localParts(row.timestamp)
         await db.transactions.add({
           id: ledgerId,
@@ -346,6 +392,7 @@ export class ImportService {
           time,
           type,
           category: eff.category,
+          accounting: eff.kind,
           amount: net,
           accountId: account.localAccountId,
           description: row.merchantName ?? row.narration.slice(0, 60),
@@ -359,6 +406,43 @@ export class ImportService {
         })
       }
     }
+  }
+
+  /**
+   * Reverse order: a bank row arrived first and the user typed the same
+   * purchase afterwards. Merge into the user's manual row (keeping their
+   * category and note) and drop the redundant bank-mirror row. Only unique 1:1
+   * matches merge.
+   */
+  static async reconcileManualEntries(days = 120): Promise<number> {
+    const since = new Date(Date.now() - days * DAY_MS)
+    const sinceKey = `${since.getFullYear()}-${pad(since.getMonth() + 1)}-${pad(since.getDate())}`
+    let merged = 0
+    await db.transaction('rw', [db.transactions], async () => {
+      const mirrors = await db.transactions
+        .filter(t => t.source === 'imported' && !t.reconciledWithImport && t.id.startsWith(LEDGER_PREFIX) && t.date >= sinceKey)
+        .toArray()
+      for (const mirror of mirrors) {
+        const manual = await findManualMatch(mirror.accountId, mirror.type, mirror.amount, mirror.date)
+        if (!manual) continue
+        // The mirror must also be the only bank row that fits this manual entry.
+        const rivals = mirrors.filter(m => m.id !== mirror.id && m.accountId === mirror.accountId && m.type === mirror.type
+          && Math.abs(m.amount - manual.amount) < 0.01 && dayDiff(m.date, manual.date) <= 1)
+        if (rivals.length > 0) continue
+        await db.transactions.update(manual.id, {
+          importedId: mirror.importedId,
+          source: 'imported',
+          reconciledWithImport: true,
+          paymentMode: mirror.paymentMode,
+          confidence: 1,
+          notes: manual.notes ?? mirror.notes,
+          isSimulated: mirror.isSimulated,
+        })
+        await db.transactions.delete(mirror.id)
+        merged += 1
+      }
+    })
+    return merged
   }
 
   // -------------------------------------------------------------------------

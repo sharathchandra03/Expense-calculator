@@ -16,6 +16,7 @@ import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
 import { AccountBalanceService, cardOutstanding, ownMoney, totalCardDues } from '@/services/AccountBalanceService'
+import { TransferService } from '@/services/TransferService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ */
@@ -99,7 +100,34 @@ export function AccountManager() {
   // ---- Delete ----
   const [accountConfirm, setAccountConfirm] = useState<{ open: boolean; id?: string; name?: string }>({ open: false })
   const confirmDelete = async () => {
-    if (accountConfirm.id) await db.accounts.delete(accountConfirm.id)
+    const id = accountConfirm.id
+    if (!id) return
+    try {
+      const [transactionCount, goals, debts, investments, plans, lending] = await Promise.all([
+        db.transactions.where('accountId').equals(id).count(),
+        db.goals.toArray(),
+        db.debts.toArray(),
+        db.investments.where('accountId').equals(id).toArray(),
+        db.plannedPayments.toArray(),
+        db.lending.toArray(),
+      ])
+      const linked = transactionCount > 0
+        || goals.some(goal => goal.fundingAccountId === id)
+        || debts.some(debt => debt.accountId === id)
+        || investments.length > 0
+        || plans.some(plan => plan.accountId === id)
+        || lending.some(record => record.history?.some(entry => entry.accountId === id))
+      if (linked) {
+        showToast('This account has linked history. Move or delete those records before deleting the account.', 'error')
+        setAccountConfirm({ open: false })
+        return
+      }
+      await db.accounts.delete(id)
+      showToast('Empty account deleted', 'success')
+    } catch (error) {
+      console.error('Account deletion failed:', error)
+      showToast('Account could not be deleted', 'error')
+    }
     setAccountConfirm({ open: false })
   }
 
@@ -742,14 +770,14 @@ function TransferSheet({
       const date = todayStr()
       const time = new Date().toTimeString().slice(0, 5)
       const note = isBill ? `${toAcc.name} bill payment` : `Transfer ${fromAcc.name} → ${toAcc.name}`
-      // A transfer is two linked legs with category "Transfer": it moves money
-      // between your own accounts and is never counted as income or spending.
-      await db.transaction('rw', [db.transactions, db.systemLogs], async () => {
-        await db.transactions.add({ id: generateUUID(), date, time, type: 'expense', category: 'Transfer', amount: amt, accountId: fromAcc.id, description: note, isRecurring: false })
-        await db.transactions.add({ id: generateUUID(), date, time, type: 'income', category: 'Transfer', amount: amt, accountId: toAcc.id, description: note, isRecurring: false })
-        await db.systemLogs.add({ id: generateUUID(), timestamp: new Date().toISOString(), type: 'transaction', description: note + ` (${formatCurrency(amt)})`, amount: amt })
+      await TransferService.create({
+        fromAccountId: fromAcc.id,
+        toAccountId: toAcc.id,
+        amount: amt,
+        date,
+        time,
+        description: note,
       })
-      await AccountBalanceService.recompute()
       showToast(isBill ? 'Card bill paid' : 'Transfer saved', 'success')
       onClose()
     } catch (err) {

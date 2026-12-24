@@ -73,9 +73,9 @@ src/
 
 ## 📊 Performance
 
-- Build: ~10s
-- Bundle: ~150KB (gzipped)
-- Lighthouse: 95+
+
+
+
 - Load time: <2s
 
 ## 🔐 Privacy

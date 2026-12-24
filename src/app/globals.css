@@ -256,3 +256,12 @@
 button:not([data-framer-motion]):not(.w-full):not([role="switch"]):active,
 [role="button"]:not([data-framer-motion]):not(.w-full):active { transform: scale(0.975); }
 button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, background-color .2s ease, color .2s ease; }
+
+
+/* Budget liquid sphere: wave drift runs as CSS so it keeps moving on phones. */
+@keyframes pf-wave-front { from { transform: translateX(-160px); } to { transform: translateX(0); } }
+@keyframes pf-wave-back { from { transform: translateX(0); } to { transform: translateX(-160px); } }
+@keyframes pf-wave-glow { 0%, 100% { transform: translateX(-16px); opacity: 0.6; } 50% { transform: translateX(14px); opacity: 1; } }
+.pf-wave-front { animation: pf-wave-front 4.8s linear infinite; }
+.pf-wave-back { animation: pf-wave-back 7.4s linear infinite; }
+.pf-wave-glow { animation: pf-wave-glow 6.5s ease-in-out infinite; }

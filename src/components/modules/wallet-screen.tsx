@@ -4,7 +4,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion, useMotionValue, useTransform } from 'framer-motion'
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ArrowDownToLine, ArrowDownRight, ArrowLeftRight, ArrowUpRight, CalendarRange, HandCoins, Plus, Search, Settings, Wallet, Banknote, Eye, EyeOff, Fingerprint, Landmark, CreditCard, Bitcoin, TrendingUp, LayoutGrid, ChevronRight } from 'lucide-react'
 import { isBiometricAvailable, verifyWithBiometric } from '@/lib/biometric'
@@ -16,6 +16,7 @@ import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { cardOutstanding, isCard } from '@/services/AccountBalanceService'
 import { NetWorthService } from '@/services/NetWorthService'
 import { WealthHistoryService } from '@/services/WealthHistoryService'
+import { isConsumption } from '@/services/LedgerAccountingService'
 import {
   HeaderIconButton,
   ListCard,
@@ -95,13 +96,41 @@ const ACCOUNT_TYPE_LABEL: Record<string, string> = {
   wallet: 'Wallet',
 }
 
+/** Depth effect: as the page scrolls, the hero shrinks, tilts away, fades and lags behind the content. */
+function useRecedeOnScroll(scrolled: ReturnType<typeof useMotionValue<number>>) {
+  const reduce = useReducedMotion()
+  React.useEffect(() => {
+    if (reduce) return
+    const el = document.querySelector<HTMLElement>('.app-scroll')
+    if (!el) return
+    const onScroll = () => scrolled.set(el.scrollTop)
+    onScroll()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [reduce, scrolled])
+
+  const scale = useTransform(scrolled, [0, 360], [1, 0.86], { clamp: true })
+  const opacity = useTransform(scrolled, [0, 120, 380], [1, 0.85, 0], { clamp: true })
+  const y = useTransform(scrolled, [0, 360], [0, 70], { clamp: true })
+  const rotateX = useTransform(scrolled, [0, 360], [0, 14], { clamp: true })
+  const blurPx = useTransform(scrolled, [0, 380], [0, 6], { clamp: true })
+  const filter = useTransform(blurPx, v => `blur(${v}px)`)
+  if (reduce) return undefined
+  return { scale, opacity, y, rotateX, filter, transformOrigin: '50% 100%', transformPerspective: 900, willChange: 'transform, opacity' } as const
+}
+
 export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletScreenProps) {
+  // The wealth chart slides back like a card when the page scrolls up, and returns when it scrolls down again.
+  const scrolled = useMotionValue(0)
+  const recede = useRecedeOnScroll(scrolled)
   const accounts = useLiveQuery(() => db.accounts.toArray(), [], [])
   const transactions = useLiveQuery(() => db.transactions.orderBy('date').reverse().toArray(), [], [])
   const budgets = useLiveQuery(() => db.budgets.toArray(), [], [])
   const assets = useLiveQuery(() => db.assets.toArray(), [], [])
   const investments = useLiveQuery(() => db.investments.toArray(), [], [])
   const lending = useLiveQuery(() => db.lending.toArray(), [], [])
+  const goals = useLiveQuery(() => db.goals.toArray(), [], [])
+  const debts = useLiveQuery(() => db.debts.toArray(), [], [])
 
   const [wealthRange, setWealthRange] = useState<WealthRange>('1m')
   const [customPicker, setCustomPicker] = useState<null | 'start' | 'end'>(null)
@@ -141,12 +170,12 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
   const money = (v: number) => (showBalance ? formatCurrency(v) : masked)
 
   const wealthInput = useMemo(
-    () => ({ accounts, transactions, assets, investments, lending }),
-    [accounts, transactions, assets, investments, lending]
+    () => ({ accounts, transactions, assets, investments, lending, goals, debts }),
+    [accounts, transactions, assets, investments, lending, goals, debts]
   )
   const currentWealth = useMemo(
-    () => NetWorthService.compute(accounts, assets, investments, lending).netWorth,
-    [accounts, assets, investments, lending]
+    () => NetWorthService.compute(accounts, assets, investments, lending, goals, debts).netWorth,
+    [accounts, assets, investments, lending, goals, debts]
   )
   const todayKey = toYMD(new Date())
   const firstWealthDate = useMemo(
@@ -185,7 +214,9 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
     ),
     [wealthInput, wealthWindow, wealthRange]
   )
-  const endingWealth = wealthSeries.at(-1)?.value ?? currentWealth
+  const endingWealth = wealthWindow.end === todayKey
+    ? currentWealth
+    : (wealthSeries.at(-1)?.value ?? currentWealth)
   const startingWealth = wealthSeries[0]?.value ?? endingWealth
   const wealthChange = endingWealth - startingWealth
   const wealthChangePct = startingWealth !== 0 ? (wealthChange / Math.abs(startingWealth)) * 100 : null
@@ -265,7 +296,7 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
     const now = new Date()
     return transactions
       .filter(tx => {
-        if (tx.type !== 'expense' || tx.category === 'Transfer') return false
+        if (!isConsumption(tx)) return false
         if (scoped && !scopeIds.has(tx.accountId)) return false
         const d = new Date(tx.date + 'T00:00:00')
         return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
@@ -340,7 +371,7 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
         </header>
 
         {/* App-wide net worth, viewed across time. */}
-        <section aria-label="Wealth history" className="-mt-2">
+        <motion.section aria-label="Wealth history" className="relative z-0 -mt-2" style={recede}>
           <SegmentedControl<WealthRange>
             ariaLabel="Wealth date range"
             size="sm"
@@ -531,7 +562,7 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
             )}
           </div>
 
-        </section>
+        </motion.section>
 
         <CalendarDatePicker
           open={customPicker === 'start'}

@@ -6,7 +6,10 @@
  * Pure business logic — no UI dependencies.
  */
 
-import { Transaction, Lending, Asset, Bill, Budget, Goal, Investment, Account } from '@/db/schema'
+import { Transaction, Lending, Asset, Bill, Budget, Goal, Investment, Account, DebtRecord } from '@/db/schema'
+import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { totalCardDues } from '@/services/AccountBalanceService'
+import { summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,6 +53,7 @@ export interface HealthInputData {
   goals: Goal[]
   investments: Investment[]
   accounts: Account[]
+  debts?: DebtRecord[]
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -68,16 +72,12 @@ const BASE_WEIGHTS: Record<string, number> = {
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class FinancialHealthService {
-  private static cache: { result: FinancialHealthResult; hash: string } | null = null
-
   /**
-   * Main entry point. Calculates the full Financial Wellness Index.
+   * Main entry point. Calculates from the supplied immutable snapshot. React
+   * callers already memoize this call, so a process-global cache would risk
+   * returning another user's or a stale record set.
    */
   static calculate(data: HealthInputData): FinancialHealthResult {
-    const hash = this.computeHash(data)
-    if (this.cache && this.cache.hash === hash) {
-      return this.cache.result
-    }
 
     const metrics = this.calculateAllMetrics(data)
     const availableMetrics = metrics.filter(m => m.available)
@@ -93,7 +93,6 @@ export class FinancialHealthService {
         lastCalculated: new Date().toISOString(),
         hasData: false,
       }
-      this.cache = { result, hash }
       return result
     }
 
@@ -127,14 +126,11 @@ export class FinancialHealthService {
       hasData: true,
     }
 
-    this.cache = { result, hash }
     return result
   }
 
-  /** Invalidate cache (call when data changes) */
-  static invalidate() {
-    this.cache = null
-  }
+  /** Retained for older callers; calculations no longer use a global cache. */
+  static invalidate() {}
 
   // ─── Individual Metric Calculators ──────────────────────────────────────────
 
@@ -240,31 +236,11 @@ export class FinancialHealthService {
     let explanation = 'No budgets configured'
 
     if (available) {
-      // Calculate how many budgets are within limit
-      const now = new Date()
-      const thisMonth = now.getMonth()
-      const thisYear = now.getFullYear()
-
-      let withinBudget = 0
-      let totalBudgets = activeBudgets.length
-
-      activeBudgets.forEach(budget => {
-        const spent = data.transactions
-          .filter(tx => {
-            const d = new Date(tx.date)
-            return tx.type === 'expense' &&
-              tx.category.toLowerCase() === budget.category.toLowerCase() &&
-              d.getMonth() === thisMonth &&
-              d.getFullYear() === thisYear
-          })
-          .reduce((s, tx) => s + tx.amount, 0)
-
-        if (spent <= budget.limit) withinBudget++
-      })
-
-      const adherenceRate = (withinBudget / totalBudgets) * 100
+      const statuses = activeBudgets.map(budget => BudgetManagementService.getAggregateStatus(budget, data.transactions))
+      const withinBudget = statuses.filter(status => status.spent <= status.limit).length
+      const adherenceRate = (withinBudget / statuses.length) * 100
       score = Math.round(adherenceRate)
-      explanation = `${withinBudget}/${totalBudgets} budgets within limit`
+      explanation = `${withinBudget}/${statuses.length} budgets within limit`
     }
 
     return {
@@ -324,9 +300,17 @@ export class FinancialHealthService {
   }
 
   private static calcDebtHealth(data: HealthInputData): MetricResult {
-    const activeBorrowed = data.lending.filter(l => l.type === 'borrowed' && l.status === 'active')
-    const totalDebt = activeBorrowed.reduce((s, l) => s + l.amount, 0)
-    const available = activeBorrowed.length > 0
+    const activeBorrowed = data.lending.filter(record => record.type === 'borrowed' && record.status === 'active')
+    const lendingIds = new Set(activeBorrowed.map(record => record.id))
+    const standaloneDebts = (data.debts ?? []).filter(debt =>
+      debt.balance > 0 && (!debt.lendingId || !lendingIds.has(debt.lendingId)),
+    )
+    const cardDues = totalCardDues(data.accounts)
+    const totalDebt = activeBorrowed.reduce((sum, record) => sum + record.amount, 0)
+      + standaloneDebts.reduce((sum, debt) => sum + debt.balance, 0)
+      + cardDues
+    const debtCount = activeBorrowed.length + standaloneDebts.length + (cardDues > 0 ? 1 : 0)
+    const available = totalDebt > 0
 
     let score = 100
     let explanation = 'No active debts'
@@ -343,9 +327,8 @@ export class FinancialHealthService {
         else if (debtToIncome <= 75) { score = 40; explanation = 'High debt-to-income ratio' }
         else { score = 20; explanation = 'Debt exceeds safe levels' }
       } else {
-        // No income data but has debt — partial score
         score = 40
-        explanation = `Active debt: ${activeBorrowed.length} loan(s)`
+        explanation = `Active debt: ${debtCount} account${debtCount === 1 ? '' : 's'}`
       }
     }
 
@@ -469,18 +452,12 @@ export class FinancialHealthService {
     const targetMonth = targetDate.getMonth()
     const targetYear = targetDate.getFullYear()
 
-    let income = 0
-    let expenses = 0
-
-    transactions.forEach(tx => {
-      const d = new Date(tx.date)
-      if (d.getMonth() === targetMonth && d.getFullYear() === targetYear) {
-        if (tx.type === 'income') income += tx.amount
-        else if (tx.type === 'expense') expenses += tx.amount
-      }
+    const inMonth = transactions.filter(transaction => {
+      const date = new Date(`${transaction.date}T00:00:00`)
+      return date.getMonth() === targetMonth && date.getFullYear() === targetYear
     })
-
-    return { income, expenses }
+    const flow = summarizeCashFlow(inMonth)
+    return { income: flow.income, expenses: flow.expenses }
   }
 
   private static determineTrend(transactions: Transaction[]): 'improving' | 'declining' | 'stable' {
@@ -564,15 +541,6 @@ export class FinancialHealthService {
       default:
         return null
     }
-  }
-
-  private static computeHash(data: HealthInputData): string {
-    // Simple hash based on counts and totals for cache invalidation
-    const txCount = data.transactions.length
-    const totalAmount = data.transactions.slice(-10).reduce((s, t) => s + t.amount, 0)
-    const billCount = data.bills.length
-    const lendCount = data.lending.length
-    return `${txCount}-${totalAmount.toFixed(0)}-${billCount}-${lendCount}-${data.budgets.length}-${data.investments.length}`
   }
 
   // ─── UI Helpers ─────────────────────────────────────────────────────────────

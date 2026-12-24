@@ -10,6 +10,7 @@ import {
   nextFuturePlannedDate,
   type PlannedRecurrenceRule,
 } from '@/lib/planned-payment-schedule'
+import { accountingKind } from '@/services/LedgerAccountingService'
 
 // Safety cap so one long-dormant recurring plan cannot flood the ledger in a
 // single IndexedDB transaction. A later processor pass continues where it left off.
@@ -229,6 +230,10 @@ export class PlannedPaymentService {
       time: transactionTime,
       type: plan.type,
       category: plan.category,
+      accounting: accountingKind({ type: plan.type, category: plan.category }),
+      source: 'manual',
+      sourceEntityType: 'planned_payment',
+      sourceEntityId: plan.id,
       amount: plan.amount,
       accountId: plan.accountId,
       description: plan.description,
@@ -241,9 +246,11 @@ export class PlannedPaymentService {
     await db.transactions.add(transaction)
 
     const delta = plan.type === 'expense' ? -plan.amount : plan.amount
-    const newBalance = account.balance + delta
-    await db.accounts.update(plan.accountId, { balance: newBalance })
-    await syncAccountToAsset(account.name, newBalance)
+    const newBalance = account.linkedAccountId ? account.balance : account.balance + delta
+    if (!account.linkedAccountId) {
+      await db.accounts.update(plan.accountId, { balance: newBalance })
+      await syncAccountToAsset(account.name, newBalance)
+    }
 
     await db.systemLogs.add({
       id: generateUUID(),
@@ -258,7 +265,7 @@ export class PlannedPaymentService {
         id: generateUUID(),
         type: 'transaction',
         title: `Planned ${plan.type} logged`,
-        message: `${plan.description || plan.category} (${plan.type === 'expense' ? '-' : '+'}${formatCurrency(plan.amount)}) was added to Transactions and ${account.name} was updated.`,
+        message: `${plan.description || plan.category} (${plan.type === 'expense' ? '-' : '+'}${formatCurrency(plan.amount)}) was added to Transactions${account.linkedAccountId ? '; the connected balance stays bank-reported.' : ` and ${account.name} was updated.`}`,
         read: false,
         timestamp: new Date().toISOString(),
       })

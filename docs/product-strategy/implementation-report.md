@@ -1,29 +1,28 @@
-# Monetisation implementation report
+# Implementation report
 
-**Status:** Strategy completed; implementation section will be updated after code, migration and validation work.
+**Updated:** 2026-12-24. See also `docs/DATABASE_AUDIT.md` and `docs/PLAY_STORE_LAUNCH.md`.
 
-## Strategy decision
+## Roadmap Phase 1 status
 
-PennyFlow will use a Free + Plus consumer model. Manual core functionality, local backup and data export stay free. Plus monetizes maintained cloud sync, bank automation, deeper analysis and future rules. Razorpay is the first payment adapter, but live billing remains disabled without credentials and explicit authorization.
-
-## Preserved workspace changes
-
-At the start of implementation, the workspace contained unrelated in-progress edits in:
-
-- `public/manifest.json`
-- `src/app/globals.css`
-- `src/app/page.tsx`
-
-These changes are treated as user work and will not be reverted.
-
-## Implementation details
-
-Pending.
+| Requirement | Status |
+|---|---|
+| Consistent transfer/refund/card/lending/goal calculations | Done. Shared `LedgerAccountingService` |
+| Canonical money movement | Transfers, bills, goals, debts, lending, planned payments go through services |
+| Backup, restore, sign-out, delete-data, account deletion | Done. Atomic, validated, covers all tables |
+| Accurate cloud naming; real privacy and terms | Done |
+| Service worker never caches authenticated APIs | Already true; offline fallback and safe updates added |
+| Same-browser user isolation | Done. Owner marker plus lock screen |
+| Server-owned billing, entitlements, Razorpay in test mode | Existed. Fixed cancellation visibility, refund handling, unready-feature advertising |
+| Release gates | 64 tests, CI workflow, 0 production advisories |
 
 ## Validation
 
-Pending.
+- `npm test`: 64 passed (was 37).
+- `npm run typecheck`: clean. `npm run build`: passes.
+- `npm audit --omit=dev`: 0 vulnerabilities (was 5).
+- Smoke test on the production server: public pages 200, protected APIs 401, bad support payload 400.
+- Lint still has existing debt in untouched files. New and changed release-critical files lint clean.
 
 ## External configuration remaining
 
-Pending final implementation review.
+Apply migrations, provision admins, Razorpay test plans and webhook, Play Billing, legal review, live AA provider. Details in the two docs above.

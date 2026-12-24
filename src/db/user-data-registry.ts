@@ -1,7 +1,10 @@
 /**
- * Canonical inventory of user-owned data. Add every new Dexie table here so
- * local backup, cloud continuity and account cleanup cannot silently diverge.
- * Commercial billing tables are server-owned and are intentionally absent.
+ * Canonical inventory of user-owned data. Add every new Dexie table and every
+ * user-owned localStorage key here so backup, restore, cloud continuity and
+ * account cleanup cannot silently diverge.
+ *
+ * Commercial billing tables and Supabase auth tokens are server-owned and are
+ * intentionally absent.
  */
 export const USER_DATA_TABLES = [
   'transactions',
@@ -45,13 +48,13 @@ export const USER_CONTENT_TABLES: readonly UserDataTableName[] = [
 ]
 
 /**
- * Opt-in cloud continuity currently mirrors the full local dataset. This means
- * imported bank narrations and review state are uploaded to the user's RLS-
- * protected Supabase rows; product privacy copy must say so explicitly.
+ * Opt-in cloud backup mirrors the full local dataset. Imported bank narration,
+ * attachments and review state are therefore included and must be disclosed in
+ * the privacy policy.
  */
 export const CLOUD_SYNC_TABLES = USER_DATA_TABLES
 
-/** Preference keys safe to put in a user backup. Auth tokens and PIN hashes are excluded. */
+/** Preference keys safe to include in a backup. Auth tokens and lock secrets are excluded. */
 export const BACKUP_PREFERENCE_KEYS = [
   'finance-os-currency',
   'finance-os-theme',
@@ -63,43 +66,65 @@ export const BACKUP_PREFERENCE_KEYS = [
   'pennyflow-app-config',
   'pennyflow-hidden-categories',
   'pennyflow-category-order',
+  'pennyflow-category-meta',
+  'pennyflow-default-category',
   'pennyflow-custom-account-types',
   'pennyflow-hidden-account-types',
   'pennyflow-dash-order',
   'pennyflow-dash-hidden',
   'pennyflow-dash-compact',
+  'pennyflow-quick-actions',
   'pennyflow-overview-order',
   'pennyflow-analytics-order',
   'pennyflow-theme',
   'pennyflow-notes',
+  'pennyflow-hero-period',
+  'pennyflow-shortcuts-enabled',
+  'pennyflow-widget-config',
+  'pennyflow-widget-data',
+  'pennyflow-dismissed-notifications',
+  'pennyflow-notification-quickadd',
+  'pennyflow-recurring-last-run',
+  'hiddenSuggestedTags',
 ] as const
 
-export const SYNC_PREFERENCE_KEYS: Record<string, (typeof BACKUP_PREFERENCE_KEYS)[number]> = {
-  currency: 'finance-os-currency',
-  theme: 'finance-os-theme',
-  notifications: 'finance-os-notifications',
-  profile: 'finance-os-profile',
-  onboardingDone: 'finance-os-onboarding-done',
-  recentSearches: 'finance-os-recent-searches',
-  onboardingLastShown: 'finance-os-onboarding-last-shown',
-  appConfig: 'pennyflow-app-config',
-  hiddenCategories: 'pennyflow-hidden-categories',
-  categoryOrder: 'pennyflow-category-order',
-  customAccountTypes: 'pennyflow-custom-account-types',
-  hiddenAccountTypes: 'pennyflow-hidden-account-types',
-  dashOrder: 'pennyflow-dash-order',
-  dashHidden: 'pennyflow-dash-hidden',
-  dashCompact: 'pennyflow-dash-compact',
-  overviewOrder: 'pennyflow-overview-order',
-  analyticsOrder: 'pennyflow-analytics-order',
-  pennyflowTheme: 'pennyflow-theme',
-  notes: 'pennyflow-notes',
-}
+export type BackupPreferenceKey = (typeof BACKUP_PREFERENCE_KEYS)[number]
+
+/**
+ * User-owned operational/security keys that must be removed on a device clear
+ * or account switch, but must never be copied into a backup.
+ */
+export const CLEANUP_ONLY_PREFERENCE_KEYS = [
+  'pennyflow-last-activity',
+  'pennyflow-last-backup',
+  'pennyflow-last-sync',
+  'pennyflow-account-linked',
+  'pennyflow-cloud-generation',
+  'pennyflow-local-owner-v1',
+  'pennyflow-lock-biometric',
+  'pennyflow-lock-delay',
+  'pennyflow-lock-enabled',
+  'pennyflow-lock-pin-hash',
+  'pennyflow-support-session-id',
+] as const
+
+export const USER_LOCAL_STORAGE_KEYS: readonly string[] = [
+  ...BACKUP_PREFERENCE_KEYS,
+  ...CLEANUP_ONLY_PREFERENCE_KEYS,
+]
+
+/**
+ * Legacy preference aliases used by the old row-per-table cloud format. New
+ * atomic cloud backups store the original localStorage keys directly.
+ */
+export const SYNC_PREFERENCE_KEYS: Record<string, BackupPreferenceKey> = Object.fromEntries(
+  BACKUP_PREFERENCE_KEYS.map((key) => [key, key]),
+) as Record<string, BackupPreferenceKey>
 
 export function isUserDataTableName(value: string): value is UserDataTableName {
   return (USER_DATA_TABLES as readonly string[]).includes(value)
 }
 
-export function isBackupPreferenceKey(value: string): value is (typeof BACKUP_PREFERENCE_KEYS)[number] {
+export function isBackupPreferenceKey(value: string): value is BackupPreferenceKey {
   return (BACKUP_PREFERENCE_KEYS as readonly string[]).includes(value)
 }

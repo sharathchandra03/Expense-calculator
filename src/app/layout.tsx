@@ -23,6 +23,10 @@ export const metadata: Metadata = {
   title: "PennyFlow - Personal Finance Tracker",
   description: "A local-first personal finance tracker for managing net worth, cash flow, assets, liabilities, and investments.",
   manifest: "/manifest.json",
+  applicationName: "PennyFlow",
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
+  openGraph: { title: "PennyFlow", description: "Private, local-first personal finance tracker.", type: "website" },
   icons: {
     icon: [
       { url: "/Favicon assets/favicon-16x16.png", sizes: "16x16", type: "image/png" },
@@ -38,9 +42,11 @@ export const metadata: Metadata = {
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover' as const,
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#6d5efc' },
+    { media: '(prefers-color-scheme: dark)', color: '#15131f' },
+  ],
 };
 
 export default function RootLayout({

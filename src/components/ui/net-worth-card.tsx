@@ -18,6 +18,8 @@ export function NetWorthCard({ className, title = 'Net worth' }: { className?: s
   const assets = useLiveQuery(() => db.assets.toArray())
   const investments = useLiveQuery(() => db.investments.toArray())
   const lending = useLiveQuery(() => db.lending.toArray())
+  const goals = useLiveQuery(() => db.goals.toArray())
+  const debts = useLiveQuery(() => db.debts.toArray())
 
   const breakdown = React.useMemo(
     () => NetWorthService.compute(
@@ -25,8 +27,10 @@ export function NetWorthCard({ className, title = 'Net worth' }: { className?: s
       Array.isArray(assets) ? assets : [],
       Array.isArray(investments) ? investments : [],
       Array.isArray(lending) ? lending : [],
+      Array.isArray(goals) ? goals : [],
+      Array.isArray(debts) ? debts : [],
     ),
-    [accounts, assets, investments, lending],
+    [accounts, assets, investments, lending, goals, debts],
   )
   const segments = React.useMemo(() => NetWorthService.segments(breakdown), [breakdown])
   const hasBar = segments.some(s => s.percentage > 0)
@@ -53,8 +57,8 @@ export function NetWorthCard({ className, title = 'Net worth' }: { className?: s
           <Amount value={breakdown.totalAssets} signed size="md" className="mt-0.5 block text-positive" />
         </div>
         <div className="rounded-2xl bg-secondary/60 px-3.5 py-3 min-w-0">
-          <p className="text-[11px] font-semibold text-muted-foreground">{breakdown.cardDues > 0 ? 'You owe (loans + cards)' : 'You owe (borrowed)'}</p>
-          <Amount value={breakdown.borrowed + (breakdown.cardDues || 0)} size="md" className="mt-0.5 block text-negative" />
+          <p className="text-[11px] font-semibold text-muted-foreground">Total liabilities</p>
+          <Amount value={breakdown.borrowed + breakdown.debts + (breakdown.cardDues || 0)} size="md" className="mt-0.5 block text-negative" />
         </div>
       </div>
 
@@ -95,6 +99,16 @@ export function NetWorthCard({ className, title = 'Net worth' }: { className?: s
           </div>
           <Amount value={-breakdown.borrowed} signed size="md" className="shrink-0 text-negative" />
         </div>
+        {breakdown.debts > 0 && (
+          <div className="flex items-center gap-3 py-2.5">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13.5px] font-semibold text-foreground">Debt Planner liabilities</p>
+              <p className="text-[11px] text-muted-foreground">Standalone debts not already in Lending</p>
+            </div>
+            <Amount value={-breakdown.debts} signed size="md" className="shrink-0 text-negative" />
+          </div>
+        )}
         {breakdown.cardDues > 0 && (
           <div className="flex items-center gap-3 py-2.5">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: '#f59e0b' }} />

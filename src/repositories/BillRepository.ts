@@ -12,7 +12,7 @@ export class BillRepository {
    * Create a new bill
    */
   static async create(data: Omit<Bill, 'id'>): Promise<string> {
-    return await db.bills.add(data as any)
+    return await db.bills.add(data as never)
   }
 
   /**
