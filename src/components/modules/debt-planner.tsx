@@ -105,8 +105,8 @@ export function DebtPlanner() {
   return (
     <div className="flex flex-col pb-6">
       <ScreenHero
-        title="Debt Free"
-        subtitle="Loans, EMIs and your payoff plan"
+        title="Loans & Dues"
+        subtitle="Track loans, card bills and repayments"
         action={<HeroIconButton label="Add debt" onClick={() => setSheet({ kind: 'form' })}><Plus className="h-5 w-5" /></HeroIconButton>}
       >
         <div className="flex items-end justify-between gap-4">

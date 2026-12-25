@@ -27,7 +27,7 @@ const CATALOG: Catalog[] = [
   { id: 'bills', label: 'Bills', icon: CurrencyReceiptIcon, hue: '249 115 22', to: { tab: 'bills' } },
   { id: 'planned', label: 'Planned', icon: CalendarClock, hue: '14 165 233', to: { tab: 'plannedpayments' } },
   { id: 'subscriptions', label: 'Subscriptions', icon: RefreshCw, hue: '139 92 246', to: { tab: 'subscriptions' } },
-  { id: 'debt', label: 'Debt Free', icon: TrendingDown, hue: '239 68 68', to: { tab: 'debtplanner' } },
+  { id: 'debt', label: 'Loans & Dues', icon: TrendingDown, hue: '239 68 68', to: { tab: 'debtplanner' } },
   { id: 'lending', label: 'Lending', icon: HeartHandshake, hue: '217 70 239', to: { tab: 'lending' } },
   { id: 'splits', label: 'Split', icon: Users, hue: '6 182 212', to: { tab: 'splits' } },
   { id: 'receipts', label: 'Receipts', icon: Camera, hue: '132 204 22', to: { tab: 'receipts' } },

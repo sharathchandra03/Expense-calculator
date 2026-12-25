@@ -260,7 +260,7 @@ export class DebtService {
               balanceAfter: newBalance,
               accountId,
               transactionId,
-              note: opts.note || `Debt Free payment on ${debt.name}`,
+              note: opts.note || `Loans & Dues payment on ${debt.name}`,
               createdAt: new Date().toISOString(),
             }
             await db.lending.update(debt.lendingId, {
