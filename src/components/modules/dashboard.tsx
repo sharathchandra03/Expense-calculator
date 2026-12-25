@@ -400,29 +400,6 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
             {heroStats.net >= 0 ? '+' : ''}{heroStats.pct}% · {heroStats.net >= 0 ? `You crushed it ${heroLabel}. Keep going!` : `Spending outpaced income ${heroLabel}.`}
           </p>
           )}
-          {heroStats.hasCards && (heroStats.cardBills > 0 || heroStats.skippedCardSpend > 0) && (
-            <p className="mt-1 text-[11px] leading-snug text-white/65">
-              {heroStats.cardBills > 0 ? `Includes ${formatCurrency(heroStats.cardBills)} paid on card bills. ` : ''}
-              Card purchases count here once you pay the bill.
-            </p>
-          )}
-          {Math.abs(heroStats.invested) >= 0.005 && (
-            <p className="mt-1 text-[11px] leading-snug text-white/65">
-              {heroStats.invested > 0
-                ? investAsSpending
-                  ? `Includes ${formatCurrency(heroStats.invested)} invested (counted as spending in Settings).`
-                  : `${formatCurrency(heroStats.invested)} moved into investments is taken out here (not counted as spending).`
-                : `${formatCurrency(-heroStats.invested)} taken out of investments is added back here.`}
-            </p>
-          )}
-          {(heroStats.lendingIn >= 0.005 || heroStats.lendingOut >= 0.005) && (
-            <p className="mt-1 text-[11px] leading-snug text-white/65">
-              Lending: {heroStats.lendingIn >= 0.005 ? `+${formatCurrency(heroStats.lendingIn)} received` : ''}
-              {heroStats.lendingIn >= 0.005 && heroStats.lendingOut >= 0.005 ? ', ' : ''}
-              {heroStats.lendingOut >= 0.005 ? `−${formatCurrency(heroStats.lendingOut)} paid out` : ''}. Not income or spending, but included here.
-            </p>
-          )}
-
           {/* Income this month */}
           <div className="mt-4 flex h-11 items-center justify-between gap-3 rounded-full bg-gradient-to-r from-white/[0.16] to-white/[0.06] pl-1.5 pr-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/15 backdrop-blur-md">
             <div className="flex min-w-0 items-center gap-2.5">

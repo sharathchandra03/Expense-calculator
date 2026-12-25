@@ -974,7 +974,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
                   {net >= 0
                     ? <>You kept <span className="font-semibold text-foreground">{fmtPct(kept)}</span> of the money that came in.</>
                     : <>Money out was <span className="font-semibold text-foreground">{Math.round((flow.totalOut / Math.max(1, flow.totalIn)) * 100)}%</span> of money in, {formatCurrency(Math.abs(net))} more than came in.</>}
-                  {' '}Transfers between your accounts and card bill payments are left out.
+                  {' '}Transfers between your accounts are left out. Card spends count when you pay the bill.
                 </p>
               </motion.div>
             </motion.div>
