@@ -72,7 +72,7 @@ const MONEY_GRID: GridItem[] = [
   { id: 'bills', label: 'Bills', hint: 'Due dates', icon: CurrencyReceiptIcon, tab: 'bills' },
   { id: 'subscriptions', label: 'Subscriptions', hint: 'Recurring bills', icon: RefreshCw, tab: 'subscriptions' },
   { id: 'goals', label: 'Goals', hint: 'Save for more', icon: Target, tab: 'goals' },
-  { id: 'debtplanner', label: 'Debt Planner', hint: 'Get debt-free', icon: TrendingDown, tab: 'debtplanner' },
+  { id: 'debtplanner', label: 'Debt Free', hint: 'Loans, EMIs & payoff plan', icon: TrendingDown, tab: 'debtplanner' },
 ]
 
 // Views & insights — different ways to look at the same data.

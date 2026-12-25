@@ -22,6 +22,8 @@ import { MoneyMovementService } from '@/services/MoneyMovementService'
 import { formatCurrency } from '@/lib/utils'
 import { localDateKey } from '@/lib/planned-payment-schedule'
 import { LendingService } from '@/services/LendingService'
+import { isConsumption } from '@/services/LedgerAccountingService'
+import type { Transaction } from '@/db/schema'
 
 export type DebtStrategy = 'avalanche' | 'snowball'
 
@@ -258,7 +260,7 @@ export class DebtService {
               balanceAfter: newBalance,
               accountId,
               transactionId,
-              note: opts.note || `Debt Planner payment on ${debt.name}`,
+              note: opts.note || `Debt Free payment on ${debt.name}`,
               createdAt: new Date().toISOString(),
             }
             await db.lending.update(debt.lendingId, {
@@ -292,6 +294,65 @@ export class DebtService {
         }
       }
     )
+  }
+
+  /** Regular expenses (last 4 months) that can be linked to a debt. */
+  static linkableExpenses(transactions: Transaction[], sinceDays = 120): Transaction[] {
+    const since = new Date()
+    since.setDate(since.getDate() - sinceDays)
+    const sinceKey = localDateKey(since)
+    return transactions
+      .filter(t => t.type === 'expense' && !t.sourceEntityType && !t.plannedPaymentId && isConsumption(t) && t.date >= sinceKey)
+      .sort((a, b) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`))
+  }
+
+  /**
+   * Turn an expense already in Transactions into a payment on a debt. No money
+   * moves again. The whole amount reduces the balance; no interest to enter.
+   */
+  static async linkExpense(transactionId: string, debtId: string): Promise<void> {
+    await db.transaction('rw', [db.debts, db.lending, db.transactions], async () => {
+      const tx = await db.transactions.get(transactionId)
+      const debt = await db.debts.get(debtId)
+      if (!tx || tx.type !== 'expense') throw new Error('That expense no longer exists')
+      if (tx.sourceEntityType) throw new Error('This expense already belongs to another feature')
+      if (!isConsumption(tx)) throw new Error('Only regular expenses can be linked to a debt')
+      if (!debt || debt.balance <= 0) throw new Error('Choose a debt that still has a balance')
+      const amount = round2(Math.abs(tx.amount))
+      const principal = round2(Math.min(amount, debt.balance))
+      const newBalance = round2(Math.max(0, debt.balance - principal))
+      await db.transactions.update(tx.id, {
+        originalCategory: tx.category,
+        category: 'Debt Payment',
+        accounting: 'debt_principal',
+        sourceEntityType: 'debt',
+        sourceEntityId: debt.id,
+        principalAmount: principal,
+        interestAmount: round2(amount - principal),
+      })
+      const payment: DebtPayment = {
+        id: generateUUID(), date: tx.date, amount, principal, interest: round2(amount - principal),
+        accountId: tx.accountId, transactionId: tx.id, linkedExpense: true, note: tx.description || undefined,
+      }
+      await db.debts.update(debt.id, {
+        balance: newBalance,
+        payments: [...(debt.payments || []), payment],
+        status: newBalance <= 0 ? 'paid' : 'active',
+      })
+      if (debt.lendingId) {
+        const lending = await db.lending.get(debt.lendingId)
+        if (lending) {
+          const entry: LendingEntry = {
+            id: payment.id, kind: newBalance <= 0 ? 'settlement' : 'repayment', date: tx.date, amount: principal,
+            principalPart: principal, interestPart: 0, balanceAfter: newBalance, accountId: tx.accountId,
+            transactionId: tx.id, note: `Linked expense on ${debt.name}`, createdAt: new Date().toISOString(),
+          }
+          await db.lending.update(debt.lendingId, {
+            amount: newBalance, status: newBalance <= 0 ? 'paid' : 'active', history: [...(lending.history || []), entry],
+          })
+        }
+      }
+    })
   }
 
   /** Import active 'borrowed' lending records as debts (idempotent by lendingId). */
@@ -354,7 +415,16 @@ export class DebtService {
       const debt = await db.debts.get(debtId)
       const payment = debt?.payments?.find(p => p.id === paymentId)
       if (!debt || !payment) return
-      if (payment.transactionId) await MoneyMovementService.reverse(payment.transactionId)
+      if (payment.transactionId && payment.linkedExpense) {
+        // The expense existed before: put it back as normal spending, keep the money.
+        const tx = await db.transactions.get(payment.transactionId)
+        if (tx) {
+          await db.transactions.update(tx.id, {
+            category: tx.originalCategory ?? 'Other', originalCategory: undefined, accounting: undefined,
+            sourceEntityType: undefined, sourceEntityId: undefined, principalAmount: undefined, interestAmount: undefined,
+          })
+        }
+      } else if (payment.transactionId) await MoneyMovementService.reverse(payment.transactionId)
 
       const payments = (debt.payments ?? []).filter(p => p.id !== paymentId)
       const balance = round2(debt.balance + payment.principal)

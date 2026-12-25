@@ -6,9 +6,10 @@ import { AnimatePresence } from 'framer-motion'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
   BellRing, Car, CheckCircle2, CreditCard, Download, GraduationCap, History, Home, Landmark, Pencil,
-  Plus, RotateCcw, Sparkles, Trash2, TrendingDown, Wallet,
+  Plus, ReceiptText, RotateCcw, Search, Sparkles, Trash2, TrendingDown, Wallet,
 } from 'lucide-react'
-import { db, type DebtKind } from '@/db/schema'
+import { db, type DebtKind, type Transaction } from '@/db/schema'
+import { getCategoryConfig } from '@/lib/category-icons'
 import { cn, formatCurrency } from '@/lib/utils'
 import { localDateKey } from '@/lib/planned-payment-schedule'
 import { Amount } from '@/components/ui/amount'
@@ -25,6 +26,8 @@ import {
   StatusChip, textInputClass,
 } from '@/components/ui/people-kit'
 import { DebtService, type DebtStrategy } from '@/services/DebtService'
+import { isCard } from '@/services/AccountBalanceService'
+import { TransferService } from '@/services/TransferService'
 import {
   DEFAULT_CARD_APR, DebtPlanError, DebtPlanService, comparePlan, daysToDue, isCardDebt, monthlySurplus, plannerDebts,
   type PlannerDebt,
@@ -61,6 +64,8 @@ export function DebtPlanner() {
   const [strategy, setStrategy] = useState<DebtStrategy>('avalanche')
   const [extra, setExtra] = useState('')
   const [sheet, setSheet] = useState<
+    | { kind: 'repay'; id: string }
+    | { kind: 'pick'; id: string }
     | { kind: 'form'; id?: string }
     | { kind: 'pay'; id: string }
     | { kind: 'history'; id: string }
@@ -100,8 +105,8 @@ export function DebtPlanner() {
   return (
     <div className="flex flex-col pb-6">
       <ScreenHero
-        title="Debt Planner"
-        subtitle="Your path to debt-free"
+        title="Debt Free"
+        subtitle="Loans, EMIs and your payoff plan"
         action={<HeroIconButton label="Add debt" onClick={() => setSheet({ kind: 'form' })}><Plus className="h-5 w-5" /></HeroIconButton>}
       >
         <div className="flex items-end justify-between gap-4">
@@ -156,7 +161,7 @@ export function DebtPlanner() {
                   key={debt.id}
                   debt={debt}
                   priority={debt.id === priorityId && active.length > 1}
-                  onPay={() => setSheet({ kind: 'pay', id: debt.id })}
+                  onPay={() => setSheet({ kind: 'repay', id: debt.id })}
                   onHistory={() => setSheet({ kind: 'history', id: debt.id })}
                   onEdit={() => setSheet({ kind: 'form', id: debt.id })}
                   onDelete={() => setDeleting(debt)}
@@ -250,6 +255,25 @@ export function DebtPlanner() {
       )}
 
       <AnimatePresence>
+        {sheet?.kind === 'repay' && sheetDebt && (
+          <BottomSheet key="repay" title="Repay" subtitle={`${sheetDebt.name} · ${formatCurrency(sheetDebt.balance)} left`} onClose={() => setSheet(null)}>
+            <div className="space-y-3 pt-2">
+              <AddChoice icon={Wallet} primary title="New repayment" text={isCardDebt(sheetDebt) ? 'Pay the bill from one of your accounts.' : 'Enter the amount and pick the account it is paid from.'} onClick={() => setSheet({ kind: 'pay', id: sheetDebt.id })} />
+              <AddChoice icon={ReceiptText} title="Add from existing expense" text="Use an expense already in Transactions. No interest to enter and your balance is not changed again." onClick={() => setSheet({ kind: 'pick', id: sheetDebt.id })} />
+            </div>
+          </BottomSheet>
+        )}
+        {sheet?.kind === 'pick' && sheetDebt && (
+          <ExpensePicker key="pick" accountName={id => accounts.find(a => a.id === id)?.name} maxAmount={isCardDebt(sheetDebt) ? sheetDebt.balance : undefined} transactions={transactions.filter(t => !accounts.some(a => a.id === t.accountId && isCard(a)))} onClose={() => setSheet({ kind: 'repay', id: sheetDebt.id })}
+            onPick={async tx => {
+              try {
+                if (isCardDebt(sheetDebt)) await TransferService.linkExpenseAsCardPayment(tx.id, sheetDebt.id.slice(5))
+                else await DebtService.linkExpense(tx.id, sheetDebt.id)
+                showToast(`Added to ${sheetDebt.name}. No money was deducted again.`, 'success')
+                setSheet(null)
+              } catch (error) { showToast(errorText(error, 'Could not link this expense'), 'error') }
+            }} />
+        )}
         {sheet?.kind === 'form' && <DebtFormSheet key={sheet.id ?? 'new'} debt={sheetDebt} onClose={() => setSheet(null)} />}
         {sheet?.kind === 'pay' && sheetDebt && <PaySheet key={sheet.id} debt={sheetDebt} onClose={() => setSheet(null)} />}
         {sheet?.kind === 'history' && sheetDebt && <HistorySheet key={sheet.id} debt={sheetDebt} onClose={() => setSheet(null)} />}
@@ -339,7 +363,7 @@ function DebtCard({
       )}
 
       <div className="mt-3 flex gap-2">
-        {!paid && <ActionPill tone="primary" onClick={onPay}><Wallet className="h-3.5 w-3.5" />{card ? 'Pay bill' : 'Log payment'}</ActionPill>}
+        {!paid && <ActionPill tone="primary" onClick={onPay}><Wallet className="h-3.5 w-3.5" />Repay</ActionPill>}
         {!card && hasHistory && <ActionPill onClick={onHistory}><History className="h-3.5 w-3.5" />History</ActionPill>}
       </div>
     </SoftCard>
@@ -550,40 +574,57 @@ function PaySheet({ debt, onClose }: { debt: PlannerDebt; onClose: () => void })
     }
   }
 
+  const short = willRecord && source && source.type !== 'card' && value > 0 && source.balance < applied - 0.004
+  const quick = [
+    { label: `Minimum ${formatCurrency(Math.min(debt.minimumPayment, debt.balance))}`, value: Math.min(debt.minimumPayment, debt.balance), tone: 'primary' as const },
+    { label: 'Pay in full', value: debt.balance, tone: 'good' as const },
+  ]
   return (
-    <BottomSheet title={card ? 'Pay card bill' : 'Log a payment'} subtitle={debt.name} onClose={onClose} tall
-      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!(value > 0)}>{card ? 'Pay bill' : 'Record payment'}</PrimaryButton>}>
-      <div className="space-y-5 pt-1">
-        <div className="rounded-2xl bg-secondary/60 p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{card ? 'Amount due' : 'Remaining'}</p>
-          <Amount value={debt.balance} size="hero" className="mt-0.5 block" />
+    <BottomSheet title={card ? 'Pay card bill' : 'New repayment'} subtitle={debt.name} onClose={onClose}
+      footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!(value > 0)}>{value > 0 ? `${card ? 'Pay' : 'Repay'} ${formatCurrency(applied)}` : card ? 'Pay bill' : 'Repay'}</PrimaryButton>}>
+      <div className="space-y-4 pt-1">
+        <div className="flex items-center justify-between rounded-2xl bg-secondary/60 px-4 py-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{card ? 'Amount due' : 'Remaining'}</p>
+            <Amount value={debt.balance} size="lg" className="mt-0.5 block" />
+          </div>
+          {debt.minimumPayment > 0 && (
+            <div className="text-right">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Minimum</p>
+              <p className="mt-0.5 text-[15px] font-bold tabular-nums">{formatCurrency(Math.min(debt.minimumPayment, debt.balance))}</p>
+            </div>
+          )}
         </div>
-        <Field label="Amount paid">
+        <Field label="Amount">
           <AmountInput value={amount} onChange={setAmount} placeholder="0" className="h-14 text-[24px] font-bold" />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => setAmount(String(Math.min(debt.minimumPayment, debt.balance)))} className="h-9 rounded-full bg-primary/10 px-3.5 text-[13px] font-semibold text-primary">Minimum {formatCurrency(Math.min(debt.minimumPayment, debt.balance))}</button>
-            <button type="button" onClick={() => setAmount(String(debt.balance))} className="h-9 rounded-full bg-emerald-500/10 px-3.5 text-[13px] font-semibold text-emerald-600">Pay in full</button>
+          <div className="mt-2.5 flex gap-2">
+            {quick.map(q => (
+              <button key={q.label} type="button" onClick={() => setAmount(String(q.value))}
+                className={cn('h-9 flex-1 rounded-full px-3 text-[12.5px] font-semibold', q.tone === 'good' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-primary/10 text-primary')}>{q.label}</button>
+            ))}
           </div>
         </Field>
-        {!card && <Field label="Date"><DatePicker value={date} onChange={setDate} /></Field>}
-        {!card && payFrom.length > 0 && (
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[14px] font-medium"><input type="checkbox" checked={record} onChange={e => setRecord(e.target.checked)} className="h-5 w-5 accent-primary" />Record this in my accounts</label>
-        )}
         {(card || (record && payFrom.length > 0)) && (
           <Field label="Paid from"><AccountSelect value={acct} onChange={setAccountId} placeholder="Choose account" /></Field>
         )}
-        {!card && <Field label="Note"><input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional" maxLength={80} className={textInputClass} /></Field>}
-
+        {!card && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Date"><DatePicker value={date} onChange={setDate} /></Field>
+            <Field label="Note"><input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional" maxLength={80} className={textInputClass} /></Field>
+          </div>
+        )}
+        {!card && payFrom.length > 0 && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[13.5px] font-medium"><input type="checkbox" checked={record} onChange={e => setRecord(e.target.checked)} className="h-5 w-5 accent-primary" />Deduct from my account</label>
+        )}
         {value > 0 && (
           <div className="rounded-2xl border border-primary/15 bg-primary/5 p-3.5">
-            <p className="mb-2 text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">When you save, this updates</p>
             <ul className="space-y-2 text-[12.5px]">
-              {split && <Line label="Split" value={`${formatCurrency(split.principalPortion)} reduces the debt · ${formatCurrency(split.interestPortion)} is interest`} />}
-              <Line label={debt.name} value={`${formatCurrency(remaining)} left${remaining === 0 ? ', fully paid off' : ''}`} />
-              {willRecord && source && <Line label={source.name} value={`Balance -${formatCurrency(applied)}`} />}
-              {willRecord && <Line label="Transactions" value={card ? 'Card payment (a transfer, not new spending)' : `Debt Payment · ${formatCurrency(applied)}`} />}
-              {!card && debt.lendingId && <Line label="Lending" value="The linked borrowed record is updated too" />}
+              {willRecord && source && <Line label={source.name} value={`${formatCurrency(source.balance)} → ${formatCurrency(source.balance - applied)}`} />}
+              <Line label={debt.name} value={`${formatCurrency(debt.balance)} → ${formatCurrency(remaining)}${remaining === 0 ? ' (paid off)' : ''}`} />
+              {split && split.interestPortion > 0 && <Line label="Interest part" value={formatCurrency(split.interestPortion)} />}
+              {willRecord && <Line label="Money out" value={card ? 'Not new spending. The purchases were already counted.' : 'Shown as debt repayment, not spending'} />}
             </ul>
+            {short && <p className="mt-2.5 text-[12px] font-semibold text-negative">{source!.name} has only {formatCurrency(source!.balance)}.</p>}
           </div>
         )}
       </div>
@@ -600,6 +641,80 @@ function Line({ label, value }: { label: string; value: string }) {
   )
 }
 
+function AddChoice({ icon: Icon, title, text, onClick, primary }: { icon: React.ElementType; title: string; text: string; onClick: () => void; primary?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} className={cn('flex min-h-[76px] w-full items-center gap-3.5 rounded-[20px] border p-3.5 text-left', primary ? 'border-primary/25 bg-primary/10' : 'border-border bg-secondary/50')}>
+      <span className={cn('flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl', primary ? 'bg-primary text-primary-foreground' : 'bg-card text-primary')}><Icon className="h-5 w-5" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-[14px] font-bold">{title}</span><span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">{text}</span></span>
+    </button>
+  )
+}
+function ExpensePicker({ transactions, accountName, maxAmount, onPick, onClose }: {
+  transactions: Transaction[]
+  accountName: (id: string) => string | undefined
+  /** Expenses above this can't be linked (e.g. more than a card's due). */
+  maxAmount?: number
+  onPick: (tx: Transaction) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const base = DebtService.linkableExpenses(transactions)
+    const rows = (q ? base.filter(t => `${t.description} ${t.category} ${t.amount} ${accountName(t.accountId) ?? ''}`.toLowerCase().includes(q)) : base).slice(0, 80)
+    const map = new Map<string, Transaction[]>()
+    for (const t of rows) map.set(t.date, [...(map.get(t.date) ?? []), t])
+    return [...map.entries()]
+  }, [transactions, query, accountName])
+  const today = localDateKey()
+  const dayLabel = (d: string) => (d === today ? 'Today' : fmtDate(d))
+  return (
+    <BottomSheet tall title="Choose an expense" subtitle="Tap the expense that was this repayment" onClose={onClose}>
+      <div className="sticky top-0 z-10 bg-card pb-3 pt-1">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search note, category or amount" className={cn(textInputClass, 'pl-10')} />
+        </div>
+      </div>
+      {groups.length === 0 ? (
+        <div className="flex flex-col items-center py-12 text-center">
+          <ReceiptText className="h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 text-[14px] font-bold">No matching expenses</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">Only regular expenses from the last 4 months can be added.</p>
+        </div>
+      ) : (
+        <div className="space-y-4 pb-4">
+          {groups.map(([date, list]) => (
+            <section key={date}>
+              <p className="mb-1.5 px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{dayLabel(date)}</p>
+              <div className="space-y-2">
+                {list.map(tx => {
+                  const category = getCategoryConfig(tx.category)
+                  const account = accountName(tx.accountId)
+                  const title = tx.description?.trim() && tx.description.trim().toLowerCase() !== tx.category.toLowerCase() ? tx.description.trim() : tx.category
+                  const tooBig = maxAmount !== undefined && tx.amount > maxAmount + 0.004
+                  return (
+                    <button key={tx.id} type="button" disabled={tooBig} onClick={() => onPick(tx)}
+                      className={cn('flex min-h-[64px] w-full items-center gap-3 rounded-2xl border border-border bg-secondary/40 px-3.5 py-3 text-left active:scale-[0.99]', tooBig && 'opacity-45')}>
+                      <span className={cn('flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl text-lg', category.bg)}>{category.emoji}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-semibold">{title}</span>
+                        <span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">
+                          {title === tx.category ? '' : `${tx.category} · `}{account ?? 'Account'}{tooBig ? ' · More than the amount due' : ''}
+                        </span>
+                      </span>
+                      <span className="flex-shrink-0 text-[14px] font-bold tabular-nums">{formatCurrency(tx.amount)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </BottomSheet>
+  )
+}
 /* ─────────────────────────────── History ─────────────────────────────── */
 
 function HistorySheet({ debt, onClose }: { debt: PlannerDebt; onClose: () => void }) {
@@ -633,7 +748,7 @@ function HistorySheet({ debt, onClose }: { debt: PlannerDebt; onClose: () => voi
             <div className="min-w-0 flex-1">
               <p className="text-[14px] font-bold">{formatCurrency(p.amount)}</p>
               <p className="text-[11.5px] text-muted-foreground">{fmtDate(p.date)} · {formatCurrency(p.principal)} principal · {formatCurrency(p.interest)} interest{p.note ? ` · ${p.note}` : ''}</p>
-              {p.transactionId && <p className="text-[11px] text-muted-foreground">In Transactions</p>}
+              {p.transactionId && <p className="text-[11px] text-muted-foreground">{p.linkedExpense ? 'Linked expense in Transactions' : 'In Transactions'}</p>}
             </div>
             <button onClick={() => setRemoving(p.id)} aria-label="Remove this payment" className="flex h-9 items-center gap-1 rounded-full bg-secondary px-3 text-[11.5px] font-bold text-muted-foreground"><RotateCcw className="h-3 w-3" />Undo</button>
           </div>

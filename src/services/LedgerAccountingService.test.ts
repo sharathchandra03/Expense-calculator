@@ -30,11 +30,11 @@ describe('cash-flow accounting', () => {
     expect(flow.expenses).toBe(0)
   })
 
-  it('counts only the interest portion of a debt payment as cost', () => {
+  it('does not count a debt payment (principal + interest) as spending', () => {
     const flow = summarizeCashFlow([
       tx({ category: 'Debt Payment', amount: 1_000, accounting: 'debt_principal', principalAmount: 900, interestAmount: 100 }),
     ])
-    expect(flow.expenses).toBe(100)
+    expect(flow.expenses).toBe(0)
   })
 
   it('lets a refund reduce spending but never below zero', () => {
@@ -91,7 +91,7 @@ describe('cash-flow accounting', () => {
     ]
     const f = moneyFlow(rows)
     expect(f.in).toMatchObject({ income: 43_300, lendingInterest: 300, repaidToYou: 9_000, borrowed: 2_000 })
-    expect(f.out).toMatchObject({ spent: 2_581 - 1_306 + 100, lentOut: 10_000, repaidByYou: 1_000, invested: 3_000 })
+    expect(f.out).toMatchObject({ spent: 2_581 - 1_306, lentOut: 10_000, repaidByYou: 1_100, invested: 3_000 })
     const realChange = rows
       .filter(r => r.category !== 'Transfer')
       .reduce((s, r) => s + (r.type === 'income' ? r.amount : -r.amount), 0)

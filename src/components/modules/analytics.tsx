@@ -878,7 +878,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
     { key: 'invested', label: 'Invested', value: investAsSpending ? 0 : flow.out.invested, tab: 'investments', color: '#0ea5e9', Icon: TrendingUp, hint: 'Still yours, in your portfolio' },
     { key: 'lent', label: 'Lent out', value: flow.out.lentOut, tab: 'lending', color: '#14b8a6', Icon: Handshake, hint: 'You will get this back' },
     { key: 'repaidby', label: 'Repaid by you', value: flow.out.repaidByYou, tab: 'debtplanner', color: '#f59e0b', Icon: Landmark,
-      hint: outstanding.youOwe > 0 ? `${formatCurrency(outstanding.youOwe)} still to pay` : 'Loan and EMI principal' },
+      hint: outstanding.youOwe > 0 ? `${formatCurrency(outstanding.youOwe)} still to pay` : 'Loan and EMI payments' },
     { key: 'goals', label: 'To goals', value: flow.out.savedToGoals, tab: 'goals', color: '#a855f7', Icon: PiggyBank, hint: 'Moved to savings' },
     { key: 'otherout', label: 'Other', value: flow.out.other, color: '#94a3b8', Icon: Wallet, hint: 'Adjustments' },
   ]

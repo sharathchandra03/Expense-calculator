@@ -432,6 +432,8 @@ export interface DebtPayment {
   interest: number; // portion that was interest
   accountId?: string; // account the money came from (if linked)
   transactionId?: string; // linked transaction, if real money moved
+  /** True when an existing expense was linked (undo unlinks it instead of reversing money). */
+  linkedExpense?: boolean;
   note?: string;
 }
 

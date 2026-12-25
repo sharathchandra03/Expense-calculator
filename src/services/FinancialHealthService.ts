@@ -518,7 +518,7 @@ export class FinancialHealthService {
       case 'emergencyFund':
         return { metric: m.label, message: 'Build emergency savings to cover at least 3 months of expenses.', actionLabel: 'View Accounts', targetTab: 'accounts' }
       case 'debtHealth':
-        return { metric: m.label, message: 'Prioritize paying down high-interest debt.', actionLabel: 'Debt Planner', targetTab: 'debtplanner' }
+        return { metric: m.label, message: 'Prioritize paying down high-interest debt.', actionLabel: 'Debt Free', targetTab: 'debtplanner' }
       case 'investmentConsistency':
         return { metric: m.label, message: 'Diversify investments across multiple asset types.', actionLabel: 'Investments', targetTab: 'investments' }
       case 'billDiscipline':

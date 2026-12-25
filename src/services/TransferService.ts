@@ -114,6 +114,37 @@ export class TransferService {
     return db.transaction('rw', TABLES, run)
   }
 
+  /**
+   * Turn an expense you already recorded (money left a bank/cash account) into
+   * a payment of a card bill. The paying account is not changed again; only
+   * the card's due goes down. The pair then behaves like any bill payment.
+   */
+  static async linkExpenseAsCardPayment(transactionId: string, cardAccountId: string): Promise<void> {
+    await db.transaction('rw', TABLES, async () => {
+      const [tx, card] = await Promise.all([db.transactions.get(transactionId), db.accounts.get(cardAccountId)])
+      if (!tx || tx.type !== 'expense') throw new Error('That expense no longer exists.')
+      if (tx.sourceEntityType || tx.plannedPaymentId || tx.movementId) throw new Error('This expense already belongs to another feature.')
+      if (!card || card.type !== 'card') throw new Error('Choose a valid card.')
+      if (tx.accountId === card.id) throw new Error('This expense is already on the card.')
+      const amount = Math.round(Math.abs(tx.amount) * 100) / 100
+      const due = cardOutstanding(card)
+      if (due <= 0) throw new Error(`${card.name} has no amount due.`)
+      if (amount > due + 0.004) throw new Error(`This expense is more than the ${card.name} due.`)
+      const movementId = generateUUID()
+      const incomeId = generateUUID()
+      await db.transactions.update(tx.id, {
+        movementId, contraTransactionId: incomeId, accounting: 'card_bill_payment',
+        originalCategory: tx.category, category: 'Transfer',
+      })
+      await db.transactions.add({
+        id: incomeId, movementId, contraTransactionId: tx.id, date: tx.date, time: tx.time, type: 'income',
+        category: 'Transfer', accounting: 'card_bill_payment', amount, accountId: card.id,
+        description: tx.description, isRecurring: false, source: 'manual',
+      })
+      await adjustManaged(card, amount)
+    })
+  }
+
   static async pairFor(transaction: Transaction): Promise<[Transaction, Transaction] | null> {
     let counterpart: Transaction | undefined
     if (transaction.contraTransactionId) counterpart = await db.transactions.get(transaction.contraTransactionId)

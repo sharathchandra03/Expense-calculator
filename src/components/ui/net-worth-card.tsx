@@ -103,7 +103,7 @@ export function NetWorthCard({ className, title = 'Net worth' }: { className?: s
           <div className="flex items-center gap-3 py-2.5">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13.5px] font-semibold text-foreground">Debt Planner liabilities</p>
+              <p className="truncate text-[13.5px] font-semibold text-foreground">Debt Free liabilities</p>
               <p className="text-[11px] text-muted-foreground">Standalone debts not already in Lending</p>
             </div>
             <Amount value={-breakdown.debts} signed size="md" className="shrink-0 text-negative" />

@@ -131,10 +131,10 @@ export function cashFlowEffect(transaction: Transaction): CashFlowEffect {
     return { ...none, expenses: -amount, refund: amount }
   }
   const interest = Math.max(0, Math.min(amount, Number(transaction.interestAmount) || 0))
-  // Loans/debts: principal is your own (or borrowed) money moving. Only the
-  // interest part is real income (you lent) or a real cost (you borrowed).
+  // Loan/debt repayments (principal + interest) are debt repayment, shown in
+  // Money out under "Repaid by you", not spending.
   if ((kind === 'debt_principal' || kind === 'borrowing_principal') && transaction.type === 'expense') {
-    return { ...none, expenses: interest }
+    return none
   }
   if (kind === 'lending_principal' && transaction.type === 'income') {
     return { ...none, income: interest }
@@ -188,13 +188,13 @@ export interface MoneyFlow {
     other: number
   }
   out: {
-    /** Spending after refunds (same as Total spent). Includes loan/EMI interest. */
+    /** Spending after refunds (same as Total spent). Loan/EMI payments are not included. */
     spent: number
     /** Refunds already taken off `spent`. */
     refunds: number
     invested: number
     lentOut: number
-    /** Principal you paid back on money you borrowed and on loans/EMIs. */
+    /** Full loan/EMI and borrowing repayments (principal + interest). */
     repaidByYou: number
     savedToGoals: number
     other: number

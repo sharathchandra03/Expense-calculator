@@ -157,6 +157,8 @@ export function TransactionEditSheet({
       if (tx.sourceEntityType || tx.plannedPaymentId) {
         showToast(tx.sourceEntityType === 'investment'
           ? 'This entry belongs to an investment. Open Investments to change, unlink or delete it so the holding stays in sync.'
+          : tx.sourceEntityType === 'debt'
+          ? 'This is a debt payment. Open Debt Free, then Payment history, to undo it so the balance stays in sync.'
           : 'This transaction belongs to another feature. Edit it from that feature so balances and history stay connected.', 'error')
         setSaving(false)
         return
