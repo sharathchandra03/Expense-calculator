@@ -1,5 +1,6 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -357,10 +358,15 @@ function SettleSheet({ splits, target, onClose }: { splits: SplitExpense[]; targ
           <Field label={receiving ? 'Received into' : 'Paid from'}>
             <AccountSelect value={accountId} onChange={setAccountId} placeholder="Choose account" />
           </Field>
-          <p className="rounded-2xl bg-primary/5 p-3.5 text-[12.5px] leading-relaxed text-foreground/80">
+          <p className="flex items-center gap-1.5 rounded-2xl bg-primary/5 p-3.5 text-[12.5px] leading-relaxed text-foreground/80">
             {receiving
-              ? `${formatCurrency(person.amount)} is added to that account and shown in Transactions as a reimbursement. It reduces what this bill cost you instead of counting as new income.`
-              : `${formatCurrency(person.amount)} leaves that account and is recorded as your spending on this bill.`}
+              ? `${formatCurrency(person.amount)} is added to that account`
+              : `${formatCurrency(person.amount)} leaves that account`}
+            <InfoTip title="How this is recorded">
+              {receiving
+                ? 'It is shown in Transactions as a reimbursement. It reduces what this bill cost you instead of counting as new income.'
+                : 'It is recorded as your spending on this bill.'}
+            </InfoTip>
           </p>
         </div>
       )}

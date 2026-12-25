@@ -1,5 +1,6 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
@@ -26,7 +27,6 @@ import { useSubscription } from '@/providers/SubscriptionProvider'
 import { NetWorthService } from '@/services/NetWorthService'
 import { FinancialHealthService } from '@/services/FinancialHealthService'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
-import { Amount } from '@/components/ui/amount'
 import { getAppConfig } from '@/lib/app-config'
 import { haptic } from '@/lib/haptics'
 import { RateAppSheet, openFeedbackForm } from '@/components/modules/rate-app-sheet'
@@ -66,7 +66,7 @@ interface GridItem {
 // Money — everyday tools.
 const MONEY_GRID: GridItem[] = [
   { id: 'ledger', label: 'Transactions', hint: 'All activity', icon: Clock, tab: 'ledger' },
-  { id: 'plannedpayments', label: 'Planned', hint: 'Upcoming', icon: CalendarClock, tab: 'plannedpayments' },
+  { id: 'plannedpayments', label: 'Planned Payments', hint: 'Future income & expenses', icon: CalendarClock, tab: 'plannedpayments' },
   { id: 'budgets', label: 'Budgets', hint: 'Spending limits', icon: Wallet, tab: 'budgets' },
   { id: 'categories', label: 'Categories', hint: 'Organise spends', icon: Tag, tab: 'categories' },
   { id: 'bills', label: 'Bills', hint: 'Due dates', icon: CurrencyReceiptIcon, tab: 'bills' },
@@ -335,14 +335,10 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
     setLastBackup(getLastBackup())
   }, [backupVersion])
 
-  const formatBackup = (info: LastBackupInfo) => {
-    const when = new Date(info.at).toLocaleString('en-US', {
-      day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
-    })
-    const where = info.destination === 'cloud' ? 'Cloud backup' : 'Local backup'
-    return `Last backup: ${where} on ${when}`
+  const backupWhen = (info: LastBackupInfo) => {
+    const when = new Date(info.at).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+    return `${info.destination === 'cloud' ? 'Cloud' : 'Local'} · ${when}`
   }
-
   const isSignedIn = !!user
   const displayName = profileName || (isSignedIn ? 'Your account' : 'Guest User')
   const subtitle = isSignedIn ? (user?.email ?? 'Signed in') : 'Sign in to back up'
@@ -354,7 +350,8 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Header: identity + backup ──────────────────────────────── */}
-      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center justify-between gap-3">
           <div>
@@ -403,12 +400,13 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           </button>
           <div className="mt-3 flex items-center gap-3 border-t border-white/15 pt-3">
             <span className={cn('h-2 w-2 flex-shrink-0 rounded-full', lastBackup ? 'bg-emerald-300' : 'bg-amber-300')} />
-            <p className="min-w-0 flex-1 text-[12px] leading-snug text-white/75">
-              {lastBackup ? formatBackup(lastBackup).replace('Last backup: ', 'Backed up · ') : 'Not backed up yet'}
-            </p>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-semibold text-white">{lastBackup ? 'Backed up' : 'Not backed up yet'}</p>
+              {lastBackup && <p className="truncate text-[11.5px] text-white/70">{backupWhen(lastBackup)}</p>}
+            </div>
             <button
               onClick={onBackupClick}
-              className="flex-shrink-0 rounded-full bg-white px-3.5 py-1.5 text-[12px] font-bold text-[#4c3fd6] active:scale-95 transition-transform"
+              className="flex-shrink-0 whitespace-nowrap rounded-full bg-white px-4 py-2 text-[12px] font-bold text-[#4c3fd6] active:scale-95 transition-transform"
             >
               Back up now
             </button>
@@ -416,23 +414,13 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         </div>
       </header>
 
-      <motion.div variants={container} initial="hidden" animate="show" className="space-y-7 px-4 pb-10 pt-6">
+      <motion.div variants={container} initial="hidden" animate="show" className="space-y-7 px-4 pb-2 pt-6">
         {/* ── KPI strip ────────────────────────────────────────────── */}
         <motion.div variants={rise} className="grid grid-cols-3 gap-2.5">
-          <KpiTile label="Net worth" onClick={() => onNavigateToTab('assets')}>
-            <Amount value={stats?.netWorth ?? 0} size="sm" className="font-bold text-foreground" />
-          </KpiTile>
-          <KpiTile label="This month" onClick={() => onNavigateToTab('ledger')}>
-            <Amount value={stats?.monthSpent ?? 0} size="sm" className="font-bold text-foreground" />
-          </KpiTile>
-          <KpiTile label="Bills due" onClick={() => onNavigateToTab('bills')}>
-            <Amount value={stats?.dueBillsAmount ?? 0} size="sm" className={cn('font-bold', stats?.dueBills ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')} />
-            <span className="mt-0.5 block text-[10.5px] text-muted-foreground">
-              {stats ? (stats.dueBills ? `${stats.dueBills} unpaid` : 'All paid') : ' '}
-            </span>
-          </KpiTile>
+          <KpiTile label="Net worth" value={kpiMoney(stats?.netWorth ?? 0)} caption="All accounts" negative={(stats?.netWorth ?? 0) < 0} onClick={() => onNavigateToTab('assets')} />
+          <KpiTile label="This month" value={kpiMoney(stats?.monthSpent ?? 0)} caption="Spent" onClick={() => onNavigateToTab('ledger')} />
+          <KpiTile label="Bills due" value={kpiMoney(stats?.dueBillsAmount ?? 0)} caption={stats ? (stats.dueBills ? `${stats.dueBills} unpaid` : 'All paid') : ' '} warn={!!stats?.dueBills} onClick={() => onNavigateToTab('bills')} />
         </motion.div>
-
         {/* ── Financial health ─────────────────────────────────────── */}
         <motion.button
           variants={rise}
@@ -721,18 +709,21 @@ function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }
   )
 }
 
-function KpiTile({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+const kpiMoney = (n: number) => `${n < 0 ? '-' : ''}${getCurrencySymbol()}${compactAmount(n)}`
+function KpiTile({ label, value, caption, onClick, warn, negative }: {
+  label: string; value: string; caption: string; onClick: () => void; warn?: boolean; negative?: boolean
+}) {
   return (
     <button
       onClick={onClick}
-      className="flex min-h-[72px] min-w-0 flex-col items-start justify-center rounded-2xl border border-border bg-card px-3 py-2.5 text-left shadow-card transition-transform active:scale-[0.97]"
+      className="flex min-h-[88px] min-w-0 flex-col items-start justify-between rounded-2xl border border-border bg-card px-3.5 py-3 text-left shadow-card transition-transform active:scale-[0.97]"
     >
-      <span className="mb-1 block w-full truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
-      {children}
+      <span className="block w-full truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+      <span className={cn('mt-1 block w-full truncate text-[19px] font-extrabold leading-none tabular-nums', warn ? 'text-amber-600 dark:text-amber-400' : negative ? 'text-negative' : 'text-foreground')}>{value}</span>
+      <span className="mt-1.5 block w-full truncate text-[11px] text-muted-foreground">{caption}</span>
     </button>
   )
 }
-
 function IconTile({
   icon: Icon,
   size = 'md',

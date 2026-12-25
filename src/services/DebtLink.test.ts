@@ -80,3 +80,42 @@ describe('debt linked from an expense', () => {
     await expect(TransferService.linkExpenseAsCardPayment('bill', 'c')).rejects.toThrow()
   })
 })
+
+describe('loan auto-pay', () => {
+  it('deducts the monthly payment on the due day, lowers the debt, and stops when paid off', async () => {
+    const { DebtPlanService } = await import('./DebtPlanService')
+    const { PlannedPaymentService } = await import('./PlannedPaymentService')
+    const id = await DebtService.create({ name: 'Bike loan', balance: 2_500, interestRate: 0, minimumPayment: 1_000, dueDay: 5, accountId: 'a' })
+    const planId = await DebtPlanService.enableReminder((await db.debts.get(id))!, 'a', 'auto')
+    const plan = (await db.plannedPayments.get(planId))!
+    expect(plan).toMatchObject({ autoExecute: true, debtId: id, amount: 1_000, frequency: 'recurring' })
+
+    // Pretend two payments are already due (Jan 5 and Feb 5).
+    await db.plannedPayments.update(planId, { date: '2026-01-05', recurrenceAnchorDate: '2026-01-05' })
+    const created = await PlannedPaymentService.processDue(new Date('2026-02-06T10:00:00'))
+    expect(created).toBeGreaterThanOrEqual(2)
+    const debt = (await db.debts.get(id))!
+    expect(debt.payments!.length).toBe(created)
+    expect(debt.balance).toBe(2_500 - 1_000 * created)
+    expect((await db.accounts.get('a'))!.balance).toBe(50_000 - 1_000 * created)
+    const rows = await db.transactions.toArray()
+    expect(rows.every(r => r.category === 'Debt Payment' && r.sourceEntityType === 'debt')).toBe(true)
+    expect(summarizeCashFlow(rows).expenses).toBe(0)
+    expect(moneyFlow(rows).out.repaidByYou).toBe(1_000 * created)
+
+    // Last instalment is capped at what is left, then the plan stops.
+    await db.plannedPayments.update(planId, { date: '2026-03-05', status: 'planned' })
+    await PlannedPaymentService.processDue(new Date('2026-03-06T10:00:00'))
+    const done = (await db.debts.get(id))!
+    expect(done.balance).toBe(0)
+    expect(done.status).toBe('paid')
+    expect((await db.plannedPayments.get(planId))!.status).toBe('cancelled')
+  })
+})
+
+describe('custom loan type', () => {
+  it('stores the user-made type name with the debt', async () => {
+    const id = await DebtService.create({ name: 'Gold loan', kind: 'other', kindLabel: '  Gold loan type ', balance: 5_000, interestRate: 9, minimumPayment: 500 })
+    expect(await db.debts.get(id)).toMatchObject({ kind: 'other', kindLabel: 'Gold loan type' })
+  })
+})

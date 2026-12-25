@@ -1,5 +1,6 @@
 'use client'
 
+import { FitAmount } from '@/components/ui/fit-amount'
 import { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, generateUUID } from '@/db/schema'
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Select } from '@/components/ui/select'
+import { useConfirm } from '@/components/ui/use-confirm'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
 type Filter = 'active' | 'cancelled'
@@ -72,7 +74,11 @@ export function SubscriptionTracker() {
 
   const handleCancel = async (id: string) => { await db.subscriptions.update(id, { isActive: false }) }
   const handleReactivate = async (id: string) => { await db.subscriptions.update(id, { isActive: true }) }
-  const handleDelete = async (id: string) => { await db.subscriptions.delete(id) }
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const handleDelete = async (id: string, name?: string) => {
+    if (!(await confirm({ title: 'Delete subscription?', message: `${name ? `"${name}"` : 'This subscription'} will be removed for good.` }))) return
+    await db.subscriptions.delete(id)
+  }
 
   const FILTERS: { key: Filter; label: string; count: number }[] = [
     { key: 'active', label: 'Active', count: activeSubs.length },
@@ -82,6 +88,7 @@ export function SubscriptionTracker() {
 
   return (
     <div className="flex flex-col space-y-5 pb-8">
+      {confirmDialog}
       {/* ===== Header ===== */}
       <div className="flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-3">
@@ -107,11 +114,11 @@ export function SubscriptionTracker() {
         <div className="relative flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Per month</p>
-            <p className="text-[26px] font-bold tracking-tight text-foreground mt-1 tabular-nums truncate">{formatCurrency(monthlyCost)}</p>
+            <FitAmount max={26} min={14} className="mt-1 font-bold leading-tight tracking-tight tabular-nums text-foreground">{formatCurrency(monthlyCost)}</FitAmount>
           </div>
           <div className="min-w-0 flex-1 text-right">
             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Per year</p>
-            <p className="text-[26px] font-bold tracking-tight text-foreground mt-1 tabular-nums truncate">{formatCurrency(yearlyCost)}</p>
+            <FitAmount max={26} min={14} className="mt-1 font-bold leading-tight tracking-tight tabular-nums text-foreground">{formatCurrency(yearlyCost)}</FitAmount>
           </div>
         </div>
         <div className="relative mt-5 flex items-center justify-between rounded-2xl bg-secondary/60 px-4 py-3.5">
@@ -234,7 +241,7 @@ export function SubscriptionTracker() {
                     <button onClick={() => handleReactivate(sub.id)} className="text-[11px] font-bold text-primary hover:opacity-80 transition-opacity flex items-center gap-1">
                       <RotateCcw className="w-3 h-3" /> Restore
                     </button>
-                    <button onClick={() => handleDelete(sub.id)} className="p-1 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
+                    <button onClick={() => handleDelete(sub.id, sub.name)} className="p-1 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>

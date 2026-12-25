@@ -19,7 +19,7 @@ import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, generateUUID } from '@/db/schema'
+import { db } from '@/db/schema'
 import type { PlannedPayment, PlannedPaymentFrequency } from '@/db/schema'
 import type { PlannedPaymentDraft } from '@/services/PlannedPaymentService'
 import { isValidDateKey, isValidTimeKey, localDateKey, localTimeKey } from '@/lib/planned-payment-schedule'
@@ -27,7 +27,7 @@ import { cn, getCurrencySymbol } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft,
-  Hash, Save, Plus, Repeat, CalendarCheck, Zap, LoaderCircle,
+  Save, Repeat, CalendarCheck, Zap, LoaderCircle,
 } from 'lucide-react'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
@@ -35,8 +35,9 @@ import { CategoryIcon } from '@/components/ui/category-icon'
 import { useCategoryItems } from '@/components/modules/custom-categories'
 import {
   BigAmountInput, CalculatorSheet, CategorySheet, PaymentModeSheet,
-  FieldRow, SheetTrigger, TagChip, PRIMARY_ACCENTS, SUGGESTED_TAGS,
+  FieldRow, SheetTrigger, PRIMARY_ACCENTS,
 } from '@/components/modules/quick-add-modal'
+import { LabelPicker } from '@/components/ui/label-picker'
 
 type PlannedType = 'expense' | 'income'
 type RecurrenceRule = 'weekly' | 'monthly' | 'yearly'
@@ -103,61 +104,8 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
   const [paymentSheetOpen, setPaymentSheetOpen] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  // Tags
-  const dbTags = useLiveQuery(() => db.tags.toArray())
-  const [addingTag, setAddingTag] = useState(false)
-  const [newTag, setNewTag] = useState('')
-  const [tagToDelete, setTagToDelete] = useState<string | null>(null)
-
-  const tagOptions = React.useMemo(() => {
-    const names = new Set<string>()
-    const out: string[] = []
-    const push = (name: string) => {
-      const key = name.toLowerCase()
-      if (!names.has(key)) { names.add(key); out.push(name) }
-    }
-    SUGGESTED_TAGS.forEach(push)
-    if (dbTags) dbTags.forEach(t => push(t.name))
-    tags.forEach(push)
-    return out
-  }, [dbTags, tags])
-
-  const builtInTags = new Set(SUGGESTED_TAGS.map(t => t.toLowerCase()))
-  const isDeletable = (t: string) => !builtInTags.has(t.toLowerCase())
-
   const accent = PRIMARY_ACCENTS[primary]
   const currency = getCurrencySymbol()
-
-  const toggleTag = (t: string) =>
-    setTags(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t])
-
-  const createTag = async () => {
-    const name = newTag.trim()
-    if (!name) return
-    const existing = tagOptions.find(t => t.toLowerCase() === name.toLowerCase())
-    const label = existing ?? name
-    if (!existing) {
-      try {
-        await db.tags.add({ id: generateUUID(), name, color: accent.color, createdAt: new Date().toISOString() })
-      } catch (err) {
-        console.error('Error adding tag:', err)
-      }
-    }
-    setTags(prev => prev.includes(label) ? prev : [...prev, label])
-    setNewTag('')
-    setAddingTag(false)
-  }
-
-  const deleteTag = async (t: string) => {
-    try {
-      const match = dbTags?.find(x => x.name.toLowerCase() === t.toLowerCase())
-      if (match) await db.tags.delete(match.id)
-    } catch (err) {
-      console.error('Error deleting tag:', err)
-    }
-    setTags(prev => prev.filter(x => x !== t))
-    setTagToDelete(null)
-  }
 
   const formatDate = (d: string) =>
     d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Select date'
@@ -235,7 +183,7 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
         <h2 className="text-[20px] font-bold text-foreground tracking-tight">{initial ? 'Edit planned payment' : 'Planned payment'}</h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 pb-32">
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {/* Segmented tabs — expense / income */}
         <SegmentedControl
           ariaLabel="Planned payment type"
@@ -381,72 +329,20 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
         {/* Other details */}
         <h3 className="text-[16px] font-bold text-foreground mt-8 mb-4">Other details</h3>
 
-        <div className="flex items-center gap-3 mb-5">
-          <AlignLeft className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
-          <input
-            {...form.register('description')}
-            placeholder="Write a note"
-            className="flex-1 bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-        </div>
-
-        {/* Labels / tags */}
-        <div className="mb-5">
-          <div className="flex items-center gap-3 mb-3">
-            <Hash className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
-            <span className="text-[16px] text-muted-foreground">Add labels</span>
+        <div className="overflow-hidden rounded-2xl border border-border/60 bg-secondary/30 px-4">
+          <div className="flex min-h-12 items-center gap-3">
+            <AlignLeft className="h-5 w-5 flex-shrink-0" style={{ color: accent.color }} />
+            <input
+              {...form.register('description')}
+              placeholder="Write a note"
+              className="h-12 flex-1 bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
           </div>
-          <div className="flex flex-wrap items-center gap-2 pl-8">
-            {tagOptions.map((t) => (
-              <TagChip
-                key={t}
-                label={t}
-                selected={tags.includes(t)}
-                accent={accent}
-                deletable={isDeletable(t)}
-                onToggle={() => toggleTag(t)}
-                onLongPress={() => setTagToDelete(t)}
-              />
-            ))}
-
-            {addingTag ? (
-              <div className="flex items-center gap-1.5">
-                <input
-                  autoFocus
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.preventDefault(); createTag() }
-                    if (e.key === 'Escape') { setAddingTag(false); setNewTag('') }
-                  }}
-                  onBlur={() => { if (!newTag.trim()) setAddingTag(false) }}
-                  placeholder="New label"
-                  className="h-8 w-28 rounded-full bg-secondary border border-border/60 px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                />
-                <button
-                  type="button"
-                  onClick={createTag}
-                  disabled={!newTag.trim()}
-                  className="h-8 px-3 rounded-full text-[13px] font-semibold text-background disabled:opacity-40"
-                  style={{ backgroundColor: accent.color }}
-                >
-                  Add
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAddingTag(true)}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-semibold border-[1.5px] border-dashed transition-colors"
-                style={{ borderColor: `${accent.color}80`, color: accent.color }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New label
-              </button>
-            )}
+          <div className="border-t border-border/60 py-0.5">
+            <LabelPicker value={tags} onChange={setTags} accent={accent.color} />
           </div>
-          <p className="pl-8 mt-2 text-[11px] text-muted-foreground/70">Tap to select · long-press a label to delete</p>
         </div>
+        <div className="mb-5" />
 
         {saveError && (
           <p role="alert" className="rounded-2xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-[12px] font-medium text-destructive">
@@ -454,49 +350,21 @@ export function PlannedPaymentForm({ onBack, onSave, initial, onNavigateToTab }:
           </p>
         )}
 
-        {/* Delete-tag confirmation */}
-        {tagToDelete && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[10001] flex items-center justify-center p-6"
-          >
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setTagToDelete(null)} />
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-[300px] rounded-3xl bg-card border border-border p-5 shadow-elevated"
-            >
-              <p className="text-[15px] font-semibold text-foreground">Delete label?</p>
-              <p className="text-[13px] text-muted-foreground mt-1">
-                Remove <span className="font-semibold text-foreground">{tagToDelete}</span> from your saved labels.
-              </p>
-              <div className="mt-5 flex items-center justify-end gap-3">
-                <button type="button" onClick={() => setTagToDelete(null)} className="text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors px-2">
-                  Cancel
-                </button>
-                <button type="button" onClick={() => deleteTag(tagToDelete)} className="h-9 px-4 rounded-full bg-destructive text-destructive-foreground text-[13px] font-semibold active:scale-[0.97] transition-transform">
-                  Delete
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
       </div>
 
-      {/* Floating save FAB */}
-      <button
-        type="button"
-        onClick={submit}
-        disabled={isSaving}
-        className="absolute bottom-6 right-6 w-14 h-14 rounded-full bg-foreground text-background flex items-center justify-center shadow-xl active:scale-95 transition-transform disabled:cursor-wait disabled:opacity-65"
-        aria-label={isSaving ? 'Saving planned payment' : 'Save planned payment'}
-      >
-        {isSaving ? <LoaderCircle className="w-6 h-6 animate-spin" /> : <Save className="w-6 h-6" />}
-      </button>
-
+      {/* Save bar: in normal flow so it sits right under the form on every screen */}
+      <div className="shrink-0 border-t border-border/60 bg-background px-5 py-3">
+        <button
+          type="button"
+          onClick={submit}
+          disabled={isSaving}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-[15px] font-semibold text-background transition-transform active:scale-[0.98] disabled:cursor-wait disabled:opacity-65"
+          aria-label={isSaving ? 'Saving planned payment' : 'Save planned payment'}
+        >
+          {isSaving ? <LoaderCircle className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
+          {isSaving ? 'Saving…' : initial ? 'Save changes' : 'Save planned payment'}
+        </button>
+      </div>
       {/* Pickers / sheets — reused from the add-transaction flow */}
       <CalendarDatePicker
         open={dateOpen}

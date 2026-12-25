@@ -1,5 +1,6 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence } from 'framer-motion'
@@ -22,7 +23,6 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { db, type Investment, type Transaction } from '@/db/schema'
-import { Button } from '@/components/ui/button'
 import { formatCurrency, cn } from '@/lib/utils'
 import { getCategoryConfig } from '@/lib/category-icons'
 import { localDateKey } from '@/lib/planned-payment-schedule'
@@ -37,7 +37,7 @@ import {
 } from '@/services/InvestmentLedgerService'
 import { useUndo } from '@/components/ui/undo-toast'
 import { useToast } from '@/components/ui/toast-notification'
-import { EmptyState } from '@/components/ui/empty-state'
+import { useConfirm } from '@/components/ui/use-confirm'
 import { PageHeader } from '@/components/ui/page-header'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
 import { AccountSelect } from '@/components/ui/account-select'
@@ -90,6 +90,7 @@ function returnText(s: { absoluteReturn: number; xirr: number | null; daysHeld: 
 }
 
 export function InvestmentTracker() {
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const [sheet, setSheet] = useState<Sheet>(null)
   const [busy, setBusy] = useState(false)
   const [showClosed, setShowClosed] = useState(false)
@@ -166,7 +167,17 @@ export function InvestmentTracker() {
 
   return (
     <div className="flex flex-col space-y-5 pb-6">
-      <PageHeader title="Investment Portfolio" subtitle="Every buy, payout and sale stays in sync with Transactions." />
+      {confirmDialog}
+      <PageHeader
+        title="Investment Portfolio"
+        subtitle="Always in sync with Transactions"
+        action={
+          <button type="button" onClick={() => setSheet({ kind: 'add' })} aria-label="Add investment"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md active:scale-95">
+            <Plus className="h-[18px] w-[18px]" strokeWidth={2.6} />
+          </button>
+        }
+      />
 
       <NetWorthCard title="Net worth (all assets)" />
 
@@ -227,13 +238,16 @@ export function InvestmentTracker() {
       )}
 
       {investments.length === 0 ? (
-        <EmptyState
-          icon={TrendingUp}
-          title="No investments yet"
-          description="Add funds, stocks, gold, FDs or RDs. Money moves from your account once and everything stays in sync."
-          color="primary"
-          action={{ label: 'Add Investment', onClick: () => setSheet({ kind: 'add' }) }}
-        />
+        <div className="flex items-center gap-4 rounded-[20px] border border-dashed border-border bg-card p-4">
+          <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><TrendingUp className="h-6 w-6" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold text-foreground">No investments yet</span>
+            <span className="mt-0.5 block text-[12.5px] leading-snug text-muted-foreground">Add funds, stocks, gold, FDs or RDs.</span>
+            <button type="button" onClick={() => setSheet({ kind: 'add' })} className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-4 text-[13px] font-bold text-primary-foreground active:scale-95">
+              <Plus className="h-4 w-4" />Add investment
+            </button>
+          </span>
+        </div>
       ) : (
         <>
           {analysis.allocations.length > 1 && (
@@ -269,10 +283,6 @@ export function InvestmentTracker() {
               ))}
             </div>
           )}
-
-          <Button onClick={() => setSheet({ kind: 'add' })} size="pill" className="w-full">
-            <Plus className="h-4 w-4" /> Add Investment
-          </Button>
         </>
       )}
 
@@ -329,6 +339,16 @@ export function InvestmentTracker() {
             onClose={() => setSheet(null)}
             onAction={(kind, prefill) => setSheet(kind === 'edit' || kind === 'delete' ? { kind, id: current.id } : { kind, id: current.id, prefill })}
             onRemoveEntry={async tx => {
+              const unlinking = tx.originalCategory !== undefined
+              const ok0 = await confirm({
+                title: unlinking ? 'Unlink this expense?' : 'Delete this entry?',
+                message: unlinking
+                  ? 'It goes back to normal spending in its old category. Your balance does not change.'
+                  : 'The entry is removed from Transactions and your account balance is restored.',
+                confirmLabel: unlinking ? 'Unlink' : 'Delete',
+                variant: unlinking ? 'warning' : 'danger',
+              })
+              if (!ok0) return
               let snap: DeleteSnapshot | null = null
               const ok = await act(async () => { snap = await InvestmentLedgerService.removeEntry(tx.id) },
                 tx.originalCategory !== undefined ? 'Unlinked. It counts as normal spending again.' : 'Entry deleted and balance restored')

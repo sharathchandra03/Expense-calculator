@@ -5,6 +5,8 @@
    output is a number, so form values cross this boundary untyped. Validation
    still happens in the zod schemas above each form. */
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { FitAmount } from '@/components/ui/fit-amount'
 import { getAppConfig } from '@/lib/app-config'
 import React, { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
@@ -24,7 +26,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { DatePicker } from '@/components/ui/date-picker'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
-import { ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap, X, ChevronRight, Check, ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft, Hash, Paperclip, Save, Plus, Pencil, Search, CalendarClock, TrendingUp } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap, X, ChevronRight, Check, ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft, Paperclip, Save, Plus, Pencil, Search, CalendarClock, TrendingUp, Info } from 'lucide-react'
 import {
   DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES,
   getHiddenDefaults, saveHiddenDefaults, isDefaultHidden,
@@ -47,6 +49,7 @@ import { localDateKey } from '@/lib/planned-payment-schedule'
 import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
 import { accountingKind } from '@/services/LedgerAccountingService'
 import { isLoanCategory } from '@/lib/category-meta'
+import { LabelPicker } from '@/components/ui/label-picker'
 
 // Validation schemas
 const transactionSchema = z.object({
@@ -353,6 +356,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
           tags: data.tags,
           isRecurring: data.isRecurring,
           recurrenceRule: undefined,
+          receiptImage: data.receiptImage || undefined,
         } as any)
 
         const account = await db.accounts.get(data.accountId)
@@ -390,6 +394,8 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
         date: data.date,
         time: data.time || getCurrentTime(),
         description: data.description,
+        tags: data.tags,
+        receiptImage: data.receiptImage || undefined,
       })
       flashSaved()
     } catch (err) {
@@ -676,7 +682,6 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
   const [fromSheetOpen, setFromSheetOpen] = useState(false)
   const [toSheetOpen, setToSheetOpen] = useState(false)
   const [tags, setTags] = useState<string[]>([])
-  const [newTag, setNewTag] = useState('')
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null)
   const currency = getCurrencySymbol()
   const { expenseItems, incomeItems } = useCategoryItems()
@@ -685,95 +690,9 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
     item => item.name.toLowerCase() === String(form.watch('category') || '').toLowerCase()
   )
 
-  // Saved tags from the DB, merged with the built-in suggestions (no dupes).
-  // `createdAt` is not an indexed key on the tags store, so we fetch all and
-  // sort in memory (orderBy on an unindexed key throws a Dexie SchemaError).
-  const savedTags = useLiveQuery(
-    async () => {
-      const all = await db.tags.toArray()
-      return all.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
-    },
-    [],
-  ) || []
-  // Suggested (built-in) tags the user has dismissed. Persisted so they stay
-  // hidden across sessions, since there is no DB record to delete for them.
-  const [hiddenSuggested, setHiddenSuggested] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return []
-    try { return JSON.parse(localStorage.getItem('hiddenSuggestedTags') || '[]') }
-    catch { return [] }
-  })
-  const tagOptions = React.useMemo(() => {
-    const hidden = new Set(hiddenSuggested.map(t => t.toLowerCase()))
-    const seen = new Set<string>()
-    const list: string[] = []
-    for (const t of SUGGESTED_TAGS) {
-      const key = t.toLowerCase()
-      if (hidden.has(key) || seen.has(key)) continue
-      seen.add(key); list.push(t)
-    }
-    for (const t of savedTags.map(s => s.name)) {
-      const key = t.toLowerCase()
-      if (!seen.has(key)) { seen.add(key); list.push(t) }
-    }
-    return list
-  }, [savedTags, hiddenSuggested])
-
   const date = form.watch('date') || ''
   const time = form.watch('time') || ''
 
-
-  // Tag the user is being asked to confirm deletion for (null = none).
-  const [tagToDelete, setTagToDelete] = useState<string | null>(null)
-
-  const toggleTag = (t: string) => {
-    setTags(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t])
-  }
-
-  // Every tag can be removed: DB tags are deleted from the DB, built-in
-  // suggested tags are hidden via a persisted dismiss list.
-  const isDeletable = (_t: string) => true
-
-  const deleteTag = async (t: string) => {
-    const match = savedTags.find(s => s.name === t)
-    if (match) {
-      try { await db.tags.delete(match.id) }
-      catch (err) { console.error('Error deleting tag:', err) }
-    } else {
-      // A built-in suggested tag: remember it as dismissed so it stays hidden.
-      setHiddenSuggested(prev => {
-        if (prev.some(x => x.toLowerCase() === t.toLowerCase())) return prev
-        const next = [...prev, t]
-        try { localStorage.setItem('hiddenSuggestedTags', JSON.stringify(next)) }
-        catch { /* ignore */ }
-        return next
-      })
-    }
-    // Drop it from the current selection too
-    setTags(prev => prev.filter(x => x !== t))
-    setTagToDelete(null)
-  }
-
-  const createTag = async () => {
-    const name = newTag.trim()
-    if (!name) return
-    // Reuse an existing option (case-insensitive) rather than duplicating it
-    const existing = tagOptions.find(t => t.toLowerCase() === name.toLowerCase())
-    const label = existing ?? name
-    if (!existing) {
-      try {
-        await db.tags.add({
-          id: generateUUID(),
-          name,
-          color: accent.color,
-          createdAt: new Date().toISOString(),
-        } as any)
-      } catch (err) {
-        console.error('Error adding tag:', err)
-      }
-    }
-    setTags(prev => prev.includes(label) ? prev : [...prev, label])
-    setNewTag('')
-  }
 
   const handleReceiptAttach = async () => {
     const { compressImageToBase64 } = await import('@/lib/receipt-utils')
@@ -822,13 +741,15 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         <h2 className="text-[20px] font-bold text-foreground tracking-tight">{isInvestment ? 'Add investment expense' : 'Add transaction'}</h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 pb-32">
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {/* Investment purchases stay in the expense flow and cannot switch type. */}
         {isInvestment ? (
           <div className="mb-6 rounded-[18px] border border-primary/25 bg-primary/10 px-4 py-3">
-            <p className="text-[13px] font-bold text-foreground">Recorded in two places</p>
-            <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
-              This creates one expense in Transactions and one linked holding in Investments. Your account balance changes only once.
+            <p className="flex items-center gap-1 text-[13px] font-bold text-foreground">
+              Recorded in two places
+              <InfoTip title="Recorded in two places">
+                This creates one expense in Transactions and one linked holding in Investments. Your account balance changes only once.
+              </InfoTip>
             </p>
           </div>
         ) : (
@@ -959,10 +880,13 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
               />
             </FieldRow>
             {accounts.find((a) => a.id === form.watch('accountId'))?.type === 'card' && (
-              <p className="-mt-1 mb-2 ml-9 rounded-xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
-                {primary === 'income'
-                  ? 'Money into a card (refund or cashback) lowers what you owe on it.'
-                  : 'Counted as spending today. It adds to your card due; your bank balance changes only when you pay the card bill.'}
+              <p className="-mt-1 mb-2 ml-9 flex items-center gap-1.5 rounded-xl bg-amber-500/10 px-3 py-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-300">
+                {primary === 'income' ? 'Lowers what you owe on this card' : 'Adds to your card due'}
+                <InfoTip title="Card payment" className="text-amber-700 dark:text-amber-300">
+                  {primary === 'income'
+                    ? 'Money into a card (refund or cashback) lowers what you owe on it.'
+                    : 'Counted as spending today. It adds to your card due; your bank balance changes only when you pay the card bill.'}
+                </InfoTip>
               </p>
             )}
           </>
@@ -971,95 +895,19 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         {/* Other details */}
         <h3 className="text-[16px] font-bold text-foreground mt-8 mb-4">Other details</h3>
 
-        <div className="flex items-center gap-3 mb-5">
-          <AlignLeft className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
-          <input
-            {...form.register('description')}
-            placeholder={isInvestment ? 'Investment name (for example, Nifty 50 SIP)' : 'Write a note'}
-            className="flex-1 bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-        </div>
-
-        <div className="mb-5">
-          <div className="flex items-center gap-3 mb-3">
-            <Hash className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
+        <div className="mb-5 overflow-hidden rounded-2xl border border-border/60 bg-secondary/30 px-4">
+          <div className="flex min-h-12 items-center gap-3">
+            <AlignLeft className="h-5 w-5 flex-shrink-0" style={{ color: accent.color }} />
             <input
-              value={newTag}
-              onChange={(e) => setNewTag(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); createTag() }
-              }}
-              placeholder="Add tags"
-              className="flex-1 bg-transparent text-[13px] font-semibold text-foreground placeholder:text-muted-foreground placeholder:font-normal focus:outline-none"
+              {...form.register('description')}
+              placeholder={isInvestment ? 'Investment name (for example, Nifty 50 SIP)' : 'Write a note'}
+              className="h-12 flex-1 bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
-            {newTag.trim() && (
-              <button
-                type="button"
-                onClick={createTag}
-                className="h-8 px-3 rounded-full text-[13px] font-semibold text-background flex-shrink-0"
-                style={{ backgroundColor: accent.color }}
-              >
-                Add
-              </button>
-            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 pl-8">
-            {tagOptions.map((t) => (
-              <TagChip
-                key={t}
-                label={t}
-                selected={tags.includes(t)}
-                accent={accent}
-                deletable={isDeletable(t)}
-                onToggle={() => toggleTag(t)}
-                onLongPress={() => setTagToDelete(t)}
-              />
-            ))}
+          <div className="border-t border-border/60 py-0.5">
+            <LabelPicker value={tags} onChange={setTags} accent={accent.color} />
           </div>
-          <p className="pl-8 mt-2 text-[11px] text-muted-foreground/70">Type a tag (emojis ok) and press Enter · tap to select · long-press to delete</p>
         </div>
-
-        {/* Delete-tag confirmation */}
-        <AnimatePresence>
-          {tagToDelete && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[10001] flex items-center justify-center p-6"
-            >
-              <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setTagToDelete(null)} />
-              <motion.div
-                initial={{ scale: 0.95, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.95, opacity: 0 }}
-                className="relative w-full max-w-[300px] rounded-3xl bg-card border border-border p-5 shadow-elevated"
-              >
-                <p className="text-[15px] font-semibold text-foreground">Delete tag?</p>
-                <p className="text-[13px] text-muted-foreground mt-1">
-                  Remove <span className="font-semibold text-foreground">{tagToDelete}</span> from your saved tags.
-                </p>
-                <div className="mt-5 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setTagToDelete(null)}
-                    className="text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors px-2"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteTag(tagToDelete)}
-                    className="h-9 px-4 rounded-full bg-destructive text-destructive-foreground text-[13px] font-semibold active:scale-[0.97] transition-transform"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         <button type="button" onClick={handleReceiptAttach} className="flex items-center gap-3 w-full">
           <Paperclip className="w-5 h-5 flex-shrink-0" style={{ color: accent.color }} />
           <span className="flex-1 text-left text-[16px] text-muted-foreground">
@@ -1082,16 +930,18 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
         )}
       </div>
 
-      {/* Floating save FAB */}
-      <button
-        type="button"
-        onClick={submit}
-        className="absolute bottom-6 right-6 w-14 h-14 rounded-full bg-foreground text-background flex items-center justify-center shadow-xl active:scale-95 transition-transform"
-        aria-label="Save transaction"
-      >
-        <Save className="w-6 h-6" />
-      </button>
-
+      {/* Save bar: in normal flow under the form */}
+      <div className="shrink-0 border-t border-border/60 bg-background px-5 py-3">
+        <button
+          type="button"
+          onClick={submit}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-[15px] font-semibold text-background transition-transform active:scale-[0.98]"
+          aria-label="Save transaction"
+        >
+          <Save className="h-5 w-5" />
+          Save transaction
+        </button>
+      </div>
       {/* Calendar date picker */}
       <CalendarDatePicker
         open={dateOpen}
@@ -1418,7 +1268,7 @@ export function CalculatorSheet({
 
             {/* Display */}
             <div className="px-6 pb-3 pt-2 text-right">
-              <div className="text-[44px] leading-none font-bold text-foreground truncate">{display}</div>
+              <FitAmount max={44} min={22} className="leading-none font-bold text-foreground">{display}</FitAmount>
               <div className="mt-1 text-[16px] text-muted-foreground h-5">
                 {preview !== null && !endsWithOperator ? preview : ''}
               </div>
@@ -1578,6 +1428,7 @@ export function CategorySheet({ open, type, value, onClose, onSelect, onUseLendi
 }) {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'select' | 'create'>('select')
+  const [showLendingTip, setShowLendingTip] = useState(false)
   const { expenseItems, incomeItems } = useCategoryItems()
   const categories = (type === 'income' ? incomeItems : expenseItems).filter(c => !isLoanCategory(c.name))
   const filtered = query.trim()
@@ -1602,15 +1453,26 @@ export function CategorySheet({ open, type, value, onClose, onSelect, onUseLendi
       title={mode === 'create' ? `New ${type} category` : 'Select category'}
       onClose={closeSheet}
       headerAction={mode === 'select' ? (
-        <button
-          type="button"
-          onClick={() => setMode('create')}
-          className="flex h-8 items-center gap-1 rounded-full bg-primary/10 px-3 text-[12px] font-semibold text-primary"
-          aria-label="Add new category"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowLendingTip(v => !v)}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-muted-foreground"
+            aria-label="Lent or borrowed money?"
+            aria-expanded={showLendingTip}
+          >
+            <Info className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('create')}
+            className="flex h-8 items-center gap-1 rounded-full bg-primary/10 px-3 text-[12px] font-semibold text-primary"
+            aria-label="Add new category"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Category
+          </button>
+        </div>
       ) : undefined}
     >
       {mode === 'create' ? (
@@ -1631,32 +1493,24 @@ export function CategorySheet({ open, type, value, onClose, onSelect, onUseLendi
               className="flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setMode('create')}
-            className="mb-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-3 text-left text-primary"
-          >
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/12">
-              <Plus className="h-5 w-5" />
-            </span>
-            <span>
-              <span className="block text-[14px] font-bold">Add a new category</span>
-              <span className="block text-[11px] text-muted-foreground">Create it here without losing this transaction.</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { closeSheet(); onUseLending?.() }}
-            className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-secondary/70 p-3 text-left"
-          >
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-pink-500/12 text-pink-500">
-              <Heart className="h-5 w-5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[13.5px] font-bold text-foreground">Lent or borrowed money?</span>
-              <span className="block text-[11px] text-muted-foreground">Use Lending so it tracks who owes what, with interest. It still updates your account.</span>
-            </span>
-          </button>
+          {showLendingTip && (
+            <div className="mb-4 flex items-start gap-3 rounded-2xl bg-secondary/70 p-3">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-pink-500/12 text-pink-500">
+                <Heart className="h-4.5 w-4.5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13.5px] font-bold text-foreground">Lent or borrowed money?</span>
+                <span className="block text-[11px] text-muted-foreground">Use Lending so it tracks who owes what, with interest. It still updates your account.</span>
+                <button
+                  type="button"
+                  onClick={() => { closeSheet(); onUseLending?.() }}
+                  className="mt-1.5 text-[12px] font-semibold text-primary"
+                >
+                  Open Lending
+                </button>
+              </span>
+            </div>
+          )}
           <div className="grid grid-cols-4 gap-2">
             {filtered.map(cat => (
               <button

@@ -209,7 +209,7 @@ export function FAQ({ onNavigateToTab }: FaqProps = {}) {
         </div>
       </header>
 
-      <div className="space-y-6 px-4 pb-10 pt-2">
+      <div className="space-y-6 px-4 pb-2 pt-2">
         {/* ── Search ── */}
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

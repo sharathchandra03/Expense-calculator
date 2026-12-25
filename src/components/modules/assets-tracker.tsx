@@ -16,8 +16,10 @@ import { cn } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
 import { LendingService } from '@/services/LendingService'
+import { useConfirm } from '@/components/ui/use-confirm'
 
 export function AssetsTracker() {
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const [subTab, setSubTab] = useState<'assets' | 'lending'>('assets')
   const [mounted, setMounted] = useState(false)
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null)
@@ -88,6 +90,7 @@ export function AssetsTracker() {
   // Delete a user-added asset (non-system only)
   const handleDeleteAsset = async (asset: Asset) => {
     if (isSystemAsset(asset)) return
+    if (!(await confirm({ title: 'Delete asset?', message: `"${asset.name}" will be removed from your portfolio.` }))) return
     try {
       await db.transaction('rw', [db.assets, db.systemLogs], async () => {
         await db.assets.delete(asset.id)
@@ -174,6 +177,7 @@ export function AssetsTracker() {
 
   // Delete lending entry
   const handleDeleteLend = async (id: string) => {
+    if (!(await confirm({ title: 'Delete this record?', message: 'Every payment on it is reversed and your account balances go back.' }))) return
     try {
       // Same as the Lending screen: reverse every payment so balances stay right.
       await LendingService.removeRecord(id)
@@ -190,6 +194,7 @@ export function AssetsTracker() {
 
   return (
     <div className="flex flex-col space-y-5 pb-6">
+      {confirmDialog}
       <PageHeader title="Assets & Lending" subtitle="Manage your properties, investments, and loan ledger." />
 
       {/* Switch Sub-tabs */}

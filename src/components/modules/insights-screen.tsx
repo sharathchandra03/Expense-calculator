@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -51,7 +53,8 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background pb-8">
       {/* Header */}
-      <header className="hero-gradient relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <button
@@ -135,8 +138,11 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
           )}
         </AnimatePresence>
 
-        <p className="px-2 pt-2 text-center text-[11px] leading-relaxed text-muted-foreground">
-          Insights are calculated on your device from your own data. Transfers between your accounts and money lent or borrowed are not counted as spending.
+        <p className="flex items-center justify-center gap-1 px-2 pt-2 text-center text-[11px] leading-relaxed text-muted-foreground">
+          Calculated on your device
+          <InfoTip title="How insights work">
+            Insights are calculated on your device from your own data. Transfers between your accounts and money lent or borrowed are not counted as spending.
+          </InfoTip>
         </p>
       </div>
     </div>

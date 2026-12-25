@@ -265,3 +265,33 @@ button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, 
 .pf-wave-front { animation: pf-wave-front 4.8s linear infinite; }
 .pf-wave-back { animation: pf-wave-back 7.4s linear infinite; }
 .pf-wave-glow { animation: pf-wave-glow 6.5s ease-in-out infinite; }
+
+/* Hero card rising-dots background */
+@keyframes rox-star-rise {
+  from { transform: translateY(0); }
+  to   { transform: translateY(-400px); }
+}
+.rox-stars {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: transparent;
+  border-radius: 50%;
+  box-shadow: var(--stars);
+  animation: rox-star-rise var(--star-dur, 20s) linear infinite;
+}
+/* Copy one tile below so the loop is seamless */
+.rox-stars::after {
+  content: " ";
+  position: absolute;
+  left: 0;
+  top: 400px;
+  width: inherit;
+  height: inherit;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: var(--stars);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rox-stars { animation: none; }
+}

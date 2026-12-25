@@ -168,7 +168,7 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
   }
 
   return (
-    <div className="flex flex-col space-y-5 pb-8">
+    <div className="flex flex-col space-y-5 pb-2">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-3">

@@ -1,12 +1,13 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence } from 'framer-motion'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
   BellRing, Car, CheckCircle2, CreditCard, Download, GraduationCap, History, Home, Landmark, Pencil,
-  Plus, ReceiptText, RotateCcw, Search, Sparkles, Trash2, TrendingDown, Wallet,
+  Plus, ReceiptText, RotateCcw, Search, Sparkles, Tag, X, Trash2, TrendingDown, Wallet,
 } from 'lucide-react'
 import { db, type DebtKind, type Transaction } from '@/db/schema'
 import { getCategoryConfig } from '@/lib/category-icons'
@@ -18,6 +19,7 @@ import { AccountSelect } from '@/components/ui/account-select'
 import { DatePicker } from '@/components/ui/date-picker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { useConfirm } from '@/components/ui/use-confirm'
 import { useToast } from '@/components/ui/toast-notification'
 import { BottomSheet } from '@/components/modules/ledger/ledger-ui'
 import { compactAmount } from '@/components/modules/ledger/ledger-utils'
@@ -43,6 +45,8 @@ const KINDS: Array<{ value: DebtKind; label: string; icon: React.ElementType }> 
   { value: 'student_loan', label: 'Education', icon: GraduationCap },
   { value: 'other', label: 'Other', icon: Landmark },
 ]
+/** Types offered in the picker. "Other" is replaced by "New type", where people name their own. */
+const PICK_KINDS = KINDS.filter(k => k.value !== 'other')
 const kindIcon = (kind?: DebtKind) => KINDS.find(k => k.value === kind)?.icon ?? Landmark
 
 const fmtDate = (value: string) =>
@@ -58,6 +62,7 @@ export function DebtPlanner() {
   const accounts = useLiveQuery(() => db.accounts.toArray()) ?? []
   const lending = useLiveQuery(() => db.lending.toArray()) ?? []
   const transactions = useLiveQuery(() => db.transactions.toArray()) ?? []
+  const autoPlanIds = new Set((useLiveQuery(() => db.plannedPayments.toArray()) ?? []).filter(p => p.debtId && p.status === 'planned').map(p => p.id))
   const { showToast } = useToast()
 
   const [tab, setTab] = useState<Tab>('debts')
@@ -161,6 +166,7 @@ export function DebtPlanner() {
                   key={debt.id}
                   debt={debt}
                   priority={debt.id === priorityId && active.length > 1}
+                  auto={!!debt.reminderPlanId && autoPlanIds.has(debt.reminderPlanId)}
                   onPay={() => setSheet({ kind: 'repay', id: debt.id })}
                   onHistory={() => setSheet({ kind: 'history', id: debt.id })}
                   onEdit={() => setSheet({ kind: 'form', id: debt.id })}
@@ -309,10 +315,11 @@ function ProgressRing({ value }: { value: number }) {
 }
 
 function DebtCard({
-  debt, priority, onPay, onHistory, onEdit, onDelete,
+  debt, priority, auto, onPay, onHistory, onEdit, onDelete,
 }: {
   debt: PlannerDebt
   priority: boolean
+  auto?: boolean
   onPay: () => void
   onHistory: () => void
   onEdit: () => void
@@ -336,9 +343,12 @@ function DebtCard({
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {priority && <StatusChip tone="good">Pay first</StatusChip>}
             {paid ? <StatusChip tone="good">Paid off</StatusChip> : <StatusChip tone="neutral">{debt.interestRate}% APR{debt.estimated ? ' (est.)' : ''}</StatusChip>}
+            {debt.kindLabel && <StatusChip tone="neutral">{debt.kindLabel}</StatusChip>}
             {card && <StatusChip tone="neutral">From Accounts</StatusChip>}
             {due !== null && <StatusChip tone={due <= 3 ? 'bad' : due <= 7 ? 'warn' : 'neutral'}>{due === 0 ? 'Due today' : `Due in ${due} ${due === 1 ? 'day' : 'days'}`}</StatusChip>}
-            {debt.reminderPlanId && <BellRing className="h-3.5 w-3.5 text-primary" aria-label="Monthly reminder on" />}
+            {auto
+              ? <StatusChip tone="good">Auto-pay on</StatusChip>
+              : debt.reminderPlanId && <BellRing className="h-3.5 w-3.5 text-primary" aria-label="Monthly reminder on" />}
           </div>
         </div>
         <div className="flex flex-shrink-0 items-center">
@@ -374,7 +384,8 @@ function PlanResult({ comparison, debtFree, extra }: { comparison: ReturnType<ty
   const { plan, minimumOnly, interestSaved, monthsSaved } = comparison
   const years = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}y ${months % 12}m` : `${months} months`)
   return (
-    <div className="hero-gradient overflow-hidden rounded-[24px] p-5 text-white">
+    <div className="hero-gradient relative isolate overflow-hidden rounded-[24px] p-5 text-white">
+      <HeroStars />
       {plan.finished ? (
         <>
           <p className="text-[11px] font-semibold text-white/70">You will be debt-free in</p>
@@ -438,6 +449,35 @@ function PlanChart({ comparison }: { comparison: ReturnType<typeof comparePlan> 
   )
 }
 
+const ordinalDay = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]}`
+/** The next calendar date that falls on `day` (clamped to short months). */
+function nextDueDate(day: number): string {
+  const now = new Date()
+  const at = (offset: number) => {
+    const last = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0).getDate()
+    return new Date(now.getFullYear(), now.getMonth() + offset, Math.min(day, last))
+  }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return localDateKey(at(0) >= today ? at(0) : at(1))
+}
+function TypeTile({ icon: Icon, label, on, onClick, onRemove }: { icon: React.ElementType; label: string; on: boolean; onClick: () => void; onRemove?: () => void }) {
+  return (
+    <div className="relative">
+      <button type="button" onClick={onClick} aria-pressed={on}
+        className={cn('flex h-[78px] w-full flex-col items-center justify-center gap-1.5 rounded-2xl border px-1.5 text-[12.5px] font-semibold transition-colors active:scale-[0.97]',
+          on ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-secondary/40 text-muted-foreground')}>
+        <span className={cn('flex h-8 w-8 items-center justify-center rounded-full', on ? 'bg-primary text-primary-foreground' : 'bg-card')}><Icon className="h-4 w-4" /></span>
+        <span className="w-full truncate text-center">{label}</span>
+      </button>
+      {onRemove && (
+        <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground active:scale-90"><X className="h-3 w-3" /></button>
+      )}
+    </div>
+  )
+}
+function FormHeading({ title }: { title: string }) {
+  return <h3 className="mb-2 text-[13px] font-extrabold tracking-tight text-foreground">{title}</h3>
+}
 /* ───────────────────────── Add / edit a debt ───────────────────────── */
 
 function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => void }) {
@@ -446,21 +486,60 @@ function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => v
   const card = debt?.source === 'card'
   const [name, setName] = useState(debt?.name ?? '')
   const [kind, setKind] = useState<DebtKind>(debt?.kind ?? 'personal_loan')
+  // A user-made type is stored as kind 'other' plus its own name.
+  const [kindLabel, setKindLabel] = useState(debt?.kindLabel ?? '')
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const [addingType, setAddingType] = useState(false)
+  const [newType, setNewType] = useState('')
+  const [draftTypes, setDraftTypes] = useState<string[]>([])
+  const allDebts = useLiveQuery(() => db.debts.toArray()) ?? []
+  // Newest first: types typed in this session, then the types of the most recent debts.
+  const customTypes = useMemo(() => {
+    const seen = new Set<string>(); const out: Array<{ name: string; used: boolean }> = []
+    for (const n of [...draftTypes].reverse()) if (!seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push({ name: n, used: false }) }
+    const byNewest = [...allDebts].sort((x, y) => (y.createdAt || '').localeCompare(x.createdAt || ''))
+    for (const d of byNewest) { const n = d.kindLabel?.trim(); if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push({ name: n, used: true }) } }
+    return out
+  }, [allDebts, draftTypes])
+  const typeScroll = React.useRef<HTMLDivElement>(null)
+  const addType = () => {
+    const n = newType.trim().replace(/\s+/g, ' ').slice(0, 20)
+    if (!n) return
+    const builtIn = PICK_KINDS.find(k => k.label.toLowerCase() === n.toLowerCase())
+    if (builtIn) { setKind(builtIn.value); setKindLabel('') }
+    else {
+      const existing = customTypes.find(c => c.name.toLowerCase() === n.toLowerCase())
+      if (!existing) setDraftTypes(prev => [...prev, n])
+      setKind('other'); setKindLabel(existing?.name ?? n)
+    }
+    setNewType(''); setAddingType(false)
+    requestAnimationFrame(() => typeScroll.current?.scrollTo({ top: 0, behavior: 'smooth' }))
+  }
   const [balance, setBalance] = useState(debt ? String(debt.balance) : '')
   const [rate, setRate] = useState(debt ? String(debt.interestRate) : '')
   const [minimum, setMinimum] = useState(debt ? String(debt.minimumPayment) : '')
-  const [dueDay, setDueDay] = useState(debt?.dueDay ? String(debt.dueDay) : '')
+  // The user picks a date; its day of the month becomes the monthly due day.
+  const [payDate, setPayDate] = useState(() => (debt?.dueDay ? nextDueDate(debt.dueDay) : ''))
   const [accountId, setAccountId] = useState(debt?.accountId ?? '')
-  const [reminder, setReminder] = useState(Boolean(debt?.reminderPlanId))
+  type PayPlan = 'off' | 'remind' | 'auto'
+  const existingPlan = useLiveQuery(
+    async () => (debt?.reminderPlanId ? await db.plannedPayments.get(debt.reminderPlanId) : undefined),
+    [debt?.reminderPlanId],
+  )
+  const existingMode: PayPlan = existingPlan && existingPlan.status === 'planned' ? (existingPlan.debtId ? 'auto' : 'remind') : 'off'
+  const [payPlan, setPayPlan] = useState<PayPlan | null>(null)
+  const mode: PayPlan = payPlan ?? existingMode
   const [busy, setBusy] = useState(false)
 
   const bal = parseFloat(balance) || 0
   const rateNum = parseFloat(rate)
   const min = parseFloat(minimum) || 0
-  const due = parseInt(dueDay, 10)
+  const due = payDate ? parseInt(payDate.slice(8, 10), 10) : NaN
   const problem = card ? (!(rateNum >= 0 && rateNum <= 100) ? 'Enter the card interest rate.' : null)
     : !name.trim() ? 'Name this debt.' : !(bal > 0) ? 'Enter the balance you owe.' : !(min > 0) ? 'Enter the minimum monthly payment.'
-    : isNaN(rateNum) || rateNum < 0 || rateNum > 100 ? 'Enter the interest rate (0 if none).' : null
+    : isNaN(rateNum) || rateNum < 0 || rateNum > 100 ? 'Enter the interest rate (0 if none).'
+    : mode !== 'off' && !(due >= 1 && due <= 31) ? 'Pick the monthly payment date.'
+    : mode === 'auto' && !accountId ? 'Choose the account auto-pay should deduct from.' : null
 
   const save = async () => {
     if (problem) { showToast(problem, 'error'); return }
@@ -470,19 +549,24 @@ function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => v
         await DebtPlanService.setCardApr(debt.cardAccountId, rateNum)
       } else if (debt) {
         await db.debts.update(debt.id, {
-          name: name.trim(), kind, balance: bal, interestRate: rateNum, minimumPayment: min,
+          name: name.trim(), kind, kindLabel: kind === 'other' && kindLabel ? kindLabel : undefined, balance: bal, interestRate: rateNum, minimumPayment: min,
           dueDay: isNaN(due) ? undefined : Math.min(31, Math.max(1, due)), accountId: accountId || undefined,
           status: bal > 0 ? 'active' : 'paid',
         })
-        const fresh = (await db.debts.get(debt.id))!
-        if (reminder && !fresh.reminderPlanId) await DebtPlanService.enableReminder(fresh, accounts[0]?.id)
-        if (!reminder && fresh.reminderPlanId) await DebtPlanService.disableReminder(fresh)
+        // Rebuild the monthly plan only when something that affects it changed,
+        // so saving never re-creates (and re-runs) a payment that already happened today.
+        const planChanged = mode !== existingMode || (mode !== 'off' && (min !== debt.minimumPayment || (isNaN(due) ? undefined : due) !== debt.dueDay || (accountId || undefined) !== debt.accountId))
+        if (planChanged) {
+          const fresh = (await db.debts.get(debt.id))!
+          if (fresh.reminderPlanId) await DebtPlanService.disableReminder(fresh)
+          if (mode !== 'off') await DebtPlanService.enableReminder((await db.debts.get(debt.id))!, accounts[0]?.id, mode, payDate || undefined)
+        }
       } else {
         const id = await DebtService.create({
-          name, kind, balance: bal, interestRate: rateNum, minimumPayment: min,
+          name, kind, kindLabel: kind === 'other' ? kindLabel : undefined, balance: bal, interestRate: rateNum, minimumPayment: min,
           dueDay: isNaN(due) ? undefined : Math.min(31, Math.max(1, due)), accountId: accountId || undefined,
         })
-        if (reminder) await DebtPlanService.enableReminder((await db.debts.get(id))!, accounts[0]?.id)
+        if (mode !== 'off') await DebtPlanService.enableReminder((await db.debts.get(id))!, accounts[0]?.id, mode, payDate || undefined)
       }
       showToast('Saved', 'success')
       onClose()
@@ -496,6 +580,7 @@ function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => v
     <BottomSheet title={debt ? (card ? 'Card interest rate' : 'Edit debt') : 'Add a debt'} subtitle={debt?.name ?? 'Loans, cards and anything you owe'} onClose={onClose} tall
       footer={<PrimaryButton onClick={() => void save()} busy={busy} disabled={!!problem}>{debt ? 'Save changes' : 'Add debt'}</PrimaryButton>}>
       <div className="space-y-5 pt-1">
+        {confirmDialog}
         {card ? (
           <>
             <div className="rounded-2xl bg-secondary/60 p-4"><p className="text-[12px] text-muted-foreground">Amount due, from your Accounts</p><Amount value={debt!.balance} size="lg" /></div>
@@ -505,30 +590,83 @@ function DebtFormSheet({ debt, onClose }: { debt?: PlannerDebt; onClose: () => v
           </>
         ) : (
           <>
-            <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Car loan" maxLength={50} className={textInputClass} /></Field>
-            <Field label="Type">
-              <div className="flex flex-wrap gap-2">
-                {KINDS.map(k => (
-                  <button key={k.value} type="button" onClick={() => setKind(k.value)} className={cn('inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold', kind === k.value ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground')}>
-                    <k.icon className="h-3.5 w-3.5" />{k.label}
-                  </button>
-                ))}
+            <section>
+              <FormHeading title="Monthly payment" />
+              <div className="space-y-4 rounded-2xl border border-border bg-secondary/30 p-3.5">
+                <SegmentedControl<PayPlan>
+                  ariaLabel="Monthly payment"
+                  size="sm"
+                  value={mode}
+                  onChange={setPayPlan}
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'remind', label: 'Remind me' },
+                    { value: 'auto', label: 'Auto-pay' },
+                  ]}
+                />
+                <p className="text-[12px] leading-snug text-muted-foreground">
+                  {mode === 'auto'
+                    ? `${min > 0 ? formatCurrency(min) : 'Your monthly amount'} is deducted from ${accounts.find(a => a.id === accountId)?.name ?? 'the account below'} on the ${due >= 1 ? ordinalDay(due) : 'payment date'} of every month, and the balance goes down automatically.`
+                    : mode === 'remind'
+                      ? 'You get a reminder on the payment date. You log the payment yourself.'
+                      : 'Nothing is scheduled. Choose Auto-pay so you never add it by hand.'}
+                </p>
+                <Field label={mode === 'off' ? 'Payment date' : 'First payment'}>
+                  <DatePicker size="lg" value={payDate} onChange={setPayDate} placeholder={mode === 'off' ? 'Optional' : 'Pick a date'} />
+                </Field>
+                <Field label="Paid from">
+                  <AccountSelect size="lg" value={accountId} onChange={setAccountId} placeholder={mode === 'auto' ? 'Choose an account' : 'Optional'} />
+                </Field>
               </div>
-            </Field>
-            {kind === 'credit_card' && <p className="rounded-2xl bg-primary/5 p-3 text-[12.5px] leading-snug text-foreground/80">Tip: add your card under Accounts and its dues appear here automatically. Use this entry only for a card you do not track as an account.</p>}
-            <Field label="Balance you owe"><AmountInput value={balance} onChange={setBalance} placeholder="0" className="h-14 text-[24px] font-bold" /></Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Rate (% a year)"><input value={rate} inputMode="decimal" onChange={e => setRate(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" className={textInputClass} /></Field>
-              <Field label="Due day (1-31)"><input value={dueDay} inputMode="numeric" onChange={e => setDueDay(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="Optional" className={textInputClass} /></Field>
-            </div>
-            <Field label="Minimum payment each month"><AmountInput value={minimum} onChange={setMinimum} placeholder="0" /></Field>
-            <Field label="Usually paid from" hint="Pre-selects this account when you log a payment.">
-              <AccountSelect value={accountId} onChange={setAccountId} placeholder="Optional" />
-            </Field>
-            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border border-border p-3.5">
-              <input type="checkbox" checked={reminder} onChange={e => setReminder(e.target.checked)} className="mt-0.5 h-5 w-5 accent-primary" />
-              <span className="text-[13.5px] leading-snug"><strong>Remind me every month</strong><br /><span className="text-muted-foreground">Adds a reminder to Planned Payments. You still log the payment here so interest and balance stay right.{!dueDay && ' Needs a due day.'}</span></span>
-            </label>
+            </section>
+            <section>
+              <FormHeading title="Debt details" />
+              <div className="space-y-4">
+                <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Car loan" maxLength={50} className={textInputClass} /></Field>
+                <Field label="Type">
+                  {/* Two rows tall always. More types scroll inside, newest first. */}
+                  <div className="relative">
+                    <div ref={typeScroll} className="no-scrollbar grid max-h-[164px] grid-cols-3 content-start gap-2 overflow-y-auto overscroll-contain">
+                      <button type="button" onClick={() => setAddingType(true)}
+                        className="flex h-[78px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/50 text-[12.5px] font-semibold text-primary active:scale-[0.97]">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10"><Plus className="h-4 w-4" /></span>
+                        New type
+                      </button>
+                      {customTypes.map(c => (
+                        <TypeTile key={c.name} icon={Tag} label={c.name} on={kind === 'other' && kindLabel.toLowerCase() === c.name.toLowerCase()}
+                          onClick={() => { setKind('other'); setKindLabel(c.name) }}
+                          onRemove={c.used ? undefined : async () => {
+                            if (!(await confirm({ title: 'Remove this type?', message: `"${c.name}" will be removed from the list.`, confirmLabel: 'Remove' }))) return
+                            setDraftTypes(prev => prev.filter(x => x !== c.name))
+                            if (kindLabel === c.name) { setKind('personal_loan'); setKindLabel('') }
+                          }} />
+                      ))}
+                      {PICK_KINDS.map(k => (
+                        <TypeTile key={k.value} icon={k.icon} label={k.label} on={kind === k.value} onClick={() => { setKind(k.value); setKindLabel('') }} />
+                      ))}
+                    </div>
+                    {customTypes.length + PICK_KINDS.length + 1 > 6 && (
+                      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-6 rounded-b-2xl bg-gradient-to-t from-card/90 to-transparent" />
+                    )}
+                  </div>
+                  {addingType && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <input autoFocus value={newType} onChange={e => setNewType(e.target.value)} maxLength={20} placeholder="e.g. Gold loan, Business"
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addType() } if (e.key === 'Escape') { setAddingType(false); setNewType('') } }}
+                        className={cn(textInputClass, 'h-11 flex-1')} />
+                      <button type="button" onClick={addType} disabled={!newType.trim()} className="h-11 rounded-2xl bg-primary px-4 text-[13px] font-bold text-primary-foreground disabled:opacity-40">Add</button>
+                      <button type="button" onClick={() => { setAddingType(false); setNewType('') }} aria-label="Cancel" className="flex h-11 w-11 items-center justify-center rounded-2xl bg-secondary text-muted-foreground"><X className="h-4 w-4" /></button>
+                    </div>
+                  )}
+                </Field>
+                {kind === 'credit_card' && <p className="rounded-2xl bg-primary/5 p-3 text-[12.5px] leading-snug text-foreground/80">Tip: add your card under Accounts and its dues appear here automatically. Use this entry only for a card you do not track as an account.</p>}
+                <Field label="Balance you owe"><AmountInput value={balance} onChange={setBalance} placeholder="0" className="h-14 bg-secondary/60 border-border text-[24px] font-bold" /></Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Monthly amount"><AmountInput value={minimum} onChange={setMinimum} placeholder="0" className="h-12 bg-secondary/60 border-border text-[15px]" /></Field>
+                  <Field label="Interest (% a year)"><input value={rate} inputMode="decimal" onChange={e => setRate(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" className={textInputClass} /></Field>
+                </div>
+              </div>
+            </section>
           </>
         )}
       </div>

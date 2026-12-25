@@ -85,7 +85,9 @@ export function formatCurrency(amount: number, currency?: string): string {
   const style = getAppConfig().decimalFormat
   // 'comma' = European separators (1.234,56); 'none' = whole units only.
   const locale = style === 'comma' ? 'de-DE' : (CURRENCY_LOCALES[selectedCurrency] || 'en-IN')
-  const digits = style === 'none' ? 0 : 2
+  // Show paise/cents only when the amount really has them: 4500 -> ₹4,500, 4500.5 -> ₹4,500.50
+  const hasFraction = Math.round(Math.abs(amount) * 100) % 100 !== 0
+  const digits = style === 'none' || !hasFraction ? 0 : 2
   const formatted = Math.abs(amount).toLocaleString(locale, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

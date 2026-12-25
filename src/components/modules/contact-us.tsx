@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useMemo } from 'react'
 import { ArrowLeft, BellOff, ChevronRight, Clock, Copy, FileText, HelpCircle, Mail, MessageSquare, Shield, Trash2 } from 'lucide-react'
 import { useAuth } from '@/providers/AuthProvider'
@@ -46,7 +48,8 @@ export function ContactUs({ onNavigateToTab }: { onNavigateToTab?: (tab: string)
 
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
-      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <button onClick={goBack} aria-label="Back" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25">
@@ -65,7 +68,7 @@ export function ContactUs({ onNavigateToTab }: { onNavigateToTab?: (tab: string)
         </div>
       </header>
 
-      <div className="space-y-6 px-4 pb-10 pt-6">
+      <div className="space-y-6 px-4 pb-2 pt-6">
         <section className="space-y-2.5">
           <h2 className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Reach us</h2>
           <button
@@ -77,7 +80,7 @@ export function ContactUs({ onNavigateToTab }: { onNavigateToTab?: (tab: string)
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] font-semibold text-foreground">Message us in the app</span>
-              <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">Report a bug, ask a question or suggest a feature. Add screenshots and we attach diagnostics for you.</span>
+              <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">Report a bug or ask a question</span>
             </span>
             <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
           </button>

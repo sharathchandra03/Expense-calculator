@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Account, PaymentMode, PaymentModeKind, generateUUID, syncAccountToAsset } from '@/db/schema'
@@ -159,7 +161,8 @@ export function AccountManager() {
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Hero ───────────────────────────────────────────────────── */}
-      <header className="hero-gradient relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white shadow-[0_18px_40px_-18px_rgba(79,63,214,0.55)]">
+      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white shadow-[0_18px_40px_-18px_rgba(79,63,214,0.55)]">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-white/12 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-[#b9a8ff]/25 blur-3xl" />
         <div className="relative flex items-start justify-between gap-3">
@@ -246,8 +249,11 @@ export function AccountManager() {
         {hasCards && cardDues > 0 && (
           <div className="flex gap-2.5 rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-amber-500/[0.03] px-3.5 py-3">
             <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-300" />
-            <p className="text-[11.5px] leading-snug text-amber-800 dark:text-amber-200">
-              Card spending already counts as an expense in the month you swiped. Paying the bill is a transfer from your bank to the card, so it isn&apos;t counted again.
+            <p className="flex-1 text-[11.5px] leading-snug text-amber-800 dark:text-amber-200">
+              Card spending is already counted. Paying the bill is not a new expense.
+              <InfoTip title="Card bills" className="ml-1 align-middle text-amber-700 dark:text-amber-300">
+                Card spending already counts as an expense in the month you swiped. Paying the bill is a transfer from your bank to the card, so it isn&apos;t counted again.
+              </InfoTip>
               {showBalance ? ` After paying, you'd have ${formatCurrency(availableBalance - cardDues)} left.` : ''}
             </p>
           </div>
@@ -870,10 +876,13 @@ function TransferSheet({
             ))}
           </div>
         )}
-        <p className="rounded-2xl bg-secondary/60 px-3 py-2.5 text-[11.5px] leading-snug text-muted-foreground">
-          {isBill
-            ? 'Recorded as a transfer: your bank balance goes down and the card due goes down by the same amount. It is not counted as a new expense, because the purchases were already counted when you made them.'
-            : 'Recorded as a transfer between your own accounts. It appears in Transactions but is not counted as income or spending.'}
+        <p className="flex items-center gap-1.5 rounded-2xl bg-secondary/60 px-3 py-2.5 text-[11.5px] leading-snug text-muted-foreground">
+          {isBill ? 'Recorded as a transfer, not an expense' : 'Recorded as a transfer between your accounts'}
+          <InfoTip title="Transfer">
+            {isBill
+              ? 'Recorded as a transfer: your bank balance goes down and the card due goes down by the same amount. It is not counted as a new expense, because the purchases were already counted when you made them.'
+              : 'Recorded as a transfer between your own accounts. It appears in Transactions but is not counted as income or spending.'}
+          </InfoTip>
         </p>
       </div>
       <div className="mt-6 flex justify-end">

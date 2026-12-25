@@ -1,5 +1,6 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
 import React from 'react'
 import { Download, Share2 } from 'lucide-react'
 import type { Account } from '@/db/schema'
@@ -201,7 +202,7 @@ export function ReportsTab({ d }: { d: StatData }) {
       <Card className="p-5">
         <Eyebrow>Download your data</Eyebrow>
         <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-          Choose the dates, what to include and the file type (CSV or Excel). You see a preview before anything downloads.
+          Pick dates and file type (CSV or Excel). You see a preview first.
         </p>
         <div className="mt-4 grid grid-cols-[1fr_auto] gap-2.5">
           <button

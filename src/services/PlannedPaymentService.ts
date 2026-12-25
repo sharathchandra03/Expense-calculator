@@ -1,3 +1,4 @@
+import { DebtService } from '@/services/DebtService'
 import { db, generateUUID, syncAccountToAsset, type PlannedPayment, type Transaction } from '@/db/schema'
 import { formatCurrency } from '@/lib/utils'
 import {
@@ -29,6 +30,8 @@ export interface PlannedPaymentDraft {
   recurrenceRule?: PlannedRecurrenceRule
   tags?: string[]
   autoExecute: boolean
+  /** Loans & Dues auto-pay: each occurrence also pays down this debt. */
+  debtId?: string
 }
 
 export class PlannedPaymentError extends Error {
@@ -133,6 +136,7 @@ export class PlannedPaymentService {
       recurrenceAnchorDate: value.frequency === 'recurring' ? value.date : undefined,
       tags: value.tags,
       autoExecute: value.autoExecute,
+      debtId: value.debtId,
       status: 'planned',
       createdAt: new Date().toISOString(),
     }
@@ -223,18 +227,28 @@ export class PlannedPaymentService {
       throw new PlannedPaymentError('The linked account balance is invalid. Correct the account before logging this payment.')
     }
 
+    // Loans & Dues auto-pay: interest is taken first, the rest reduces the debt,
+    // and never more than what is still owed.
+    const debt = plan.debtId ? await db.debts.get(plan.debtId) : undefined
+    if (plan.debtId && (!debt || debt.balance <= 0)) {
+      throw new PlannedPaymentError('This debt is already paid off or was deleted. Turn off auto-pay for it.')
+    }
+    const split = debt ? DebtService.paymentSplit(debt, plan.amount, transactionDate) : undefined
+    const amount = split ? split.pay : plan.amount
+    if (!(amount > 0)) throw new PlannedPaymentError('Nothing is left to pay on this debt.')
     const transactionId = generateUUID()
     const transaction: Transaction = {
       id: transactionId,
       date: transactionDate,
       time: transactionTime,
       type: plan.type,
-      category: plan.category,
-      accounting: accountingKind({ type: plan.type, category: plan.category }),
+      category: debt ? 'Debt Payment' : plan.category,
+      accounting: debt ? 'debt_principal' : accountingKind({ type: plan.type, category: plan.category }),
       source: 'manual',
-      sourceEntityType: 'planned_payment',
-      sourceEntityId: plan.id,
-      amount: plan.amount,
+      sourceEntityType: debt ? 'debt' : 'planned_payment',
+      sourceEntityId: debt ? debt.id : plan.id,
+      ...(split ? { principalAmount: split.principalPortion, interestAmount: split.interestPortion } : {}),
+      amount,
       accountId: plan.accountId,
       description: plan.description,
       tags: plan.tags,
@@ -245,18 +259,21 @@ export class PlannedPaymentService {
     }
     await db.transactions.add(transaction)
 
-    const delta = plan.type === 'expense' ? -plan.amount : plan.amount
+    const delta = plan.type === 'expense' ? -amount : amount
     const newBalance = account.linkedAccountId ? account.balance : account.balance + delta
     if (!account.linkedAccountId) {
       await db.accounts.update(plan.accountId, { balance: newBalance })
       await syncAccountToAsset(account.name, newBalance)
     }
 
+    if (debt && split) {
+      await DebtService.recordPayment(debt, split, { date: transactionDate, accountId: plan.accountId, transactionId, note: 'Auto-pay' })
+    }
     await db.systemLogs.add({
       id: generateUUID(),
       timestamp: new Date().toISOString(),
       type: 'transaction',
-      description: `Planned ${plan.type} executed: ${plan.description || plan.category} (${formatCurrency(plan.amount)})`,
+      description: `Planned ${plan.type} executed: ${plan.description || plan.category} (${formatCurrency(amount)})`,
       amount: delta,
     })
 
@@ -265,7 +282,7 @@ export class PlannedPaymentService {
         id: generateUUID(),
         type: 'transaction',
         title: `Planned ${plan.type} logged`,
-        message: `${plan.description || plan.category} (${plan.type === 'expense' ? '-' : '+'}${formatCurrency(plan.amount)}) was added to Transactions${account.linkedAccountId ? '; the connected balance stays bank-reported.' : ` and ${account.name} was updated.`}`,
+        message: `${plan.description || plan.category} (${plan.type === 'expense' ? '-' : '+'}${formatCurrency(amount)}) was added to Transactions${account.linkedAccountId ? '; the connected balance stays bank-reported.' : ` and ${account.name} was updated.`}`,
         read: false,
         timestamp: new Date().toISOString(),
       })
@@ -282,7 +299,7 @@ export class PlannedPaymentService {
   static async markDone(id: string, expectedDate: string, now = new Date()): Promise<boolean> {
     return db.transaction(
       'rw',
-      [db.plannedPayments, db.transactions, db.accounts, db.assets, db.systemLogs, db.notifications],
+      [db.plannedPayments, db.transactions, db.accounts, db.assets, db.systemLogs, db.notifications, db.debts, db.lending],
       async () => {
         const plan = await db.plannedPayments.get(id)
         if (!plan || plan.status !== 'planned' || plan.date !== expectedDate) return false
@@ -387,7 +404,7 @@ export class PlannedPaymentService {
       try {
         const result = await db.transaction(
           'rw',
-          [db.plannedPayments, db.transactions, db.accounts, db.assets, db.systemLogs, db.notifications],
+          [db.plannedPayments, db.transactions, db.accounts, db.assets, db.systemLogs, db.notifications, db.debts, db.lending],
           async () => {
             const plan = await db.plannedPayments.get(snapshot.id)
             if (
@@ -422,6 +439,8 @@ export class PlannedPaymentService {
               let historical = 0
 
               while (isPlannedOccurrenceDue(cursor, plan.time, now) && count < MAX_BACKFILL) {
+                // A debt that got paid off mid-catch-up has nothing more to collect.
+                if (plan.debtId && count > 0 && !(await DebtService.isOpen(plan.debtId))) break
                 const occurrence = await this.executeOccurrence(
                   plan,
                   cursor,

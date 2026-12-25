@@ -233,7 +233,7 @@ function CategoryList({ onNavigate }: { onNavigate: (v: View) => void }) {
   const hiddenForTab = tab === 'expense' ? hiddenExpense : hiddenIncome
 
   return (
-    <div className="flex flex-col pb-24">
+    <div className="flex flex-col pb-2">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
@@ -452,7 +452,7 @@ function DefaultCategoryPicker({ type, onBack }: { type: CategoryType; onBack: (
   }
 
   return (
-    <div className="flex flex-col pb-10">
+    <div className="flex flex-col pb-2">
       <div className="flex items-center gap-3 mb-5">
         <button onClick={onBack} className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center hover:bg-secondary/80 transition-colors">
           <ArrowLeft className="w-4.5 h-4.5" />
@@ -559,7 +559,7 @@ function CategoryForm({
   }
 
   return (
-    <div className="flex flex-col pb-28">
+    <div className="flex flex-col pb-16">
       {/* Header */}
       <div className="flex items-center gap-3 mb-5">
         <button onClick={onBack} className="w-9 h-9 rounded-full bg-secondary flex items-center justify-center hover:bg-secondary/80 transition-colors">

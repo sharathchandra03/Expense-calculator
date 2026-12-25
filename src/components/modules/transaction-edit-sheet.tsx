@@ -1,5 +1,7 @@
 'use client'
 
+import { FitAmount } from '@/components/ui/fit-amount'
+import { LabelPicker } from '@/components/ui/label-picker'
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { motion } from 'framer-motion'
@@ -105,6 +107,9 @@ export function TransactionEditSheet({
   const [date, setDate] = useState(tx.date)
   const [time, setTime] = useState(tx.time || '')
   const [description, setDescription] = useState(tx.description || '')
+  const [tags, setTags] = useState<string[]>(tx.tags ?? [])
+  const tagsChanged = JSON.stringify(tags) !== JSON.stringify(tx.tags ?? [])
+  const tagsValue = tags.length ? tags : undefined
   const [dateOpen, setDateOpen] = useState(false)
   const [timeOpen, setTimeOpen] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -144,7 +149,7 @@ export function TransactionEditSheet({
       if (isImported) {
         // Note first (the ledger row may disappear if the new category is not income/expense),
         // then the category, which is stored as a user override and learned for this merchant.
-        await db.transactions.update(tx.id, { description: description.trim() || tx.description })
+        await db.transactions.update(tx.id, { description: description.trim() || tx.description, tags: tagsValue })
         if (tx.importedId && category !== tx.category) {
           const similar = await ImportService.setUserCategory(tx.importedId, category)
           showToast(similar > 0 ? `Updated. ${similar} similar transaction${similar > 1 ? 's' : ''} also changed.` : 'Updated. PennyFlow will remember this category.', 'success')
@@ -155,6 +160,12 @@ export function TransactionEditSheet({
         return
       }
       if (tx.sourceEntityType || tx.plannedPaymentId) {
+        if (tagsChanged) {
+          await db.transactions.update(tx.id, { tags: tagsValue })
+          showToast('Labels saved. Other details are managed by the feature this belongs to.', 'success')
+          onClose()
+          return
+        }
         showToast(tx.sourceEntityType === 'investment'
           ? 'This entry belongs to an investment. Open Investments to change, unlink or delete it so the holding stays in sync.'
           : tx.sourceEntityType === 'debt'
@@ -171,6 +182,7 @@ export function TransactionEditSheet({
           time: time || undefined,
           description: description.trim() || tx.description || 'Transfer',
         })
+        if (tagsChanged) await db.transactions.update(tx.id, { tags: tagsValue })
         showToast('Both transfer legs were updated', 'success')
         onClose()
         return
@@ -187,6 +199,7 @@ export function TransactionEditSheet({
           date: date || tx.date,
           time: time || undefined,
           description: description.trim() || (isTransfer ? tx.description : category),
+          tags: tagsValue,
         })
 
         const financialChange = type !== tx.type || amountNum !== tx.amount || accountId !== tx.accountId
@@ -274,7 +287,7 @@ export function TransactionEditSheet({
             <div className="mt-5">
               <p className="mb-1.5 text-[12px] text-muted-foreground">Amount</p>
               {isImported ? (
-                <p className="flex h-14 items-center whitespace-nowrap text-[24px] font-bold text-foreground">{formatCurrency(tx.amount)}</p>
+                <FitAmount max={24} min={14} className="flex h-14 items-center font-bold text-foreground">{formatCurrency(tx.amount)}</FitAmount>
               ) : (
                 <AmountInput
                   value={amount}
@@ -343,6 +356,9 @@ export function TransactionEditSheet({
                 />
               </Row>
 
+              <div className="py-1">
+                <LabelPicker value={tags} onChange={setTags} accent={accent} />
+              </div>
               {tx.receiptImage && onViewReceipt && (
                 <Row icon={Receipt} label="Receipt" accent={accent}>
                   <button

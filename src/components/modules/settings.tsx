@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { db, getProfile, saveProfile } from '@/db/schema'
@@ -15,7 +17,7 @@ import { useTheme } from '@/providers/ThemeProvider'
 import {
   ArrowLeft, ChevronRight, Check, Crown, Trash2,
   Download, Upload, HardDriveDownload, Paperclip,
-  HelpCircle, MessageSquare, Mail, BellOff, Star, Inbox, Receipt, ArrowLeftRight, Tag, KeyRound,
+  HelpCircle, MessageSquare, Mail, BellOff, Star, Inbox, Receipt, ArrowLeftRight, KeyRound,
   Palette, SlidersHorizontal, Bell, Database, Cloud, ShieldCheck, LifeBuoy, LayoutGrid, AlertTriangle,
 } from 'lucide-react'
 import { ProfileAvatar, useProfileIdentity } from '@/components/ui/fintech'
@@ -232,7 +234,8 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Header ── */}
-      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <button
@@ -275,7 +278,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         )}
       </AnimatePresence>
 
-      <div className="space-y-6 px-4 pb-10 pt-6">
+      <div className="space-y-6 px-4 pb-2 pt-6">
         {/* ─────────────── Appearance ─────────────── */}
         <Section title="Appearance">
           <Card>
@@ -350,7 +353,6 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             <NavRow
               label="Categories & Defaults"
               description="Add, reorder, hide or set default categories"
-              icon={Tag}
               onClick={() => navigate('categories')}
             />
             <NavRow
@@ -391,7 +393,8 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             />
             <ToggleRow
               label="Count investments as spending"
-              description={config.investmentsAsSpending
+              description={config.investmentsAsSpending ? 'On: invested money counts as spending' : 'Off: shown separately as Invested'}
+              info={config.investmentsAsSpending
                 ? 'On: money you invest (SIP, stocks, gold) is added to Total spent on Home, Overview and Transactions. Budgets ignore it. Your Net balance and net worth stay the same.'
                 : 'Off (recommended): money you invest is shown on its own as Invested, not as spending, because it is still yours. It is still taken out of your Net balance.'}
               value={config.investmentsAsSpending}
@@ -708,9 +711,10 @@ function Toggle({ value, onChange, disabled }: { value: boolean; onChange: () =>
   )
 }
 
-function ToggleRow({ label, description, value, onChange, pro, last, disabled }: {
+function ToggleRow({ label, description, info, value, onChange, pro, last, disabled }: {
   label: string
   description?: string
+  info?: React.ReactNode
   value: boolean
   onChange: (v: boolean) => void
   pro?: boolean
@@ -723,6 +727,7 @@ function ToggleRow({ label, description, value, onChange, pro, last, disabled }:
         <div className="flex items-center gap-1.5">
           <p className="text-[15px] font-semibold text-foreground">{label}</p>
           {pro && <ProBadge />}
+          {info && <InfoTip title={label}>{info}</InfoTip>}
         </div>
         {description && <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{description}</p>}
       </div>

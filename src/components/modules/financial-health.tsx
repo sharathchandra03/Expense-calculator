@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { HeroStars } from '@/components/ui/hero-stars'
 import { haptic } from '@/lib/haptics'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -139,7 +141,7 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
   }
 
   return (
-    <div className="-mx-5 -mt-6 min-h-full overflow-x-hidden bg-background pb-10">
+    <div className="-mx-5 -mt-6 min-h-full overflow-x-hidden bg-background pb-2">
       <HealthHero
         health={health}
         scoreColor={scoreColor}
@@ -304,8 +306,11 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
                 className="overflow-hidden"
               >
                 <div className="border-t border-border px-4 pb-4 pt-4">
-                  <p className="text-[12px] leading-relaxed text-muted-foreground">
-                    PennyFlow scores each part of your financial behaviour from 0 to 100, then combines the active signals using the weights below. Missing categories receive no weight, so they do not reduce your score.
+                  <p className="flex items-center gap-1 text-[12px] leading-relaxed text-muted-foreground">
+                    Each signal is scored 0 to 100, then weighted
+                    <InfoTip title="How the score works">
+                      PennyFlow scores each part of your financial behaviour from 0 to 100, then combines the active signals using the weights below. Missing categories receive no weight, so they do not reduce your score.
+                    </InfoTip>
                   </p>
 
                   <div className="mt-4 space-y-3">
@@ -336,7 +341,7 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
                   <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-secondary/60 px-3 py-3">
                     <Shield className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
                     <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      Calculated on this device from your PennyFlow records. The score refreshes automatically when your data changes.
+                      Calculated on this device and refreshed automatically.
                     </p>
                   </div>
                 </div>
@@ -382,7 +387,8 @@ function HealthHero({
   const updatedAt = new Date(health.lastCalculated).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
   return (
-    <header className="hero-gradient relative overflow-hidden rounded-b-[34px] px-5 pb-7 pt-6 text-white shadow-elevated">
+    <header className="hero-gradient isolate relative overflow-hidden rounded-b-[34px] px-5 pb-7 pt-6 text-white shadow-elevated">
+      <HeroStars />
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.14]"
         style={{

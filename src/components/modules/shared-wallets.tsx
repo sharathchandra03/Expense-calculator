@@ -1,5 +1,6 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence } from 'framer-motion'
@@ -72,7 +73,7 @@ export function SharedWallets() {
 
       <div className="mt-5 flex items-start gap-3 rounded-2xl bg-primary/5 p-3.5 text-[12.5px] leading-relaxed text-foreground/80">
         <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-        <p>Wallets are kept on this device. Add each person by name to split costs and settle up. Nobody receives an invite.</p>
+        <p className="flex flex-1 items-center gap-1">Wallets stay on this device<InfoTip title="Shared wallets">Wallets are kept on this device. Add each person by name to split costs and settle up. Nobody receives an invite.</InfoTip></p>
       </div>
 
       <div className="mt-5 space-y-3">

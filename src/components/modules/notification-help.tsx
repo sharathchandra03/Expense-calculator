@@ -1,5 +1,6 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertCircle, ArrowLeft, Bell, CheckCircle2, ChevronRight, Info, MessageSquare, RefreshCw, Send } from 'lucide-react'
@@ -89,7 +90,8 @@ export function NotificationHelp({ onNavigateToTab }: { onNavigateToTab?: (tab: 
 
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
-      <header className="hero-gradient relative overflow-hidden px-5 pb-7 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <button onClick={goBack} aria-label="Back" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25">
@@ -110,7 +112,7 @@ export function NotificationHelp({ onNavigateToTab }: { onNavigateToTab?: (tab: 
         </div>
       </header>
 
-      <div className="space-y-6 px-4 pb-10 pt-6">
+      <div className="space-y-6 px-4 pb-2 pt-6">
         <section className="space-y-2.5">
           <h2 className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">How alerts work</h2>
           <div className="flex gap-3 rounded-[20px] border border-border bg-card p-4 shadow-card">

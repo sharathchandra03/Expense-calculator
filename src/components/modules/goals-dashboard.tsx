@@ -1,5 +1,7 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
+import { FitAmount } from '@/components/ui/fit-amount'
 import React, { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, Goal } from '@/db/schema'
@@ -164,13 +166,14 @@ export function GoalsDashboard() {
       </div>
 
       {/* ===== Overall summary ===== */}
-      <div className="relative rounded-[1.8rem] p-5 overflow-hidden text-white shadow-lg bg-gradient-to-br from-[#7c6bff] via-[#6c5cff] to-[#4f3fe0]">
+      <div className="relative isolate rounded-[1.8rem] p-5 overflow-hidden text-white shadow-lg bg-gradient-to-br from-[#7c6bff] via-[#6c5cff] to-[#4f3fe0]">
+        <HeroStars />
         <div className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-16 -left-10 w-48 h-48 rounded-full bg-black/10 blur-2xl" />
         <div className="relative flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-white/70">Total saved</p>
-            <p className="text-[30px] font-extrabold tracking-tight mt-1 tabular-nums truncate">{formatCurrency(summary.totalSaved)}</p>
+            <FitAmount max={30} min={16} className="mt-1 font-extrabold leading-tight tracking-tight tabular-nums">{formatCurrency(summary.totalSaved)}</FitAmount>
             <p className="text-[12px] text-white/75 mt-1 truncate">of {formatCurrency(summary.totalTarget)} target</p>
           </div>
           <div className="relative w-[84px] h-[84px] flex-shrink-0">

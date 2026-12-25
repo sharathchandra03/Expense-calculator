@@ -441,6 +441,8 @@ export interface DebtRecord {
   id: string;
   name: string;
   kind?: DebtKind; // NEW: type of debt (for icon + grouping)
+  /** Name of a user-made loan type (stored with kind 'other'). */
+  kindLabel?: string;
   balance: number; // current outstanding balance
   originalBalance?: number; // NEW: starting balance (for progress %)
   interestRate: number; // annual %
@@ -555,6 +557,8 @@ export interface PlannedPayment {
   recurrenceAnchorDate?: string;
   tags?: string[]; // labels
   autoExecute?: boolean; // when true (default), auto-logs on/after the due date; otherwise reminder-only
+  /** Set for a Loans & Dues auto-pay: each occurrence is also a payment on this debt. */
+  debtId?: string;
   status: 'planned' | 'completed' | 'cancelled';
   createdAt: string; // ISO timestamp
   completedAt?: string; // ISO timestamp — when converted to a real transaction

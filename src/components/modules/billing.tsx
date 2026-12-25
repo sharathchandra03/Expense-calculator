@@ -1,5 +1,6 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import { useState } from 'react'
 import {
   ArrowUpRight, Check, Clock3, Cloud, Crown, History, Landmark, LockKeyhole,
@@ -209,7 +210,8 @@ export function Billing({ onNavigateToTab }: BillingProps) {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-[26px] bg-gradient-to-br from-[#7c6ffd] via-[#6d5efc] to-[#4c3fd6] p-5 text-white shadow-[0_18px_45px_-24px_rgba(76,63,214,0.8)]">
+      <section className="relative isolate overflow-hidden rounded-[26px] bg-gradient-to-br from-[#7c6ffd] via-[#6d5efc] to-[#4c3fd6] p-5 text-white shadow-[0_18px_45px_-24px_rgba(76,63,214,0.8)]">
+        <HeroStars />
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/70">Current plan</p>

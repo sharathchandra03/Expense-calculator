@@ -1,5 +1,7 @@
 'use client'
 
+import { InfoTip } from '@/components/ui/info-tip'
+import { FitAmount } from '@/components/ui/fit-amount'
 import React, { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Transaction } from '@/db/schema'
@@ -12,7 +14,7 @@ import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { cashFlowTransactions, incomeAmount, isConsumption, isInvestmentBuy, moneyFlow, summarizeCashFlow, type MoneyFlow } from '@/services/LedgerAccountingService'
+import { cashFlowEffect, cashFlowTransactions, incomeAmount, isConsumption, isInvestmentBuy, moneyFlow, summarizeCashFlow, type MoneyFlow } from '@/services/LedgerAccountingService'
 import { getAppConfig } from '@/lib/app-config'
 
 /* ------------------------------------------------------------------ *
@@ -226,6 +228,23 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
     }
   }, [periodTx, investAsSpending])
 
+  /* ---- Labels: spending and income grouped by the labels you put on records ---- */
+  const labelData = React.useMemo(() => {
+    const map = new Map<string, { name: string; spent: number; income: number; count: number }>()
+    for (const t of periodTx) {
+      const e = cashFlowEffect(t)
+      if (!(e.expenses > 0) && !(e.income > 0)) continue
+      for (const raw of t.tags ?? []) {
+        const name = raw.trim(); if (!name) continue
+        const k = name.toLowerCase()
+        const row = map.get(k) ?? { name, spent: 0, income: 0, count: 0 }
+        row.spent += Math.max(0, e.expenses); row.income += e.income; row.count += 1
+        map.set(k, row)
+      }
+    }
+    const list = [...map.values()].sort((a, b) => (b.spent + b.income) - (a.spent + a.income))
+    return { list, max: Math.max(1, ...list.map(l => Math.max(l.spent, l.income))) }
+  }, [periodTx])
   /* ---- Money in / Money out (lending, borrowing, investing, goals) ---- */
   const flow = React.useMemo(() => moneyFlow(periodTx), [periodTx])
   const lending = useLiveQuery(() => db.lending.toArray()) ?? []
@@ -688,6 +707,35 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
         </div>
       </section>
 
+      {/* ===== Labels ===== */}
+      {labelData.list.length > 0 && (
+        <section aria-label="Labels">
+          <SectionHeader title="Labels" />
+          <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
+            {labelData.list.map((l, i) => (
+              <div key={l.name} className={cn('px-4 py-3', i > 0 && 'border-t border-border/60')}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="min-w-0 truncate text-[14px] font-semibold text-foreground">#{l.name}</span>
+                  <span className="flex-shrink-0 text-[11.5px] text-muted-foreground">{l.count} {l.count === 1 ? 'record' : 'records'}</span>
+                </div>
+                {l.spent > 0 && (
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between text-[12px]"><span className="text-muted-foreground">Spent</span><span className="font-bold tabular-nums text-negative">{formatCurrency(l.spent)}</span></div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-negative" style={{ width: `${Math.max(3, (l.spent / labelData.max) * 100)}%` }} /></div>
+                  </div>
+                )}
+                {l.income > 0 && (
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between text-[12px]"><span className="text-muted-foreground">Income</span><span className="font-bold tabular-nums text-positive">{formatCurrency(l.income)}</span></div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-positive" style={{ width: `${Math.max(3, (l.income / labelData.max) * 100)}%` }} /></div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 flex items-center gap-1 px-1 text-[11.5px] text-muted-foreground">Multi-label records count under each label<InfoTip title="Labels">A record with several labels is counted under each one. To see the records, filter Transactions by label.</InfoTip></p>
+        </section>
+      )}
       {/* ===== Payment modes ===== */}
       <div>
         <h2 className="text-[17px] font-semibold tracking-tight text-foreground mb-3">Payment modes</h2>
@@ -724,11 +772,11 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <p className="text-[13px] text-muted-foreground">Per day</p>
-                <p className="text-[20px] font-extrabold text-foreground mt-0.5">{formatCurrency(stats.spendPerDay)}</p>
+                <FitAmount max={20} min={12} className="mt-0.5 font-extrabold leading-tight text-foreground">{formatCurrency(stats.spendPerDay)}</FitAmount>
               </div>
               <div>
                 <p className="text-[13px] text-muted-foreground">Per transaction</p>
-                <p className="text-[20px] font-extrabold text-foreground mt-0.5">{formatCurrency(stats.spendPerTx)}</p>
+                <FitAmount max={20} min={12} className="mt-0.5 font-extrabold leading-tight text-foreground">{formatCurrency(stats.spendPerTx)}</FitAmount>
               </div>
             </div>
           </div>
@@ -739,11 +787,11 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <p className="text-[13px] text-muted-foreground">Per day</p>
-                <p className="text-[20px] font-extrabold text-foreground mt-0.5">{formatCurrency(stats.incomePerDay)}</p>
+                <FitAmount max={20} min={12} className="mt-0.5 font-extrabold leading-tight text-foreground">{formatCurrency(stats.incomePerDay)}</FitAmount>
               </div>
               <div>
                 <p className="text-[13px] text-muted-foreground">Per transaction</p>
-                <p className="text-[20px] font-extrabold text-foreground mt-0.5">{formatCurrency(stats.incomePerTx)}</p>
+                <FitAmount max={20} min={12} className="mt-0.5 font-extrabold leading-tight text-foreground">{formatCurrency(stats.incomePerTx)}</FitAmount>
               </div>
             </div>
           </div>

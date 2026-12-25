@@ -1,5 +1,6 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -11,6 +12,7 @@ import { BackButton } from '@/components/ui/back-button'
 import { Amount } from '@/components/ui/amount'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { useConfirm } from '@/components/ui/use-confirm'
 import { useToast } from '@/components/ui/toast-notification'
 import { useUndo } from '@/components/ui/undo-toast'
 import { TransactionEditSheet } from '@/components/modules/transaction-edit-sheet'
@@ -119,6 +121,16 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
     () => Array.from(new Set(allRows.filter(r => r.tx.category !== TRANSFER).map(r => r.tx.category))).sort((a, b) => a.localeCompare(b)),
     [allRows]
   )
+  // Every label used on a transaction, with how many, most used first.
+  const labels = useMemo(() => {
+    const counts = new Map<string, { name: string; count: number }>()
+    for (const r of allRows) for (const raw of r.tx.tags ?? []) {
+      const name = raw.trim(); if (!name) continue
+      const k = name.toLowerCase()
+      counts.set(k, { name: counts.get(k)?.name ?? name, count: (counts.get(k)?.count ?? 0) + 1 })
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+  }, [allRows])
   const activeKeys = useMemo(() => {
     const s = new Set<string>()
     for (const r of allRows) { const p = periodContaining(r.date, startDay); s.add(`${p.year}-${p.month}`) }
@@ -145,6 +157,16 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
       showToast(error instanceof Error ? error.message : 'Could not delete this transaction', 'error')
     }
   }
+  const { confirm, dialog: confirmDuplicateDialog } = useConfirm()
+  const askDuplicate = async (row: LedgerRow) => {
+    const ok = await confirm({
+      title: 'Duplicate this transaction?',
+      message: `A copy of "${rowTitle(row)}" for ${formatCurrency(row.amount)} will be added today.`,
+      confirmLabel: 'Duplicate',
+      variant: 'warning',
+    })
+    if (ok) void runDuplicate(row)
+  }
   const runDuplicate = async (row: LedgerRow) => {
     try {
       await duplicateRow(row, showUndo)
@@ -159,7 +181,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
     onOpen: row => setEditingTx(row.tx),
     onActions: row => setActionRow(row),
     onSwipeDelete: row => setConfirmDelete(row),
-    onSwipeDuplicate: row => { void runDuplicate(row) },
+    onSwipeDuplicate: row => { void askDuplicate(row) },
   }
 
   const changePeriod = (delta: number) => { tap(8); setPageDir(delta < 0 ? -1 : 1); setPeriod(p => shiftPeriod(p, delta, startDay)) }
@@ -186,7 +208,8 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background pb-6">
       {/* ── Header ─────────────────────────────────────────────── */}
-      <header className="hero-gradient relative overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white">
+        <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
 
         <div className="relative flex items-center justify-between gap-3">
@@ -371,6 +394,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
               {filters.type !== 'all' && <ActiveChip label={filters.type} onRemove={() => setFilters(f => ({ ...f, type: 'all' }))} />}
               {filters.accountId && <ActiveChip label={accountsById.get(filters.accountId)?.name ?? 'Account'} onRemove={() => setFilters(f => ({ ...f, accountId: '' }))} />}
               {filters.category && <ActiveChip label={filters.category} onRemove={() => setFilters(f => ({ ...f, category: '' }))} />}
+              {filters.label && <ActiveChip label={`#${filters.label}`} onRemove={() => setFilters(f => ({ ...f, label: '' }))} />}
               <button onClick={() => setFilters(EMPTY_FILTERS)} className="flex-shrink-0 px-1 text-[12px] font-bold text-primary">Clear all</button>
             </div>
           </motion.div>
@@ -466,7 +490,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
       {/* ── Sheets & dialogs ───────────────────────────────────── */}
       <AnimatePresence>
         {filterOpen && (
-          <FilterSheet key="filter" filters={filters} categories={categories} accounts={accounts} onApply={setFilters} onClose={() => setFilterOpen(false)} />
+          <FilterSheet key="filter" filters={filters} categories={categories} labels={labels} accounts={accounts} onApply={setFilters} onClose={() => setFilterOpen(false)} />
         )}
         {monthPickerOpen && (
           <MonthPickerSheet key="month" period={period} startDay={startDay} activeKeys={activeKeys} onPick={(y, m) => setPeriod(makePeriod(y, m, startDay))} onClose={() => setMonthPickerOpen(false)} />
@@ -477,7 +501,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
             row={actionRow}
             onClose={() => setActionRow(null)}
             onEdit={() => setEditingTx(actionRow.tx)}
-            onDuplicate={() => { void runDuplicate(actionRow) }}
+            onDuplicate={() => { void askDuplicate(actionRow) }}
             onDelete={() => setConfirmDelete(actionRow)}
           />
         )}
@@ -514,6 +538,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
         onConfirm={() => { const r = confirmDelete; setConfirmDelete(null); if (r) void runDelete(r) }}
         onCancel={() => setConfirmDelete(null)}
       />
+      {confirmDuplicateDialog}
     </div>
   )
 }

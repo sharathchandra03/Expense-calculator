@@ -185,8 +185,10 @@ export class DebtPlanService {
   }
 
   /** Create (once) a monthly reminder in Planned Payments. It never moves money by itself. */
-  static async enableReminder(debt: DebtRecord, fallbackAccountId?: string): Promise<string> {
+  static async enableReminder(debt: DebtRecord, fallbackAccountId?: string, mode: 'remind' | 'auto' = 'remind', startDate?: string): Promise<string> {
     if (debt.reminderPlanId && await db.plannedPayments.get(debt.reminderPlanId)) return debt.reminderPlanId
+    const auto = mode === 'auto'
+    if (auto && !debt.accountId) throw new DebtPlanError('Choose the account to pay from so auto-pay knows where to deduct.')
     const accountId = debt.accountId || fallbackAccountId
     if (!accountId) throw new DebtPlanError('Add an account to this debt first so the reminder has somewhere to point.')
     if (!debt.dueDay) throw new DebtPlanError('Set the due day first.')
@@ -201,14 +203,16 @@ export class DebtPlanService {
       amount: debt.minimumPayment,
       category: 'Debt Payment',
       accountId,
-      date: localDateKey(date),
-      description: `${debt.name} payment due`,
+      // A date the user picked wins; otherwise the next occurrence of the due day.
+      date: startDate && startDate >= localDateKey() ? startDate : localDateKey(date),
+      description: auto ? `${debt.name} auto-pay` : `${debt.name} payment due`,
       frequency: 'recurring',
       recurrenceRule: 'monthly',
       tags: ['debt'],
-      // A reminder only: the real payment is logged in the Debt Planner so
-      // the balance, interest split and history stay correct.
-      autoExecute: false,
+      // Reminder: you log the payment yourself. Auto-pay: deducted on the due
+      // day and applied to the debt (interest first), so nothing is typed in.
+      autoExecute: auto,
+      debtId: auto ? debt.id : undefined,
     })
     await db.debts.update(debt.id, { reminderPlanId: id })
     return id

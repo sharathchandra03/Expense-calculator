@@ -1,5 +1,6 @@
 'use client'
 
+import { HeroStars } from '@/components/ui/hero-stars'
 import React from 'react'
 import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/back-button'
@@ -32,7 +33,8 @@ export function ScreenHero({
   onBack?: () => void
 }) {
   return (
-    <header className={cn('hero-gradient relative -mx-5 -mt-6 overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white', className)}>
+    <header className={cn('hero-gradient isolate relative -mx-5 -mt-6 overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white', className)}>
+      <HeroStars />
       <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
       <div className="relative flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">

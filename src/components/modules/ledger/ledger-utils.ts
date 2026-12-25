@@ -206,9 +206,11 @@ export function groupByDay(rows: LedgerRow[]): DayGroup[] {
 /* ---------- filters + search ---------- */
 
 export type TypeFilter = 'all' | 'expense' | 'income' | 'transfer'
-export interface Filters { type: TypeFilter; category: string; accountId: string }
-export const EMPTY_FILTERS: Filters = { type: 'all', category: '', accountId: '' }
-export const activeFilterCount = (f: Filters) => (f.type !== 'all' ? 1 : 0) + (f.category ? 1 : 0) + (f.accountId ? 1 : 0)
+export interface Filters { type: TypeFilter; category: string; accountId: string; label: string }
+export const EMPTY_FILTERS: Filters = { type: 'all', category: '', accountId: '', label: '' }
+export const activeFilterCount = (f: Filters) => (f.type !== 'all' ? 1 : 0) + (f.category ? 1 : 0) + (f.accountId ? 1 : 0) + (f.label ? 1 : 0)
+/** True when the record carries this label (case-insensitive). */
+export const hasLabel = (tags: string[] | undefined, label: string) => !!tags?.some(t => t.trim().toLowerCase() === label.trim().toLowerCase())
 
 export function applyFilters(rows: LedgerRow[], f: Filters) {
   return rows.filter(r => {
@@ -218,6 +220,7 @@ export function applyFilters(rows: LedgerRow[], f: Filters) {
     if (f.type === 'income' && (transfer || r.tx.type !== 'income')) return false
     if (f.category && r.tx.category !== f.category) return false
     if (f.accountId && r.tx.accountId !== f.accountId && r.to?.accountId !== f.accountId) return false
+    if (f.label && !hasLabel(r.tx.tags, f.label)) return false
     return true
   })
 }

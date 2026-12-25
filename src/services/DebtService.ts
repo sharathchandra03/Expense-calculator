@@ -193,14 +193,14 @@ export class DebtService {
 
     await db.transaction(
       'rw',
-      [db.debts, db.lending, db.accounts, db.assets, db.transactions, db.systemLogs, db.notifications],
+      [db.debts, db.lending, db.accounts, db.assets, db.transactions, db.systemLogs, db.notifications, db.plannedPayments],
       async () => {
         const debt = await db.debts.get(debtId)
         if (!debt || debt.balance <= 0) return
 
         const paymentDate = opts.date || localDateKey()
         const split = this.paymentSplit(debt, amount, paymentDate)
-        const { pay, interestPortion, principalPortion, newBalance } = split
+        const { pay, interestPortion, principalPortion } = split
 
         const accountId = opts.accountId || debt.accountId
         let transactionId: string | undefined
@@ -226,51 +226,7 @@ export class DebtService {
           transactionId = res.transactionId
         }
 
-        const payment: DebtPayment = {
-          id: generateUUID(),
-          date: paymentDate,
-          amount: pay,
-          principal: principalPortion,
-          interest: interestPortion,
-          accountId,
-          transactionId,
-          note: opts.note,
-        }
-
-        const nowPaid = newBalance <= 0
-        await db.debts.update(debt.id, {
-          balance: newBalance,
-          payments: [...(debt.payments || []), payment],
-          status: nowPaid ? 'paid' : 'active',
-          lastInterestAccruedAt: paymentDate,
-        })
-
-        // Keep a linked Lending 'borrowed' record and its timeline in sync.
-        if (debt.lendingId) {
-          const lending = await db.lending.get(debt.lendingId)
-          if (lending) {
-            const entry: LendingEntry = {
-              id: payment.id,
-              kind: nowPaid ? 'settlement' : 'repayment',
-              date: paymentDate,
-              amount: principalPortion,
-              principalPart: principalPortion,
-              // Interest is tracked on the debt payment itself; the lending row mirrors principal.
-              interestPart: 0,
-              balanceAfter: newBalance,
-              accountId,
-              transactionId,
-              note: opts.note || `Loans & Dues payment on ${debt.name}`,
-              createdAt: new Date().toISOString(),
-            }
-            await db.lending.update(debt.lendingId, {
-              amount: newBalance,
-              status: nowPaid ? 'paid' : 'active',
-              history: [...(lending.history || []), entry],
-            })
-          }
-        }
-
+        await this.recordPayment(debt, split, { date: paymentDate, accountId, transactionId, note: opts.note })
         if (!accountId) {
           // Counter-only payment still deserves a timeline entry.
           await db.systemLogs.add({
@@ -282,18 +238,82 @@ export class DebtService {
           })
         }
 
-        if (nowPaid) {
-          await db.notifications.add({
-            id: generateUUID(),
-            type: 'system',
-            title: 'Debt cleared! 🎉',
-            message: `You paid off "${debt.name}". One less debt to worry about.`,
-            read: false,
-            timestamp: new Date().toISOString(),
-          })
-        }
       }
     )
+  }
+
+  /**
+   * Write a payment onto a debt record (balance, history, linked Lending entry,
+   * paid-off notice). Money movement is done by the caller. Must run inside a
+   * Dexie transaction covering debts, lending, notifications and plannedPayments.
+   */
+  static async recordPayment(
+    debt: DebtRecord,
+    split: ReturnType<typeof DebtService.paymentSplit>,
+    ctx: { date: string; accountId?: string; transactionId?: string; note?: string; linkedExpense?: boolean }
+  ): Promise<void> {
+    const { pay, interestPortion, principalPortion, newBalance } = split
+    const paymentDate = ctx.date
+    const { accountId, transactionId } = ctx
+    const payment: DebtPayment = {
+      id: generateUUID(),
+      date: paymentDate,
+      amount: pay,
+      principal: principalPortion,
+      interest: interestPortion,
+      accountId,
+      transactionId,
+      note: ctx.note,
+      ...(ctx.linkedExpense ? { linkedExpense: true } : {}),
+    }
+    const nowPaid = newBalance <= 0
+    await db.debts.update(debt.id, {
+      balance: newBalance,
+      payments: [...(debt.payments || []), payment],
+      status: nowPaid ? 'paid' : 'active',
+      lastInterestAccruedAt: paymentDate,
+    })
+    if (debt.lendingId) {
+      const lending = await db.lending.get(debt.lendingId)
+      if (lending) {
+        const entry: LendingEntry = {
+          id: payment.id,
+          kind: nowPaid ? 'settlement' : 'repayment',
+          date: paymentDate,
+          amount: principalPortion,
+          principalPart: principalPortion,
+          interestPart: 0,
+          balanceAfter: newBalance,
+          accountId,
+          transactionId,
+          note: ctx.note || `Loans & Dues payment on ${debt.name}`,
+          createdAt: new Date().toISOString(),
+        }
+        await db.lending.update(debt.lendingId, {
+          amount: newBalance,
+          status: nowPaid ? 'paid' : 'active',
+          history: [...(lending.history || []), entry],
+        })
+      }
+    }
+    if (nowPaid) {
+      // Nothing left to pay: stop any monthly reminder or auto-pay.
+      if (debt.reminderPlanId) await db.plannedPayments.update(debt.reminderPlanId, { status: 'cancelled' })
+      await db.notifications.add({
+        id: generateUUID(),
+        type: 'system',
+        title: 'Debt cleared! 🎉',
+        message: `You paid off "${debt.name}". One less debt to worry about.`,
+        read: false,
+        timestamp: new Date().toISOString(),
+      })
+    }
+  }
+
+  /** True while the debt exists and still has a balance. */
+  static async isOpen(debtId: string): Promise<boolean> {
+    const debt = await db.debts.get(debtId)
+    return !!debt && debt.balance > 0
   }
 
   /** Regular expenses (last 4 months) that can be linked to a debt. */
@@ -311,7 +331,7 @@ export class DebtService {
    * moves again. The whole amount reduces the balance; no interest to enter.
    */
   static async linkExpense(transactionId: string, debtId: string): Promise<void> {
-    await db.transaction('rw', [db.debts, db.lending, db.transactions], async () => {
+    await db.transaction('rw', [db.debts, db.lending, db.transactions, db.notifications, db.plannedPayments], async () => {
       const tx = await db.transactions.get(transactionId)
       const debt = await db.debts.get(debtId)
       if (!tx || tx.type !== 'expense') throw new Error('That expense no longer exists')
@@ -330,28 +350,9 @@ export class DebtService {
         principalAmount: principal,
         interestAmount: round2(amount - principal),
       })
-      const payment: DebtPayment = {
-        id: generateUUID(), date: tx.date, amount, principal, interest: round2(amount - principal),
-        accountId: tx.accountId, transactionId: tx.id, linkedExpense: true, note: tx.description || undefined,
-      }
-      await db.debts.update(debt.id, {
-        balance: newBalance,
-        payments: [...(debt.payments || []), payment],
-        status: newBalance <= 0 ? 'paid' : 'active',
+      await this.recordPayment(debt, { pay: amount, interest: 0, interestPortion: round2(amount - principal), principalPortion: principal, newBalance }, {
+        date: tx.date, accountId: tx.accountId, transactionId: tx.id, note: tx.description || undefined, linkedExpense: true,
       })
-      if (debt.lendingId) {
-        const lending = await db.lending.get(debt.lendingId)
-        if (lending) {
-          const entry: LendingEntry = {
-            id: payment.id, kind: newBalance <= 0 ? 'settlement' : 'repayment', date: tx.date, amount: principal,
-            principalPart: principal, interestPart: 0, balanceAfter: newBalance, accountId: tx.accountId,
-            transactionId: tx.id, note: `Linked expense on ${debt.name}`, createdAt: new Date().toISOString(),
-          }
-          await db.lending.update(debt.lendingId, {
-            amount: newBalance, status: newBalance <= 0 ? 'paid' : 'active', history: [...(lending.history || []), entry],
-          })
-        }
-      }
     })
   }
 
@@ -382,6 +383,7 @@ export class DebtService {
   static async create(input: {
     name: string
     kind?: DebtRecord['kind']
+    kindLabel?: string
     balance: number
     interestRate: number
     minimumPayment: number
@@ -393,6 +395,7 @@ export class DebtService {
       id,
       name: input.name.trim(),
       kind: input.kind || 'other',
+      kindLabel: input.kindLabel?.trim() || undefined,
       balance: input.balance,
       originalBalance: input.balance,
       interestRate: input.interestRate,

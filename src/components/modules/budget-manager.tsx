@@ -599,7 +599,7 @@ export function BudgetManager({ onNavigateToTab }: { onNavigateToTab?: (tab: str
   }
 
   return (
-    <div className="relative flex min-h-[70vh] flex-col pb-24">
+    <div className="relative flex min-h-[70vh] flex-col pb-2">
       <Header
         title="Budgets"
         onBack={goBack}
@@ -922,7 +922,7 @@ function BudgetAnalysis({
       : `${formatCurrency(remaining > 0 ? remaining / Math.max(1, daysLeft) : 0)}/day · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`
 
   return (
-    <div className="flex flex-col pb-24 relative">
+    <div className="flex flex-col pb-2 relative">
       <Header title="Budget Analysis" onBack={onBack} />
 
       {/* Summary gauge card */}
@@ -1214,7 +1214,7 @@ function AddBudgetFlow({
   /* ---------- STEP 2: divide budget ---------- */
   if (step === 2) {
     return (
-      <div className="flex flex-col pb-28">
+      <div className="flex flex-col pb-2">
         <Header title="Add budget" onBack={() => setStep(1)} />
 
         <div className="flex items-start justify-between gap-3">
@@ -1271,7 +1271,7 @@ function AddBudgetFlow({
 
   /* ---------- STEP 1: period + limit + categories ---------- */
   return (
-    <div className="flex flex-col pb-28">
+    <div className="flex flex-col pb-2">
       <Header title="Add budget" onBack={onCancel} />
 
       {/* Monthly / Yearly tabs */}

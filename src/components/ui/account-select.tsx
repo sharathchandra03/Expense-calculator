@@ -21,9 +21,11 @@ interface AccountSelectProps {
   placeholder?: string
   className?: string
   error?: string
+  /** 'lg' matches the 48px text inputs used in forms. */
+  size?: 'md' | 'lg'
 }
 
-export function AccountSelect({ value, onChange, placeholder, className, error }: AccountSelectProps) {
+export function AccountSelect({ value, onChange, placeholder, className, error, size = 'md' }: AccountSelectProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [isAdding, setIsAdding] = useState(false)
   const [newName, setNewName] = useState('')
@@ -89,7 +91,9 @@ export function AccountSelect({ value, onChange, placeholder, className, error }
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          "flex h-11 w-full items-center justify-between rounded-2xl border border-border/70 bg-secondary px-4 py-2 text-sm transition-all",
+          size === 'lg'
+            ? "flex h-12 w-full items-center justify-between rounded-2xl border border-border bg-secondary/60 px-4 text-[15px] transition-all"
+            : "flex h-11 w-full items-center justify-between rounded-2xl border border-border/70 bg-secondary px-4 py-2 text-sm transition-all",
           "focus:outline-none focus:ring-1 focus:ring-ring focus:border-ring/80",
           isOpen && "ring-1 ring-ring border-ring/80",
           error && "border-destructive focus:ring-destructive",
@@ -98,7 +102,7 @@ export function AccountSelect({ value, onChange, placeholder, className, error }
           className
         )}
       >
-        <span className="truncate font-medium text-[13px]">
+        <span className={cn("truncate", size === 'lg' ? "text-[15px]" : "font-medium text-[13px]")}>
           {selectedAccount?.name || placeholder || 'Select Account'}
         </span>
         <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform duration-200 flex-shrink-0 ml-2", isOpen && "rotate-180")} />
@@ -146,7 +150,7 @@ export function AccountSelect({ value, onChange, placeholder, className, error }
                         <p className={cn("text-[14px] font-semibold truncate", isSel ? "text-accent-foreground" : "text-foreground")}>{acc.name}</p>
                         <p className="text-[11px] text-muted-foreground capitalize">{acc.type}</p>
                       </div>
-                      <p className="text-[14px] font-bold text-foreground flex-shrink-0">{formatCurrency(acc.balance)}</p>
+                      <p className="text-[13px] font-bold text-foreground flex-shrink-0 whitespace-nowrap tabular-nums">{formatCurrency(acc.balance)}</p>
                     </button>
                   )
                 })

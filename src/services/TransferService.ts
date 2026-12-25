@@ -16,6 +16,9 @@ export interface CreateTransferInput {
   date?: string
   time?: string
   description?: string
+  tags?: string[]
+  /** Attachment photo, stored on the outgoing leg only so it shows once. */
+  receiptImage?: string
 }
 
 const TABLES = [db.transactions, db.accounts, db.assets, db.systemLogs]
@@ -80,6 +83,8 @@ export class TransferService {
         description,
         isRecurring: false,
         source: 'manual',
+        tags: input.tags?.length ? input.tags : undefined,
+        receiptImage: input.receiptImage || undefined,
       }
       const incoming: Transaction = {
         id: incomeId,
@@ -95,6 +100,7 @@ export class TransferService {
         description,
         isRecurring: false,
         source: 'manual',
+        tags: input.tags?.length ? input.tags : undefined,
       }
 
       await db.transactions.bulkAdd([outgoing, incoming])

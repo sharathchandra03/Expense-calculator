@@ -15,7 +15,7 @@ import { NotificationGenerator } from '@/services/NotificationGenerator'
 import { GoalService } from '@/services/GoalService'
 import { FinancialConnectionService, PENDING_FLAG } from '@/services/FinancialConnectionService'
 import { AnimatePresence, motion } from 'framer-motion'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { ModuleSkeleton } from '@/components/ui/module-skeleton'
@@ -552,39 +552,53 @@ export default function Home() {
         <AnimatePresence>
           {!launchDone && <AppLaunch key="launch" ready={dbReady} onComplete={handleLaunchComplete} />}
         </AnimatePresence>
-        {waitingWorker && !isUpdating && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="absolute bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-foreground px-4 py-2.5 text-background shadow-elevated"
-          >
-            <span className="whitespace-nowrap text-[13px] font-semibold">Update available</span>
-            <button
-              type="button"
-              onClick={() => { setIsUpdating(true); waitingWorker.postMessage({ type: 'SKIP_WAITING' }) }}
-              className="min-h-9 rounded-xl bg-background px-3 text-[13px] font-bold text-foreground"
+        <AnimatePresence>
+          {waitingWorker && !isUpdating && (
+            <motion.div
+              key="update-available"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
+              role="status"
+              aria-live="polite"
+              className="absolute inset-x-3 bottom-24 z-50 flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#4c3fd6] to-[#7c5cff] p-2.5 pl-3.5 text-white shadow-[0_12px_30px_-10px_rgba(76,63,214,0.7)]"
             >
-              Update now
-            </button>
-            <button type="button" aria-label="Dismiss update" onClick={() => setWaitingWorker(null)} className="px-1 text-[13px] opacity-70">Later</button>
-          </div>
-        )}
+              <RefreshCw className="h-5 w-5 flex-shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-bold leading-tight">Update available</p>
+                <p className="text-[11px] text-white/75">Get the latest version of PennyFlow</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setIsUpdating(true); waitingWorker.postMessage({ type: 'SKIP_WAITING' }) }}
+                className="flex-shrink-0 rounded-full bg-white px-3.5 py-2 text-[12px] font-bold text-[#4c3fd6] active:scale-95"
+              >
+                Update
+              </button>
+              <button type="button" aria-label="Dismiss update" onClick={() => setWaitingWorker(null)} className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-white/15">
+                <X className="h-4 w-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {/* App-update toast: shown briefly before the tab reloads into the new version */}
         <AnimatePresence>
           {isUpdating && (
             <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 24, scale: 0.96 }}
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
               transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
-              className="absolute bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-foreground text-background shadow-elevated"
+              className="absolute inset-x-3 bottom-24 z-50 flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#4c3fd6] to-[#7c5cff] p-2.5 pl-3.5 text-white shadow-[0_12px_30px_-10px_rgba(76,63,214,0.7)]"
               role="status"
               aria-live="polite"
             >
-              <RefreshCw className="w-4 h-4 animate-spin" />
-              <span className="text-[13px] font-semibold whitespace-nowrap">
-                Updating to latest version…
-              </span>
+              <RefreshCw className="h-5 w-5 flex-shrink-0 animate-spin" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-bold leading-tight">Updating…</p>
+                <p className="text-[11px] text-white/75">PennyFlow will restart in a moment</p>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

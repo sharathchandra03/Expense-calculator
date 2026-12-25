@@ -1,5 +1,6 @@
 'use client'
 
+import { FitAmount } from '@/components/ui/fit-amount'
 import { haptic } from '@/lib/haptics'
 import React from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -7,6 +8,7 @@ import { db, Transaction } from '@/db/schema'
 import { Card, CardContent } from '@/components/ui/card'
 import { formatCurrency, cn } from '@/lib/utils'
 import { CurrencyIcon, CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import { HeroStars } from '@/components/ui/hero-stars'
 import { GripVertical, Bell, Search, CreditCard, ArrowLeftRight, ArrowUpRight, ArrowDownRight, Sparkles, Target, Calendar, ArrowRight, AlertCircle, ShoppingBag, Plus, Zap, TrendingUp, TrendingDown, Heart, Clock, Check, Settings, Wallet, ChevronRight, ChevronDown } from 'lucide-react'
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion'
 import { HealthScoreService } from '@/services/HealthScoreService'
@@ -21,6 +23,7 @@ import { GoalService } from '@/services/GoalService'
 import { DebtService } from '@/services/DebtService'
 import { plannerDebts } from '@/services/DebtPlanService'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
+import { InfoTip } from '@/components/ui/info-tip'
 import { InsightDeck } from '@/components/ui/insight-deck'
 import { Amount } from '@/components/ui/amount'
 import { QuickActions } from '@/components/modules/quick-actions'
@@ -344,11 +347,14 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
         </header>
 
         {/* Purple hero card — same horizontal margins as report card */}
-        <div className="hero-gradient relative z-20 p-6 rounded-[1.75rem] text-white">
-          <div className="flex h-8 items-center justify-between gap-2 mb-3">
+        <div className="hero-gradient isolate relative z-20 rounded-[1.75rem] p-6 text-white">
+          <HeroStars />
+          <div className="relative flex h-8 items-center justify-between gap-2 mb-3">
             <div className="flex min-w-0 items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-white/75" strokeWidth={2} />
-              <span className="truncate text-[13px] font-medium text-white/75">{balanceView === 'total' ? 'Total balance' : balanceView === 'available' ? 'Available balance' : 'Balance after Spend'}</span>
+              <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/20">
+                <Sparkles className="h-3 w-3 text-white" strokeWidth={2.2} />
+              </span>
+              <span className="truncate text-[13px] font-medium tracking-wide text-white/80">{balanceView === 'total' ? 'Total balance' : balanceView === 'available' ? 'Available balance' : 'Balance after Spend'}</span>
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
             <div className="-translate-x-[7px]"><PeriodDropdown value={heroPeriod} onChange={setHeroPeriod} /></div>
@@ -366,7 +372,8 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           {/* Balance after expenses (income this month − expenses this month) */}
           {(() => {
             const full = formatCurrency(heroBalance ?? heroStats.net)
-            const dot = full.lastIndexOf('.')
+            // Decimal part only exists for real fractions; comma style uses ',' as the decimal mark
+            const dot = /[.,]\d{2}$/.test(full) ? full.length - 3 : -1
             const main = dot > -1 ? full.slice(0, dot) : full
             const dec = dot > -1 ? full.slice(dot) : ''
             return (
@@ -377,7 +384,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
                 transition={{ duration: 0.25 }}
                 className={cn(
                   // -ml offsets the rupee glyph's built-in left bearing so it lines up with the text above
-                  '-ml-[0.05em] whitespace-nowrap text-left leading-none font-bold tracking-tight tabular-nums',
+                  'relative mt-5 -ml-[0.05em] whitespace-nowrap text-left leading-none font-bold tracking-tight tabular-nums drop-shadow-[0_4px_18px_rgba(0,0,0,0.25)]',
                   full.length <= 12 ? 'text-[42px]' : full.length <= 15 ? 'text-[36px]' : full.length <= 18 ? 'text-[30px]' : 'text-[26px]'
                 )}
               >
@@ -388,7 +395,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
           {/* Trend line */}
           {heroBalance !== null ? (
-            <p className="mt-3 text-left text-[12px] font-medium text-white/75">
+            <p className="relative mt-3 inline-flex max-w-full items-center rounded-full bg-white/10 px-3 py-1.5 text-left text-[12px] font-medium text-white/80 ring-1 ring-white/15">
               {balanceView === 'total'
                 ? `Across ${safeAccounts.filter(a => a.type !== 'card').length} accounts, excluding credit cards.`
                 : netWorthBreakdown.cardDues > 0
@@ -396,40 +403,41 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
                   : 'No credit card dues to pay.'}
             </p>
           ) : (
-          <p className={cn("text-left text-[12px] font-medium mt-3", heroStats.net >= 0 ? "text-emerald-300" : "text-rose-300")}>
+          <p className={cn("relative mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-left text-[12px] font-medium ring-1", heroStats.net >= 0 ? "bg-emerald-400/15 text-emerald-200 ring-emerald-300/25" : "bg-rose-400/15 text-rose-200 ring-rose-300/25")}>
+            {heroStats.net >= 0 ? <TrendingUp className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2.4} /> : <TrendingDown className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2.4} />}
             {heroStats.net >= 0 ? '+' : ''}{heroStats.pct}% · {heroStats.net >= 0 ? `You crushed it ${heroLabel}. Keep going!` : `Spending outpaced income ${heroLabel}.`}
           </p>
           )}
-          {/* Income this month */}
-          <div className="mt-4 flex h-11 items-center justify-between gap-3 rounded-full bg-gradient-to-r from-white/[0.16] to-white/[0.06] pl-1.5 pr-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/15 backdrop-blur-md">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-emerald-300/25 ring-1 ring-emerald-200/30">
-                <CurrencyIcon className="h-4 w-4 text-emerald-300" strokeWidth={2.4} />
+          {/* Income tile + Transfer / Add Funds stacked; the stack matches the income tile height */}
+          <div className="relative mt-5 flex h-[70px] items-stretch gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-gradient-to-br from-white/[0.16] to-white/[0.05] px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/15 backdrop-blur-md">
+              <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-emerald-300/25 ring-1 ring-emerald-200/30">
+                <CurrencyIcon className="h-3.5 w-3.5 text-emerald-300" strokeWidth={2.4} />
               </span>
-              <span className="truncate text-[12.5px] font-medium tracking-wide text-white/70">Income</span>
+              <span className="flex min-w-0 flex-1 flex-col leading-none">
+                <span className="text-[9.5px] font-medium uppercase tracking-wider text-white/60">Income</span>
+                <FitAmount max={20} min={12} className="mt-1 font-bold leading-none tabular-nums text-white">{formatCurrency(heroStats.income)}</FitAmount>
+              </span>
             </div>
-            <span className="flex-shrink-0 whitespace-nowrap text-[15px] font-bold tabular-nums text-white">{formatCurrency(heroStats.income)}</span>
+            <div className="flex w-[34%] flex-shrink-0 flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => (onQuickAdd ? onQuickAdd('transfer') : onNavigateToTab('wallet'))}
+                className="flex min-h-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#5b3df5] shadow-[0_6px_16px_-6px_rgba(20,10,80,0.55)] transition-transform active:scale-[0.97]"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2.2} />
+                <span className="whitespace-nowrap">Transfer</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onQuickAdd ? onQuickAdd('income') : onNavigateToTab('wallet'))}
+                className="flex min-h-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.14] text-[12px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] ring-1 ring-white/20 backdrop-blur-md transition-transform active:scale-[0.97]"
+              >
+                <Plus className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2.4} />
+                <span className="whitespace-nowrap">Add Funds</span>
+              </button>
+            </div>
           </div>
-          {/* Add / Transfer — open Quick Add on the matching tab */}
-          <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => (onQuickAdd ? onQuickAdd('transfer') : onNavigateToTab('wallet'))}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-white text-[13px] font-semibold text-[#5b3df5] shadow-[0_6px_16px_-6px_rgba(20,10,80,0.55)] transition-transform active:scale-[0.97]"
-            >
-              <ArrowLeftRight className="h-4 w-4" strokeWidth={2.2} />
-              Transfer
-            </button>
-            <button
-              type="button"
-              onClick={() => (onQuickAdd ? onQuickAdd('income') : onNavigateToTab('wallet'))}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-white/[0.14] text-[13px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] ring-1 ring-white/20 backdrop-blur-md transition-transform active:scale-[0.97]"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.4} />
-              Add Funds
-            </button>
-          </div>
-
         </div>
 
         {/* Credit cards: spending counts now, the bank pays later */}
@@ -445,27 +453,37 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           const dues = totalCardDues(safeAccounts)
           const share = monthActualSpent > 0 ? Math.round((onCards / monthActualSpent) * 100) : 0
           return (
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               onClick={() => onNavigateToTab('wallet')}
-              className="-mt-2 flex w-full items-center gap-3 rounded-[20px] border border-amber-500/25 bg-amber-500/[0.07] px-4 py-3 text-left"
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigateToTab('wallet') } }}
+              className="relative -mt-2 flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-[22px] border border-amber-500/30 bg-gradient-to-br from-amber-500/[0.14] via-amber-500/[0.06] to-transparent px-4 py-3.5 text-left shadow-card transition-transform active:scale-[0.99]"
             >
-              <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[14px] bg-amber-500/15">
-                <CreditCard className="h-[18px] w-[18px] text-amber-600" />
+              <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[15px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-lg shadow-amber-500/30">
+                <CreditCard className="h-[19px] w-[19px] text-white" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-foreground">Card dues</span>
-                  <span className={cn('whitespace-nowrap text-[14px] font-bold tabular-nums', dues > 0 ? 'text-negative' : 'text-foreground')}>{formatCurrency(dues)}</span>
+                <span className="flex items-center gap-1 text-[14px] font-semibold text-foreground">
+                  Card dues
+                  <InfoTip title="Card dues">
+                    Card purchases count as spending in the month you make them. Paying the bill is a transfer from your bank to the card, so it is not counted again.
+                  </InfoTip>
                 </span>
                 <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
                   {onCards > 0
-                    ? `${formatCurrency(onCards)} spent on cards this month (${share}% of spending). It's added to your balance above when you pay the bill.`
-                    : 'Card purchases build up here. When you pay the bill, that payment counts as an expense above.'}
+                    ? `${formatCurrency(onCards)} on cards this month (${share}% of spending)`
+                    : 'No card spending this month'}
+                </span>
+                <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-amber-500/15">
+                  <span className="block h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500" style={{ width: `${Math.min(100, Math.max(onCards > 0 ? 4 : 0, share))}%` }} />
                 </span>
               </span>
+              <span className="flex w-[30%] min-w-[84px] max-w-[132px] flex-shrink-0 items-center justify-end self-center">
+                <FitAmount max={20} min={11} className={cn('w-full text-right font-bold leading-none tabular-nums', dues > 0 ? 'text-negative' : 'text-foreground')}>{formatCurrency(dues)}</FitAmount>
+              </span>
               <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-            </button>
+            </div>
           )
         })()}
 
@@ -993,7 +1011,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
                       <div className="flex items-start justify-between mb-4">
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">Debt Payoff</p>
-                          <h3 className="text-2xl font-bold text-foreground">{formatCurrency(debtSummary.totalBalance)}</h3>
+                          <FitAmount max={24} min={14} className="font-bold leading-tight text-foreground">{formatCurrency(debtSummary.totalBalance)}</FitAmount>
                           <p className="text-xs text-muted-foreground mt-1">
                             {debtSummary.activeCount} active · {debtSummary.avgInterestRate.toFixed(1)}% avg rate
                           </p>

@@ -10,12 +10,14 @@ interface DatePickerProps {
   onChange: (date: string) => void
   className?: string
   placeholder?: string
+  /** 'lg' matches the 48px text inputs used in forms. */
+  size?: 'md' | 'lg'
 }
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-export function DatePicker({ value, onChange, className, placeholder = 'Select date' }: DatePickerProps) {
+export function DatePicker({ value, onChange, className, placeholder = 'Select date', size = 'md' }: DatePickerProps) {
   const [isOpen, setIsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const calendarRef = useRef<HTMLDivElement>(null)
@@ -128,9 +130,11 @@ export function DatePicker({ value, onChange, className, placeholder = 'Select d
         ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full h-9 px-3 rounded-xl bg-secondary border border-border text-xs text-left text-foreground flex items-center gap-2 hover:border-ring/50 transition-colors"
+        className={size === 'lg'
+          ? "w-full h-12 px-4 rounded-2xl bg-secondary/60 border border-border text-[15px] text-left text-foreground flex items-center gap-2.5 hover:border-ring/50 transition-colors"
+          : "w-full h-9 px-3 rounded-xl bg-secondary border border-border text-xs text-left text-foreground flex items-center gap-2 hover:border-ring/50 transition-colors"}
       >
-        <Calendar className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+        <Calendar className={size === 'lg' ? "w-4 h-4 text-muted-foreground flex-shrink-0" : "w-3.5 h-3.5 text-muted-foreground flex-shrink-0"} />
         <span className={value ? 'text-foreground' : 'text-muted-foreground'}>{displayValue}</span>
       </button>
 

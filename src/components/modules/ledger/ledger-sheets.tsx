@@ -14,9 +14,10 @@ import {
 
 /* ------------------------------ Filters ------------------------------ */
 
-export function FilterSheet({ filters, categories, accounts, onApply, onClose }: {
+export function FilterSheet({ filters, categories, labels, accounts, onApply, onClose }: {
   filters: Filters
   categories: string[]
+  labels: Array<{ name: string; count: number }>
   accounts: Account[]
   onApply: (f: Filters) => void
   onClose: () => void
@@ -83,6 +84,19 @@ export function FilterSheet({ filters, categories, accounts, onApply, onClose }:
             ))}
           </div>
         </div>
+        {labels.length > 0 && (
+          <div>
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">Label</p>
+            <div className="flex flex-wrap gap-2">
+              <Chip active={!draft.label} onClick={() => setDraft(d => ({ ...d, label: '' }))}>All labels</Chip>
+              {labels.map(l => (
+                <Chip key={l.name} active={draft.label.toLowerCase() === l.name.toLowerCase()} onClick={() => setDraft(d => ({ ...d, label: d.label.toLowerCase() === l.name.toLowerCase() ? '' : l.name }))}>
+                  #{l.name} · {l.count}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </BottomSheet>
   )
