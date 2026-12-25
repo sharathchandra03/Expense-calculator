@@ -1,13 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw, Cloud } from 'lucide-react'
+import { Smartphone, ChevronRight, X, Check, AlertTriangle, RefreshCw, Cloud, Upload } from 'lucide-react'
 import { useAuth } from '@/providers/AuthProvider'
 import { SyncService } from '@/services/SyncService'
 import { DataExportService, recordBackup } from '@/services/DataExportService'
 
-type Step = 'choose' | 'local-confirm' | 'working' | 'done'
+type Step = 'choose' | 'local-confirm' | 'restore-confirm' | 'working' | 'done'
 
 interface BackupSheetProps {
   isOpen: boolean
@@ -21,6 +21,8 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
   const [step, setStep] = useState<Step>('choose')
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [restoreFile, setRestoreFile] = useState<File | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const reset = () => {
     setStep('choose')
@@ -49,6 +51,32 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
     }
   }
 
+  // ── Restore from a backup file ─────────────────────────────────
+  const handlePickFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setRestoreFile(file)
+    setError(null)
+    setStep('restore-confirm')
+  }
+  const handleRestore = async () => {
+    if (!restoreFile) return
+    setStep('working')
+    setError(null)
+    try {
+      const parsed: unknown = JSON.parse(await restoreFile.text())
+      await DataExportService.restoreFullBackup(parsed)
+      setMessage('Your data was restored. Reloading…')
+      setStep('done')
+      window.setTimeout(() => window.location.reload(), 900)
+    } catch (caught) {
+      setError(caught instanceof SyntaxError
+        ? 'This file is not a valid PennyFlow backup.'
+        : caught instanceof Error ? caught.message : 'Could not restore this backup.')
+      setStep('restore-confirm')
+    }
+  }
   // ── PennyFlow Cloud backup ─────────────────────────────────────
   const handleCloudBackup = async () => {
     setError(null)
@@ -156,8 +184,21 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
                     </div>
                     <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
                   </button>
-                </div>
 
+                  {/* Restore from file */}
+                  <button
+                    onClick={() => fileRef.current?.click()}
+                    className="flex w-full items-center gap-4 rounded-2xl border border-border/60 bg-background px-4 py-4 text-left hover:bg-accent active:scale-[0.99] transition-all"
+                  >
+                    <Upload className="h-6 w-6 flex-shrink-0 text-foreground" strokeWidth={1.7} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[16px] font-semibold text-foreground">Restore from file</p>
+                      <p className="text-[12px] text-muted-foreground">Upload a PennyFlow backup (.json)</p>
+                    </div>
+                    <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
+                  </button>
+                  <input ref={fileRef} type="file" accept=".json,.bk,application/json" className="hidden" onChange={handlePickFile} />
+                </div>
                 {error && (
                   <p className="mt-4 flex items-center gap-2 text-[12px] text-destructive">
                     <AlertTriangle className="h-4 w-4 flex-shrink-0" /> {error}
@@ -198,12 +239,42 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
               </div>
             )}
 
+            {/* ── Step: restore confirm ── */}
+            {step === 'restore-confirm' && (
+              <div className="text-center">
+                <h2 className="text-[20px] font-bold text-foreground">Restore this backup?</h2>
+                <p className="mx-auto mt-3 max-w-[320px] break-words text-[13px] leading-relaxed text-muted-foreground">
+                  {restoreFile?.name}
+                </p>
+                <p className="mx-auto mt-2 max-w-[320px] text-[13px] leading-relaxed text-muted-foreground">
+                  This replaces all the data on this device with the data in the file. Back up first if you want to keep the current data.
+                </p>
+                {error && (
+                  <p className="mt-3 flex items-center justify-center gap-2 text-[12px] text-destructive">
+                    <AlertTriangle className="h-4 w-4 flex-shrink-0" /> {error}
+                  </p>
+                )}
+                <div className="mt-5 h-px w-full bg-border/60" />
+                <button
+                  onClick={handleRestore}
+                  className="mt-4 w-full rounded-xl bg-primary py-3.5 text-[15px] font-bold text-primary-foreground hover:opacity-90 active:scale-[0.99] transition-all"
+                >
+                  Restore data
+                </button>
+                <button
+                  onClick={() => { setStep('choose'); setError(null); setRestoreFile(null) }}
+                  className="mt-2 w-full py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
             {/* ── Step: working ── */}
             {step === 'working' && (
               <div className="flex flex-col items-center py-6 text-center">
                 <RefreshCw className="h-8 w-8 animate-spin text-primary" />
                 <p className="mt-4 text-[14px] font-medium text-foreground">
-                  {user ? 'Backing up…' : 'Opening Google sign-in…'}
+                  {restoreFile ? 'Restoring…' : user ? 'Backing up…' : 'Opening Google sign-in…'}
                 </p>
               </div>
             )}
@@ -214,7 +285,7 @@ export function BackupSheet({ isOpen, onClose, onBackupComplete }: BackupSheetPr
                 <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/15">
                   <Check className="h-7 w-7 text-emerald-500" strokeWidth={2.5} />
                 </div>
-                <h2 className="mt-4 text-[18px] font-bold text-foreground">Backup complete</h2>
+                <h2 className="mt-4 text-[18px] font-bold text-foreground">{restoreFile ? 'Restore complete' : 'Backup complete'}</h2>
                 <p className="mx-auto mt-2 max-w-[320px] text-[13px] leading-relaxed text-muted-foreground">
                   {message}
                 </p>

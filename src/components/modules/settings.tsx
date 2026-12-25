@@ -501,9 +501,15 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
         {/* ─────────────── Backup, Restore & Export ─────────────── */}
         <Section title="Backup, Restore & Export">
           <Card>
+            <ToggleRow
+              label="Auto backup"
+              description={user ? 'Backs up to PennyFlow Cloud every 10 minutes' : 'Sign in to back up automatically every 10 minutes'}
+              value={config.autoBackupEnabled}
+              onChange={(v) => setCfg('autoBackupEnabled', v)}
+            />
             <NavRow label="Backup Data" description="Save a complete backup file to this device" onClick={handleBackup} chevron={false} icon={HardDriveDownload} />
-            <NavRow label="Restore Data" description="Restore from a PennyFlow backup (.bk or .json file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Download} />
-            <NavRow label="Export Transactions" description="Choose a date range, columns and file type" onClick={() => navigate('csvimport')} icon={Upload} />
+            <NavRow label="Restore Data" description="Restore from a PennyFlow backup (.bk or .json file)" onClick={() => restoreRef.current?.click()} chevron={false} icon={Upload} />
+            <NavRow label="Export Transactions" description="Choose a date range, columns and file type" onClick={() => navigate('csvimport')} icon={Download} />
             <NavRow label="Import Transactions" description="Bring in a spreadsheet (.csv or Excel)" onClick={() => navigate('csvimport')} icon={ArrowLeftRight} />
             <NavRow label="Receipts & Attachments" description="View, search and export your receipt photos" onClick={() => navigate('receipts')} icon={Paperclip} last />
           </Card>

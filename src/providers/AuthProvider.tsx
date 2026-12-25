@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { supabase, isSupabaseConfigured, checkSupabaseReachable } from '@/lib/supabase'
 import { LocalDataService, type LocalAccessResult } from '@/services/LocalDataService'
@@ -132,6 +132,16 @@ function DataAccessBlocker({
   )
 }
 
+function AuthLoadingScreen() {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background text-foreground" role="status" aria-label="PennyFlow is loading">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-primary/25 border-t-primary" />
+        <p className="text-sm font-medium text-muted-foreground">Loading PennyFlow…</p>
+      </div>
+    </main>
+  )
+}
 const PUBLIC_PATHS = ['/privacy', '/terms', '/account-deletion', '/offline']
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -149,12 +159,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return ok
   }
 
+  const lastResolvedUserId = useRef<string | null | undefined>(undefined)
   const resolveSession = async (nextSession: Session | null) => {
     const nextUser = nextSession?.user ?? null
+    const nextId = nextUser?.id ?? null
     setSession(nextSession)
+    // Same user (token refresh, tab focus): keep the app mounted. Only a real
+    // identity change re-checks ownership, and then the loading screen shows.
+    if (lastResolvedUserId.current !== nextId) {
+      setUser(nextUser)
+      setAccess(null)
+      setLoading(true)
+    }
+    lastResolvedUserId.current = nextId
+    const result = await LocalDataService.resolveAccess(nextId)
     setUser(nextUser)
-    setAccess(null)
-    const result = await LocalDataService.resolveAccess(nextUser?.id ?? null)
     setAccess(result)
     setLoading(false)
     if (nextSession) cleanOAuthParamsFromUrl()
@@ -279,7 +298,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
-  return <AuthContext.Provider value={value}>{access?.allowed ? children : null}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={value}>
+      {access?.allowed ? children : <AuthLoadingScreen />}
+    </AuthContext.Provider>
+  )
 }
 
 export const useAuth = () => useContext(AuthContext)

@@ -33,6 +33,9 @@ export interface AppConfig {
   // Security
   /** Require fingerprint / face / screen lock before balances are revealed. */
   accountBalanceLock: boolean
+  // Backup
+  /** Back up to PennyFlow Cloud every 10 minutes while signed in. */
+  autoBackupEnabled: boolean
 }
 
 export const STORAGE_KEY = 'pennyflow-app-config'
@@ -56,6 +59,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   dailyReminderTime: '19:00',
   budgetAlertsEnabled: true,
   accountBalanceLock: true,
+  autoBackupEnabled: true,
 }
 
 let cacheRaw: string | null | undefined

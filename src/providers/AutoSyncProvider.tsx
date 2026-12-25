@@ -1,13 +1,15 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/providers/AuthProvider'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { SyncService, SYNCED_PREFERENCE_LS_KEYS } from '@/services/SyncService'
 import { isSupabaseConfigured } from '@/lib/supabase'
 import { db } from '@/db/schema'
+import { getAppConfig } from '@/lib/app-config'
 import { CLOUD_SYNC_TABLES, USER_CONTENT_TABLES } from '@/db/user-data-registry'
 
+const AUTO_BACKUP_INTERVAL_MS = 10 * 60_000  // scheduled backup every 10 minutes
 const DEBOUNCE_MS = 30_000  // 30 seconds after last REAL data change before pushing
 
 /**
@@ -66,6 +68,7 @@ function patchLocalStorageForPrefSync() {
  */
 export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
+  const [restoring, setRestoring] = useState(false)
   const { can, loading: subscriptionLoading } = useSubscription()
   const cloudSyncEnabled = can('cloud_sync')
   const pushTimer = useRef<NodeJS.Timeout | null>(null)
@@ -125,11 +128,20 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
           if (!result.success && result.code !== 'conflict') hasInitialized.current = false
         } else if (!localHasData) {
           // CASE 2: Local is empty → restore from cloud.
+          setRestoring(true)
           const result = await SyncService.pullFromCloud(user.id)
           if (result.success) {
             SyncService.markAccountLinked(user.id)
+            // Every screen read its settings before the restore finished, so
+            // reload once to show the restored data instead of an empty app.
+            if (!result.isEmpty) {
+              window.location.reload()
+              return
+            }
+            setRestoring(false)
             return
           }
+          setRestoring(false)
           hasInitialized.current = false
         }
       } catch {
@@ -149,7 +161,7 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
     const debouncedPush = () => {
       if (pushTimer.current) clearTimeout(pushTimer.current)
       pushTimer.current = setTimeout(async () => {
-        if (isSyncing.current || !user) return
+        if (isSyncing.current || !user || !getAppConfig().autoBackupEnabled) return
         const now = Date.now()
         if (now - lastPushTime.current < MIN_PUSH_INTERVAL) return
         isSyncing.current = true
@@ -208,13 +220,32 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, cloudSyncEnabled])
 
+  // Scheduled backup: every 10 minutes while signed in. SyncService skips the
+  // upload when nothing changed since the last backup.
+  useEffect(() => {
+    if (!isSupabaseConfigured || !user || !cloudSyncEnabled) return
+    const timer = window.setInterval(async () => {
+      if (!getAppConfig().autoBackupEnabled) return
+      if (isSyncing.current || !hasInitialized.current) return
+      isSyncing.current = true
+      lastPushTime.current = Date.now()
+      try {
+        await SyncService.pushToCloud(user.id)
+      } catch {
+        // Retries at the next interval.
+      } finally {
+        isSyncing.current = false
+      }
+    }, AUTO_BACKUP_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [user, cloudSyncEnabled])
   // On app focus: push local changes to cloud (NEVER pull/overwrite)
   // This ensures cloud always has the latest without risking local data
   useEffect(() => {
     if (!isSupabaseConfigured || !user || !cloudSyncEnabled) return
 
     const handleVisibility = async () => {
-      if (document.visibilityState === 'visible' && !isSyncing.current && user) {
+      if (document.visibilityState === 'visible' && !isSyncing.current && user && getAppConfig().autoBackupEnabled) {
         const now = Date.now()
         // Share the same rate-limit ref as the debounced push so they don't both
         // fire when the user comes back to the tab right after changing data.
@@ -235,5 +266,19 @@ export function AutoSyncProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('visibilitychange', handleVisibility)
   }, [user, cloudSyncEnabled])
 
-  return <>{children}</>
+  return (
+    <>
+      {children}
+      {restoring && (
+        <div
+          role="status"
+          aria-label="Restoring your data"
+          className="fixed inset-0 z-[300] flex flex-col items-center justify-center gap-3 bg-background text-foreground"
+        >
+          <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-primary/25 border-t-primary" />
+          <p className="text-sm font-medium text-muted-foreground">Restoring your data…</p>
+        </div>
+      )}
+    </>
+  )
 }
