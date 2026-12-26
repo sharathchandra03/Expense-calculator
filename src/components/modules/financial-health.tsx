@@ -28,6 +28,9 @@ import {
 } from 'lucide-react'
 import { db } from '@/db/schema'
 import { getAppConfig } from '@/lib/app-config'
+import { HealthTrend } from '@/components/modules/health-trend'
+import { loadHealthHistory, recordTodayInStorage, type HealthSnapshot } from '@/lib/health-history'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/back-button'
 import {
@@ -96,6 +99,16 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
   }, [transactions, lending, assets, bills, budgets, goals, investments, accounts, debts])
 
   const prefersReducedMotion = useReducedMotion()
+  // Save one score snapshot per day so the Plus trend has history to show.
+  const dataLoaded = [transactions, lending, assets, bills, budgets, goals, investments, accounts, debts].every(Array.isArray)
+  const [history, setHistory] = useState<HealthSnapshot[]>(() => loadHealthHistory())
+  useEffect(() => {
+    if (!dataLoaded || !health.hasData) return
+    const signals: Record<string, number> = {}
+    for (const metric of health.metrics) if (metric.available) signals[metric.id] = metric.score
+    setHistory(recordTodayInStorage({ date: localDateKey(), score: health.score, signals }))
+  }, [dataLoaded, health])
+  const signalLabels = useMemo(() => Object.fromEntries(health.metrics.map(m => [m.id, m.label])), [health.metrics])
   const [selectedMetricId, setSelectedMetricId] = useState<string | null>(null)
   const [showAllActions, setShowAllActions] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
@@ -162,6 +175,9 @@ export function FinancialHealthDetail({ onNavigateToTab }: FinancialHealthProps)
         }}
         className="space-y-7 px-4 pt-6"
       >
+        <motion.section variants={rise} aria-label="Score trend">
+          <HealthTrend history={history} labels={signalLabels} onUpgrade={() => navigate('billing')} />
+        </motion.section>
         <motion.section variants={rise} aria-labelledby="health-plan-title">
           <SectionHeading
             id="health-plan-title"

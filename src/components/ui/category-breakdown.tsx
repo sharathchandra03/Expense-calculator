@@ -26,6 +26,8 @@ interface CategoryBreakdownProps {
   /** Rows shown before the "show more" expander. */
   collapsedCount?: number
   renderDelta?: (item: BreakdownItem) => React.ReactNode
+  /** When set, the selected category shows a "See entries" action that calls this. */
+  onDrill?: (name: string) => void
   emptyText?: string
   className?: string
 }
@@ -53,6 +55,7 @@ export function CategoryBreakdown({
   variant = 'bar',
   collapsedCount = 5,
   renderDelta,
+  onDrill,
   emptyText = 'Nothing in this period.',
   className,
 }: CategoryBreakdownProps) {
@@ -235,6 +238,15 @@ export function CategoryBreakdown({
                     </span>
                   </span>
                 </button>
+                {isActive && onDrill && (
+                  <button
+                    type="button"
+                    onClick={() => onDrill(row.name)}
+                    className="mb-2 ml-12 rounded-lg bg-primary/10 px-3 py-1.5 text-[12px] font-semibold text-primary"
+                  >
+                    See entries
+                  </button>
+                )}
               </li>
             )
           })}

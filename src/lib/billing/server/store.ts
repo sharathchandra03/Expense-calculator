@@ -9,6 +9,7 @@ import type {
   FeatureKey,
   FeatureUsageRecord,
   PaymentHistoryItem,
+  PaidPlanCode,
   PlanCode,
 } from '../types'
 
@@ -114,6 +115,20 @@ export interface AdminCustomerSummary {
   cancelAtPeriodEnd: boolean
 }
 
+export interface AdminAccessGrant {
+  id: string
+  email: string
+  planCode: PaidPlanCode
+  /** null = no expiry. Days count from the moment the person first signs in. */
+  durationDays: number | null
+  reason: string
+  createdAt: string
+  claimedAt?: string
+  expiresAt?: string
+  revokedAt?: string
+  /** waiting = nobody has signed in with that email yet. */
+  state: 'waiting' | 'active' | 'expired' | 'revoked'
+}
 export interface AdminBillingEvent {
   id: string
   eventType: string
@@ -480,6 +495,75 @@ export class BillingStore {
     })
   }
 
+  /** Turns any waiting email grants for this verified user into access. Never throws. */
+  async claimAccessGrants(userId: string): Promise<number> {
+    const { data, error } = await this.db.rpc('billing_claim_access_grants', { p_user_id: userId })
+    if (error) {
+      console.warn('[billing:claim]', error.message)
+      return 0
+    }
+    return typeof data === 'number' ? data : 0
+  }
+  async createAccessGrant(input: {
+    actorUserId: string
+    email: string
+    planCode: PaidPlanCode
+    durationDays: number | null
+    reason: string
+  }): Promise<{ grantId: string; claimed: boolean }> {
+    const { data, error } = await this.db.rpc('billing_create_access_grant', {
+      p_actor: input.actorUserId,
+      p_email: input.email,
+      p_plan: input.planCode,
+      p_days: input.durationDays,
+      p_reason: input.reason,
+    })
+    if (error) throw new Error(`access grant creation failed: ${error.message}`)
+    const row = (Array.isArray(data) ? data[0] : data) as { grant_id: string; claimed: boolean } | null
+    if (!row) throw new Error('access grant creation returned no row')
+    return { grantId: row.grant_id, claimed: Boolean(row.claimed) }
+  }
+  async revokeAccessGrant(input: { actorUserId: string; grantId: string; reason: string }): Promise<void> {
+    const { error } = await this.db.rpc('billing_revoke_access_grant', {
+      p_actor: input.actorUserId,
+      p_grant_id: input.grantId,
+      p_reason: input.reason,
+    })
+    if (error) throw new Error(`access grant revoke failed: ${error.message}`)
+  }
+  async adminAccessGrants(limit = 100): Promise<AdminAccessGrant[]> {
+    const { data, error } = await this.db
+      .from('billing_access_grants')
+      .select('id, email, plan_code, duration_days, reason, created_at, claimed_at, expires_at, revoked_at')
+      .order('created_at', { ascending: false })
+      .limit(limit)
+    if (error) throw new Error(`access grants list failed: ${error.message}`)
+    const now = Date.now()
+    return (data ?? []).map((row) => {
+      const revokedAt = (row.revoked_at as string | null) ?? undefined
+      const claimedAt = (row.claimed_at as string | null) ?? undefined
+      const expiresAt = (row.expires_at as string | null) ?? undefined
+      const state: AdminAccessGrant['state'] = revokedAt
+        ? 'revoked'
+        : !claimedAt
+          ? 'waiting'
+          : expiresAt && Date.parse(expiresAt) <= now
+            ? 'expired'
+            : 'active'
+      return {
+        id: String(row.id),
+        email: String(row.email),
+        planCode: row.plan_code as PaidPlanCode,
+        durationDays: row.duration_days == null ? null : Number(row.duration_days),
+        reason: String(row.reason),
+        createdAt: String(row.created_at),
+        claimedAt,
+        expiresAt,
+        revokedAt,
+        state,
+      }
+    })
+  }
   async adminEvents(limit = 50): Promise<AdminBillingEvent[]> {
     const { data, error } = await this.db
       .from('billing_webhook_events')
@@ -517,10 +601,16 @@ export class BillingStore {
     }))
   }
 
-  async assignManualPlus(input: {
+  /**
+   * Gives a user a plan without payment. `endsAt: null` means no expiry (used
+   * for the creator and other complimentary accounts). One manual grant exists
+   * per user; assigning again replaces it.
+   */
+  async assignManualPlan(input: {
     actorUserId: string
     userId: string
-    endsAt: string
+    planCode: PaidPlanCode
+    endsAt: string | null
     reason: string
   }): Promise<void> {
     const now = new Date().toISOString()
@@ -528,13 +618,14 @@ export class BillingStore {
       user_id: input.userId,
       provider: 'manual',
       provider_subscription_id: `manual:${input.userId}`,
-      plan_code: 'plus',
+      plan_code: input.planCode,
       billing_period: null,
       status: 'active',
       current_period_starts_at: now,
       current_period_ends_at: input.endsAt,
+      ended_at: null,
       cancel_at_period_end: false,
-      metadata: { reason: input.reason },
+      metadata: { reason: input.reason, complimentary: true },
       updated_at: now,
     }, { onConflict: 'provider,provider_subscription_id' })
     if (error) throw new Error(`manual plan assignment failed: ${error.message}`)
@@ -542,11 +633,11 @@ export class BillingStore {
       actorUserId: input.actorUserId,
       subjectUserId: input.userId,
       action: 'admin_plan_assigned',
-      detail: { planCode: 'plus', endsAt: input.endsAt, reason: input.reason },
+      detail: { planCode: input.planCode, endsAt: input.endsAt, reason: input.reason },
     })
   }
 
-  async removeManualPlus(input: {
+  async removeManualPlan(input: {
     actorUserId: string
     userId: string
     reason: string

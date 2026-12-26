@@ -102,3 +102,21 @@ describe('buildInsights', () => {
     expect(ins.some(i => i.id.startsWith('saving'))).toBe(false)
   })
 })
+
+describe('categoryEntries', () => {
+  it('lists exactly the rows behind a category total, newest first', async () => {
+    const { categoryEntries, categoryRows } = await import('./statistics-engine')
+    const tx = (id: string, date: string, amount: number, category: string, over: Record<string, unknown> = {}) =>
+      ({ id, date, type: 'expense', category, amount, accountId: 'a', description: id, isRecurring: false, ...over }) as never
+    const list = [
+      tx('1', '2026-01-01', 100, 'Food'),
+      tx('2', '2026-01-03', 50, 'Food'),
+      tx('3', '2026-01-02', 70, 'Rent'),
+      tx('4', '2026-01-04', 999, 'Food', { accounting: 'transfer_own', category: 'Food' }),
+    ]
+    const entries = categoryEntries(list, 'expense', 'Food')
+    expect(entries.map(e => e.id)).toEqual(['2', '1'])
+    const row = categoryRows(list, [], 'expense').find(r => r.name === 'Food')!
+    expect(entries.reduce((s, e) => s + Math.abs(e.amount), 0)).toBe(row.value)
+  })
+})

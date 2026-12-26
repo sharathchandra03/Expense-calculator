@@ -77,6 +77,7 @@ const SupportAdmin = dynamic(() => import('@/components/modules/support-admin').
 const MorePage = dynamic(() => import('@/components/modules/more-page').then(m => ({ default: m.MorePage })), { ssr: false, ...LOADING })
 const BackupSheet = dynamic(() => import('@/components/modules/backup-sheet').then(m => ({ default: m.BackupSheet })), { ssr: false, ...LOADING })
 const CustomView = dynamic(() => import('@/components/modules/custom-view').then(m => ({ default: m.CustomView })), { ssr: false, ...LOADING })
+const TransactionRules = dynamic(() => import('@/components/modules/transaction-rules').then(m => ({ default: m.TransactionRules })), { ssr: false, ...LOADING })
 const PlannedPayments = dynamic(() => import('@/components/modules/planned-payments').then(m => ({ default: m.PlannedPayments })), { ssr: false, ...LOADING })
 const ConnectAccounts = dynamic(() => import('@/components/modules/connect-accounts').then(m => ({ default: m.ConnectAccounts })), { ssr: false, ...LOADING })
 const WalletScreen = dynamic(() => import('@/components/modules/wallet-screen').then(m => ({ default: m.WalletScreen })), { ssr: false, ...LOADING })
@@ -463,6 +464,8 @@ export default function Home() {
           return <CustomView key="customview" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'plannedpayments':
           return <PlannedPayments key="plannedpayments" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
+        case 'rules':
+          return <TransactionRules key="rules" onNavigateToTab={(tab) => handleTabChange(tab as TabType)} />
         case 'connect':
           return <ConnectAccounts key="connect" />
         case 'billing':
@@ -536,6 +539,7 @@ export default function Home() {
         <GlobalSearch
           isOpen={isSearchOpen}
           onClose={() => setIsSearchOpen(false)}
+          onNavigate={(tab) => handleTabChange(tab as TabType)}
         />
 
         {/* Backup bottom sheet (full-frame overlay) */}

@@ -115,8 +115,8 @@ export function SyncCard({ compact = false }: { compact?: boolean }) {
       >
         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-4 w-4" /></span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-bold text-foreground">Cloud sync is in Plus</span>
-          <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">Local backup and data export remain free.</span>
+          <span className="block text-[13px] font-bold text-foreground">Cloud backup is turned off for this account</span>
+          <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">Local backup and data export still work. Contact support to turn it back on.</span>
         </span>
       </button>
     )

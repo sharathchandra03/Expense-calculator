@@ -24,6 +24,8 @@ import { CategoryIcon } from '@/components/ui/category-icon'
 import { formatCurrency, cn, getCurrencySymbol } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import { DatePicker } from '@/components/ui/date-picker'
+import { useSubscription } from '@/providers/SubscriptionProvider'
+import { findMatchingRule, limitRules, loadRules } from '@/lib/automation-rules'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
 import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
 import { ArrowDownRight, ArrowUpRight, Heart, Home, Target, Zap, X, ChevronRight, Check, ArrowLeft, Calendar, Clock, Calculator, Utensils, Wallet, AlignLeft, Paperclip, Save, Plus, Pencil, Search, CalendarClock, TrendingUp, Info } from 'lucide-react'
@@ -692,6 +694,24 @@ function TransactionScreen({ primary, setPrimary, form, onSubmit, accounts, onBa
 
   const date = form.watch('date') || ''
   const time = form.watch('time') || ''
+  // Plus rules: suggest a category from the note, but only while none is chosen,
+  // so a category the user picked is never overridden.
+  const { entitlement } = useSubscription()
+  const rulesAccess = entitlement('automation_rules')
+  const rulesEnabled = rulesAccess.enabled
+  const rulesLimit = rulesAccess.limit
+  const noteText = String(form.watch('description') || '')
+  const chosenCategory = String(form.watch('category') || '')
+  const typedAmount = Number(form.watch('amount')) || 0
+  useEffect(() => {
+    if (!rulesEnabled || isInvestment || chosenCategory || (primary !== 'expense' && primary !== 'income')) return
+    const rule = findMatchingRule(limitRules(loadRules(), rulesLimit), { description: noteText, type: primary, amount: typedAmount })
+    if (!rule) return
+    if (!categoryItems.some(item => item.name.toLowerCase() === rule.category.toLowerCase())) return
+    form.setValue('category', rule.category, { shouldValidate: true })
+    if (rule.tags?.length && tags.length === 0) setTags(rule.tags)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rulesEnabled, rulesLimit, isInvestment, chosenCategory, primary, noteText, typedAmount, categoryItems])
 
 
   const handleReceiptAttach = async () => {

@@ -7,6 +7,7 @@ import type { Account } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
 import { Amount } from '@/components/ui/amount'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
+import { CategoryDrillSheet } from './category-drill-sheet'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
 import { CHART_COLORS } from '@/lib/category-icons'
 import { cardOutstanding } from '@/services/AccountBalanceService'
@@ -176,6 +177,7 @@ export function ReportsTab({ d }: { d: StatData }) {
 
   const expenseRows = React.useMemo(() => categoryRows(d.curTx, d.prevTx, 'expense'), [d.curTx, d.prevTx])
   const incomeRows = React.useMemo(() => categoryRows(d.curTx, d.prevTx, 'income'), [d.curTx, d.prevTx])
+  const [drill, setDrill] = React.useState<{ side: 'income' | 'expense'; category: string } | null>(null)
   const months = React.useMemo(
     () => (w.days > 31 ? buildBuckets(d.curTx, w.startYMD, w.endYMD, 'month') : []),
     [d.curTx, w],
@@ -280,14 +282,15 @@ export function ReportsTab({ d }: { d: StatData }) {
       <Card>
         <CardHead title="Expense categories" subtitle="Share of total spending" />
         <div className="px-5 pb-5">
-          <CategoryBreakdown items={expenseRows.map(r => ({ name: r.name, value: r.value }))} type="expense" variant="bar" emptyText="No expenses in this period." />
+          <CategoryBreakdown items={expenseRows.map(r => ({ name: r.name, value: r.value }))} type="expense" variant="bar" emptyText="No expenses in this period." onDrill={(category) => setDrill({ side: 'expense', category })} />
         </div>
       </Card>
 
       <Card>
         <CardHead title="Income categories" subtitle="Share of total income" />
         <div className="px-5 pb-5">
-          <CategoryBreakdown items={incomeRows.map(r => ({ name: r.name, value: r.value }))} type="income" variant="bar" emptyText="No income in this period." />
+          <CategoryBreakdown items={incomeRows.map(r => ({ name: r.name, value: r.value }))} type="income" variant="bar" emptyText="No income in this period." onDrill={(category) => setDrill({ side: 'income', category })} />
+          <CategoryDrillSheet category={drill?.category ?? null} side={drill?.side ?? 'expense'} transactions={d.curTx} accounts={d.accounts} periodLabel={d.periodLabel} onClose={() => setDrill(null)} />
         </div>
       </Card>
     </div>

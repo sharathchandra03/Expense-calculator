@@ -1,16 +1,22 @@
 'use client'
 
 import React, { useState, useCallback } from 'react'
-import { db, generateUUID, syncAccountToAsset, type Account } from '@/db/schema'
+import { db } from '@/db/schema'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { formatCurrency, cn } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Upload, Check, ArrowRight, Download, FileSpreadsheet } from 'lucide-react'
+import { Upload, Check, ArrowRight, Download, FileSpreadsheet, Undo2 } from 'lucide-react'
 import type { CellValue, Workbook } from 'exceljs'
 import { useToast } from '@/components/ui/toast-notification'
 import { Select } from '@/components/ui/select'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { useSubscription } from '@/providers/SubscriptionProvider'
+import { PlanLock } from '@/components/billing/feature-gate'
+import { csvRow } from '@/lib/csv'
+import { findMatchingRule, limitRules, loadRules } from '@/lib/automation-rules'
+import { ImportBatchService, isDuplicateImport, summariseBatches, type ImportBatchSummary } from '@/services/ImportBatchService'
+import { useConfirm } from '@/components/ui/use-confirm'
 
 interface ParsedRow {
   date: string
@@ -18,7 +24,6 @@ interface ParsedRow {
   amount: number
   type: 'expense' | 'income'
   category: string
-  isDuplicate: boolean
 }
 
 function excelCellToString(value: CellValue): string {
@@ -43,6 +48,12 @@ function excelCellToString(value: CellValue): string {
  * Supports common Indian bank formats
  */
 export function CSVImport() {
+  const { can, entitlement } = useSubscription()
+  const rulesAccess = entitlement('automation_rules')
+  const rulesEnabled = rulesAccess.enabled
+  const rulesLimit = rulesAccess.limit
+  const canExcelExport = can('advanced_export')
+  const rules = React.useMemo(() => (rulesEnabled ? limitRules(loadRules(), rulesLimit) : []), [rulesEnabled, rulesLimit])
   const [step, setStep] = useState<'upload' | 'sheet' | 'map' | 'preview' | 'done'>('upload')
   const [rawData, setRawData] = useState<string[][]>([])
   const [headers, setHeaders] = useState<string[]>([])
@@ -51,6 +62,10 @@ export function CSVImport() {
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([])
   const [importCount, setImportCount] = useState(0)
   const [importing, setImporting] = useState(false)
+  const [fileName, setFileName] = useState('')
+  const [targetAccountId, setTargetAccountId] = useState('')
+  const [lastBatchId, setLastBatchId] = useState<string | null>(null)
+  const { confirm, dialog } = useConfirm()
   // Excel-specific state
   const [excelSheets, setExcelSheets] = useState<string[]>([])
   const [excelAllRows, setExcelAllRows] = useState<string[][]>([])
@@ -61,11 +76,21 @@ export function CSVImport() {
   const existingTx = useLiveQuery(() => db.transactions.toArray()) ?? []
   const safeAccounts = Array.isArray(accounts) ? accounts : []
   const safeExisting = Array.isArray(existingTx) ? existingTx : []
+  // Every imported row goes to one account the user picks. Default: first bank account.
+  const effectiveAccountId = safeAccounts.some(a => a.id === targetAccountId)
+    ? targetAccountId
+    : (safeAccounts.find(a => a.type === 'bank') || safeAccounts[0])?.id || ''
+  const rowsWithDuplicates = React.useMemo(
+    () => parsedRows.map(row => ({ ...row, isDuplicate: isDuplicateImport(safeExisting, row, effectiveAccountId) })),
+    [parsedRows, safeExisting, effectiveAccountId],
+  )
+  const batches: ImportBatchSummary[] = useBatches(safeExisting)
 
   // Handle file upload - supports CSV and modern Excel (.xlsx)
   const handleFileUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setFileName(file.name)
 
     const lowerName = file.name.toLowerCase()
     const isExcel = lowerName.endsWith('.xlsx')
@@ -270,7 +295,7 @@ export function CSVImport() {
       const acc = accounts.find(a => a.id === tx.accountId)
       return [tx.date, tx.type, tx.category, tx.description, tx.amount.toString(), acc?.name || '']
     })
-    const csvContent = [headers.join(','), ...rows.map(r => r.map(c => c.includes(',') ? `"${c}"` : c).join(','))].join('\n')
+    const csvContent = [csvRow(headers), ...rows.map(r => csvRow(r))].join('\n')
     const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -284,6 +309,10 @@ export function CSVImport() {
 
   // Export transactions as Excel
   const handleExportExcel = useCallback(async () => {
+    if (!canExcelExport) {
+      showToast('Excel exports are included with Plus. CSV stays free.', 'info')
+      return
+    }
     const allTx = await db.transactions.toArray()
     const accounts = await db.accounts.toArray()
     const ExcelJS = await import('exceljs')
@@ -319,7 +348,7 @@ export function CSVImport() {
     anchor.click()
     anchor.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }, [])
+  }, [canExcelExport, showToast])
 
   // Parse rows with mapping
   const handleParsePreview = useCallback(() => {
@@ -378,6 +407,11 @@ export function CSVImport() {
       } else {
         category = autoDetectCategory(desc)
       }
+      // Plus rules take priority over the built-in keyword guess.
+      if (rulesEnabled) {
+        const rule = findMatchingRule(rules, { description: desc, type, amount })
+        if (rule) category = rule.category
+      }
 
       // Duplicate detection
       const isDuplicate = safeExisting.some(tx =>
@@ -389,67 +423,40 @@ export function CSVImport() {
 
     setParsedRows(rows)
     setStep('preview')
-  }, [rawData, mapping, safeExisting])
+  }, [rawData, mapping, rulesEnabled, rules])
 
-  // Import to DB
+  // Import to DB as one undoable batch
   const handleImport = useCallback(async () => {
     setImporting(true)
-    const toImport = parsedRows.filter(r => !r.isDuplicate)
-    let defaultAccount = safeAccounts.find(a => a.type === 'bank') || safeAccounts[0]
-
+    const toImport = rowsWithDuplicates.filter(r => !r.isDuplicate)
     try {
-      await db.transaction('rw', [db.transactions, db.accounts, db.assets, db.systemLogs], async () => {
-        // Create a default account if none exists
-        if (!defaultAccount) {
-          const newAccId = generateUUID()
-          await db.accounts.add({
-            id: newAccId,
-            name: 'Imported Account',
-            type: 'bank',
-            balance: 0,
-          })
-          defaultAccount = { id: newAccId, name: 'Imported Account', type: 'bank', balance: 0 } as Account
-        }
-
-        for (const row of toImport) {
-          await db.transactions.add({
-            id: generateUUID(),
-            date: row.date,
-            type: row.type,
-            category: row.category,
-            amount: row.amount,
-            accountId: defaultAccount?.id || '',
-            description: row.description,
-            isRecurring: false,
-          })
-        }
-
-        // Update account balance with net change
-        if (defaultAccount) {
-          const netChange = toImport.reduce((sum, r) => sum + (r.type === 'income' ? r.amount : -r.amount), 0)
-          const currentBalance = (await db.accounts.get(defaultAccount.id))?.balance || 0
-          const newBalance = currentBalance + netChange
-          await db.accounts.update(defaultAccount.id, { balance: newBalance })
-          await syncAccountToAsset(defaultAccount.name, newBalance)
-        }
-
-        await db.systemLogs.add({
-          id: generateUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'system',
-          description: `Imported ${toImport.length} transactions from CSV`,
-        })
-      })
-
-      setImportCount(toImport.length)
+      const { batchId, created } = await ImportBatchService.importRows(toImport, effectiveAccountId, fileName || 'File import')
+      setLastBatchId(batchId)
+      setImportCount(created)
       setStep('done')
     } catch (err) {
       console.error('CSV import failed:', err)
+      showToast('The import failed. Nothing was added.', 'error')
     } finally {
       setImporting(false)
     }
-  }, [parsedRows, safeAccounts])
-
+  }, [rowsWithDuplicates, effectiveAccountId, fileName, showToast])
+  const undoBatch = useCallback(async (batch: Pick<ImportBatchSummary, 'id' | 'label' | 'count'>) => {
+    const ok = await confirm({
+      title: 'Undo this import?',
+      message: `This removes the ${batch.count} transaction${batch.count === 1 ? '' : 's'} from ${batch.label} and puts account balances back. Entries linked to other features are kept.`,
+      confirmLabel: 'Undo import',
+      variant: 'warning',
+    })
+    if (!ok) return
+    try {
+      const { removed, kept } = await ImportBatchService.rollback(batch.id)
+      if (batch.id === lastBatchId) { setLastBatchId(null); setImportCount(0) }
+      showToast(`${removed} transaction${removed === 1 ? '' : 's'} removed${kept ? `, ${kept} kept` : ''}.`, 'success')
+    } catch {
+      showToast('Could not undo the import. Nothing was changed.', 'error')
+    }
+  }, [confirm, lastBatchId, showToast])
   const reset = () => {
     setStep('upload')
     setRawData([])
@@ -499,6 +506,22 @@ export function CSVImport() {
               <p className="text-[10px] text-muted-foreground">• Any file with Date, Description, Amount columns</p>
             </div>
 
+            {batches.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-border/30">
+                <p className="text-[10px] font-bold text-muted-foreground uppercase">Recent imports</p>
+                {batches.slice(0, 5).map(batch => (
+                  <div key={batch.id} className="flex items-center gap-3 rounded-xl bg-secondary/30 p-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] font-semibold text-foreground">{batch.label}</p>
+                      <p className="text-[10px] text-muted-foreground">{batch.count} transactions · {batch.at ? new Date(batch.at).toLocaleDateString() : ''}</p>
+                    </div>
+                    <button onClick={() => void undoBatch(batch)} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-3 text-[11px] font-semibold text-foreground">
+                      <Undo2 className="w-3.5 h-3.5" aria-hidden="true" /> Undo
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {/* Export section */}
             <div className="pt-2 border-t border-border/30">
               <p className="text-[10px] font-bold text-muted-foreground uppercase mb-2">Export Your Data</p>
@@ -509,7 +532,7 @@ export function CSVImport() {
                 </button>
                 <button onClick={handleExportExcel} className="flex items-center justify-center gap-2 h-10 rounded-xl bg-secondary hover:bg-secondary/70 transition-colors text-[12px] font-semibold text-foreground">
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  Export Excel
+                  Export Excel <PlanLock feature="advanced_export" />
                 </button>
               </div>
             </div>
@@ -593,12 +616,24 @@ export function CSVImport() {
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-foreground">{parsedRows.length} transactions parsed</p>
               <p className="text-[10px] text-muted-foreground">
-                {parsedRows.filter(r => r.isDuplicate).length} duplicates skipped
+                {rowsWithDuplicates.filter(r => r.isDuplicate).length} already in this account, skipped
               </p>
             </div>
 
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-muted-foreground">Import into</span>
+              <Select
+                value={effectiveAccountId}
+                onChange={(e) => setTargetAccountId(e.target.value)}
+                className="h-9 flex-1 rounded-xl"
+                aria-label="Account to import into"
+              >
+                {safeAccounts.length === 0 && <option value="">New account (Imported Account)</option>}
+                {safeAccounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+            </div>
             <div className="max-h-64 overflow-y-auto space-y-1.5 rounded-xl border border-border/30 p-2">
-              {parsedRows.slice(0, 20).map((row, i) => (
+              {rowsWithDuplicates.slice(0, 20).map((row, i) => (
                 <div key={i} className={cn(
                   "flex items-center justify-between p-2 rounded-lg text-[10px]",
                   row.isDuplicate ? "bg-destructive/5 opacity-50 line-through" : "bg-secondary/30"
@@ -618,7 +653,7 @@ export function CSVImport() {
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => setStep('map')} className="flex-1">Back</Button>
               <Button onClick={handleImport} disabled={importing} className="flex-1">
-                {importing ? 'Importing...' : `Import ${parsedRows.filter(r => !r.isDuplicate).length} Records`}
+                {importing ? 'Importing...' : `Import ${rowsWithDuplicates.filter(r => !r.isDuplicate).length} Records`}
               </Button>
             </div>
           </motion.div>
@@ -631,12 +666,25 @@ export function CSVImport() {
             </div>
             <p className="text-lg font-bold text-foreground">Import Complete</p>
             <p className="text-xs text-muted-foreground">{importCount} transactions added to your ledger</p>
-            <button onClick={reset} className="px-4 py-2 rounded-xl bg-secondary text-sm font-semibold text-foreground">Import More</button>
+            <div className="flex gap-2">
+              {lastBatchId && importCount > 0 && (
+                <button onClick={() => { const b = batches.find(x => x.id === lastBatchId); if (b) void undoBatch(b) }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border text-sm font-semibold text-foreground">
+                  <Undo2 className="w-4 h-4" aria-hidden="true" /> Undo import
+                </button>
+              )}
+              <button onClick={reset} className="px-4 py-2 rounded-xl bg-secondary text-sm font-semibold text-foreground">Import More</button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
+      {dialog}
     </div>
   )
+}
+
+/** Import batches present in the ledger, newest first. */
+function useBatches(transactions: Parameters<typeof summariseBatches>[0]): ImportBatchSummary[] {
+  return React.useMemo(() => summariseBatches(transactions), [transactions])
 }
 
 // Auto-categorize based on description keywords

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PLAN_CATALOG } from '@/lib/billing/catalog'
+import { PAID_PLANS, PLAN_CATALOG, PLAN_RANK } from '@/lib/billing/catalog'
 import { getBillingProvider } from '@/lib/billing/providers'
 import { getBillingRequestUser } from '@/lib/billing/server/auth'
 import { requireRazorpayConfig } from '@/lib/billing/server/config'
@@ -10,7 +10,7 @@ import { chooseManagedSubscription } from '@/lib/billing/status'
 export const dynamic = 'force-dynamic'
 
 const Body = z.object({
-  planCode: z.literal('plus'),
+  planCode: z.enum(PAID_PLANS as ['plus', 'pro']),
   billingPeriod: z.enum(['monthly', 'annual']),
 })
 
@@ -30,8 +30,11 @@ export async function POST(req: Request) {
     await store.upsertCustomer(user.id, user.email)
     const existing = await store.subscriptions(user.id)
     const effective = chooseManagedSubscription(existing)
-    if (effective && effective.planCode === 'plus' && ['trialing', 'active', 'past_due', 'paused'].includes(effective.status)) {
-      return billingFail(409, 'already_subscribed', 'Plus is already active on this account.')
+    const planCode = parsed.data.planCode
+    // Moving up (Plus to Pro) is allowed. The same or a lower plan is not.
+    if (effective && PLAN_RANK[effective.planCode] >= PLAN_RANK[planCode]
+      && ['trialing', 'active', 'past_due', 'paused'].includes(effective.status)) {
+      return billingFail(409, 'already_subscribed', `${PLAN_CATALOG[effective.planCode].name} is already active on this account.`)
     }
 
     const recentIncomplete = existing.find((subscription) =>
@@ -45,9 +48,9 @@ export async function POST(req: Request) {
       return billingJson({
         keyId: config.keyId,
         subscriptionId: recentIncomplete.providerSubscriptionId,
-        planCode: 'plus',
+        planCode,
         billingPeriod: parsed.data.billingPeriod,
-        price: PLAN_CATALOG.plus[parsed.data.billingPeriod].india,
+        price: PLAN_CATALOG[planCode][parsed.data.billingPeriod].india,
       })
     }
 
@@ -55,9 +58,9 @@ export async function POST(req: Request) {
     const providerSubscription = await provider.createSubscription({
       userId: user.id,
       email: user.email,
-      planCode: 'plus',
+      planCode,
       billingPeriod: parsed.data.billingPeriod,
-      providerPlanId: config.plans[parsed.data.billingPeriod],
+      providerPlanId: config.plans[planCode][parsed.data.billingPeriod],
       totalCount: parsed.data.billingPeriod === 'monthly' ? 120 : 10,
     })
 
@@ -65,7 +68,7 @@ export async function POST(req: Request) {
       await store.createPendingSubscription({
         userId: user.id,
         providerSubscriptionId: providerSubscription.id,
-        planCode: 'plus',
+        planCode,
         billingPeriod: parsed.data.billingPeriod,
         providerStatus: providerSubscription.status,
         currentPeriodStartsAt: providerSubscription.currentStart,
@@ -81,15 +84,15 @@ export async function POST(req: Request) {
       actorUserId: user.id,
       subjectUserId: user.id,
       action: 'checkout_created',
-      detail: { provider: 'razorpay', planCode: 'plus', billingPeriod: parsed.data.billingPeriod },
+      detail: { provider: 'razorpay', planCode, billingPeriod: parsed.data.billingPeriod },
     })
 
     return billingJson({
       keyId: config.keyId,
       subscriptionId: providerSubscription.id,
-      planCode: 'plus',
+      planCode,
       billingPeriod: parsed.data.billingPeriod,
-      price: PLAN_CATALOG.plus[parsed.data.billingPeriod].india,
+      price: PLAN_CATALOG[planCode][parsed.data.billingPeriod].india,
     }, 201)
   } catch (error) {
     return billingServerError('checkout', error)

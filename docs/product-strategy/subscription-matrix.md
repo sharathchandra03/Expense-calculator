@@ -1,6 +1,6 @@
 # Subscription and entitlement matrix
 
-**Plans at launch:** Free and Plus.  
+**Plans at launch:** Free, Plus (₹49 / ₹399 a year) and Pro (₹99 / ₹799 a year). Details in `pricing-strategy.md`.  
 **Future add-ons:** Family and metered AI are proposals only.  
 **Rollout rule:** Billing enforcement stays off until database migrations, provider test-mode lifecycle, privacy documents and live-feature readiness are verified.
 
@@ -22,7 +22,7 @@ The implementable catalog lives in `src/lib/billing/catalog.ts`. This document e
 | Local backup and restore | Yes | Yes | Device storage | Free | No | Full | Always available |
 | CSV data export | Yes | Yes | Unlimited | Free | No | Full | Always available for portability |
 | Advanced XLSX/report exports | No | Yes | Unlimited | Plus | No | Format/row preview | CSV remains available |
-| Cloud sync / device continuity | Read existing cloud export only | Yes | Fair use | Plus | No | Status and explanation | New cloud writes stop; local data and read/export access remain |
+| Cloud backup / device continuity | Yes | Yes | One snapshot per account, fair use | Free | No | Full | Always available. Only an admin deny can block writes |
 | Live bank/UPI connection | No | Yes | Provider support | Plus | No | Provider list and supported-bank explanation | Existing imported rows remain local; new sync/connection stops; consent can still be revoked |
 | On-demand bank sync | No | Yes | 30 per calendar month proposed | Plus | Possible future extra-sync pack | Usage meter | Sync denied with clear reset date; imported data remains |
 | Daily background bank sync | No | Yes | One normal scheduled refresh/day where provider supports it | Plus | No | Explanation | Stops after grace; consent revocation remains available |
@@ -43,14 +43,25 @@ The implementable catalog lives in `src/lib/billing/catalog.ts`. This document e
 | `basic_analytics` | Boolean | Yes | Yes | Client presentation |
 | `advanced_analytics` | Boolean | No | Yes | Client gate; any future server report endpoint must also guard |
 | `advanced_insights` | Boolean | No | Yes | Client gate; future model endpoint must guard/meter |
-| `cloud_sync` | Boolean | No | Yes | Supabase RLS blocks Free writes; UI also gates |
+| `cloud_sync` | Boolean | Yes | Yes | Always on. `save_user_snapshot` and RLS block it only for an admin deny (migration `20261225000000_free_cloud_sync.sql`) |
 | `bank_sync` | Boolean | No | Yes | Every financial connection/sync server route checks it |
 | `bank_sync_runs` | Monthly integer | 0 | 30 | Atomic server usage counter |
-| `automation_rules` | Boolean | No | Yes | Future rule service must guard |
+| `automation_rules` | Count limit | 3 rules | Plus 25, Pro unlimited | Client gate (Rules screen, Quick Add, file import) plus bank import via `activeRules()`. Rules are stored in the backed-up `pennyflow-automation-rules` preference, so no server table exists to guard |
 | `advanced_export` | Boolean | No | Yes | Client today; future server generation must guard |
 | `family_collaboration` | Boolean | No | No at launch | Future tenant APIs only |
 | `api_access` | Boolean | No | No at launch | Future API gateway |
 
+## Trial
+A signed-in user who has never had paid access can start one 14-day Plus trial (`POST /api/billing/trial`, rate limited, state `trialing`, no payment method). Expiry returns the user to Free. Local data is untouched.
+## Features in the catalog that are not yet sold
+`family_collaboration` and `api_access` are disabled in every plan. The billing screen lists none of them. Do not advertise them until the feature ships.
+## Plus features built on existing keys
+| Feature | Key | Free behaviour |
+|---|---|---|
+| Score trend and per-signal movement | `advanced_insights` | Snapshots are saved daily; the trend shows a Plus prompt |
+| 90-day cash-flow forecast | `advanced_insights` | 30-day forecast and shortfall alert stay free |
+| Rules (categorise by note) | `automation_rules` | Free keeps 3 rules; rules past the limit stay saved and stop running |
+| Excel export (Export Sheet and Import/Export screen) | `advanced_export` | CSV stays free |
 ## Status policy
 
 | Subscription state | Paid access |
@@ -82,3 +93,41 @@ Every override requires an administrator identity, reason, start/end, and audit 
 - Let users view plan details without signing in; require sign-in before checkout.
 - When a limit is reached, show the used amount and reset date.
 - When billing is unavailable, say configuration is incomplete; do not fake checkout success.
+
+## Three-plan update (2026-12-27)
+Wherever this document says "Plus" for bank features, read **Pro**. Current access by plan:
+
+| Key | Free | Plus | Pro |
+|---|---|---|---|
+| `core_tracking`, `basic_analytics`, `cloud_sync` | Yes | Yes | Yes |
+| `automation_rules` | 3 rules | 25 rules | 200 rules (shown as unlimited) |
+| `advanced_analytics`, `advanced_insights`, `advanced_export` | No | Yes | Yes |
+| `bank_sync` | No | No | Yes |
+| `bank_sync_runs` | 0 | 0 | 30 a month |
+| `family_collaboration`, `api_access` | No | No | No (future) |
+
+Rules past the plan limit stay saved and stop running; they run again after an upgrade.
+
+### Upgrades and downgrades
+- **Free to Plus or Pro:** pay the chosen plan; access starts when the server verifies the payment.
+- **Plus to Pro:** a new Pro subscription is created. When it is verified, the Plus renewal is cancelled at once so the customer is never billed for both.
+- **Pro to Plus:** cancel the Pro renewal (access stays until the paid date), then subscribe to Plus.
+- **Highest active plan wins** when several grants exist (for example a paid Plus and a complimentary Pro).
+
+### Creator and complimentary accounts
+No payment is needed for the creator or for anyone you choose. Access is a database record, so it cannot be faked from the browser.
+
+**Your own account (one time)**
+1. Sign in to PennyFlow once with your Google account.
+2. In the Supabase SQL editor run `select public.billing_grant_creator_access('you@example.com');`.
+3. You now have Pro with no expiry and billing-administrator rights. The Plan & billing screen shows an "Open billing administration" button for you (no environment variable needed).
+
+**Everyone else (from the app, no other tool)**
+1. Open Plan & billing, then **Open billing administration**, then the **Give access** tab.
+2. Enter the email, choose **Plus** or **Pro**, choose **7 days, 14 days, 30 days or No expiry**, add a reason, and tap the button.
+3. The person signs in with that Google email. The plan turns on by itself and the days start counting from that first sign-in. If they already have an account, it turns on straight away.
+4. The list below the form shows each email as *Waiting for sign-in*, *Active until <date>*, *Expired* or *Removed*. Tap the stop icon to remove access at any time. Their data is never deleted.
+5. Only verified emails are matched, and only billing administrators can create or remove grants. Every action is written to the billing audit log.
+6. A grant is its own row, separate from any Razorpay subscription, so payments, refunds and cancellations never remove it. If someone has both a grant and a paid plan, the higher plan applies.
+
+Run migration `20261228000000_access_grants.sql` before using this.

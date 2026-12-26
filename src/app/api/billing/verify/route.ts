@@ -5,6 +5,7 @@ import { requireRazorpayConfig } from '@/lib/billing/server/config'
 import { billingFail, billingJson, billingRateLimited, billingServerError, unauthenticated } from '@/lib/billing/server/http'
 import { getBillingStore } from '@/lib/billing/server/store'
 import { providerStatusToInternal } from '@/lib/billing/webhook'
+import { PLAN_CATALOG, PLAN_RANK, isPaidPlan } from '@/lib/billing/catalog'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +39,9 @@ export async function POST(req: Request) {
 
     const remote = await provider.fetchSubscription(local.providerSubscriptionId)
     const config = requireRazorpayConfig()
-    const expectedPlanId = local.billingPeriod ? config.plans[local.billingPeriod] : undefined
+    const expectedPlanId = local.billingPeriod && isPaidPlan(local.planCode)
+      ? config.plans[local.planCode][local.billingPeriod]
+      : undefined
     if (!expectedPlanId || remote.planId !== expectedPlanId) {
       return billingFail(409, 'plan_mismatch', 'The provider subscription does not match this plan.')
     }
@@ -51,6 +54,31 @@ export async function POST(req: Request) {
       cancelAtPeriodEnd: remote.cancelAtPeriodEnd,
       endedAt: remote.endedAt,
     })
+    // Upgrading (for example Plus to Pro): stop the lower plan's renewal so the
+    // customer is never billed for both. Access for the new plan is already
+    // confirmed above; a failure here is logged and can be fixed by cancelling manually.
+    if (status === 'active') {
+      const others = (await store.subscriptions(user.id)).filter((row) =>
+        row.id !== local.id
+        && row.provider === 'razorpay'
+        && Boolean(row.providerSubscriptionId)
+        && ['authenticated', 'trialing', 'active', 'past_due', 'paused'].includes(row.status)
+        && PLAN_RANK[row.planCode] < PLAN_RANK[local.planCode])
+      for (const old of others) {
+        try {
+          const cancelled = await provider.cancelSubscription(old.providerSubscriptionId!, false)
+          await store.updateSubscription(user.id, old.id, {
+            status: providerStatusToInternal(cancelled.status),
+            currentPeriodEndsAt: cancelled.currentEnd,
+            cancelAtPeriodEnd: false,
+            endedAt: cancelled.endedAt ?? new Date().toISOString(),
+          })
+          await store.audit({ actorUserId: user.id, subjectUserId: user.id, action: 'plan_upgrade_cancelled_previous', detail: { from: old.planCode, to: local.planCode } })
+        } catch (cancelError) {
+          console.error('[billing:upgrade-cancel]', cancelError instanceof Error ? cancelError.message : 'cancel failed')
+        }
+      }
+    }
     await store.audit({
       actorUserId: user.id,
       subjectUserId: user.id,
@@ -63,7 +91,7 @@ export async function POST(req: Request) {
       active: status === 'active',
       status,
       message: status === 'active'
-        ? 'Plus is active.'
+        ? `${PLAN_CATALOG[local.planCode].name} is active.`
         : 'Payment was verified. PennyFlow is waiting for final provider confirmation.',
     })
   } catch (error) {

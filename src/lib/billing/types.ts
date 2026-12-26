@@ -13,7 +13,9 @@ export const FEATURE_KEYS = [
 ] as const
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number]
-export type PlanCode = 'free' | 'plus'
+export type PlanCode = 'free' | 'plus' | 'pro'
+/** Plans a customer can pay for. */
+export type PaidPlanCode = Exclude<PlanCode, 'free'>
 export type BillingPeriod = 'monthly' | 'annual'
 export type UsagePeriod = 'month' | 'year' | 'lifetime'
 
@@ -50,6 +52,10 @@ export interface PlanDefinition {
   annual: { india: MoneyPrice; international: MoneyPrice }
   features: Record<FeatureKey, PlanFeature>
   highlight?: boolean
+  /** Short label shown on the plan card, for example "Most popular". */
+  badge?: string
+  /** Plain-language benefits shown on the plan card, in order. */
+  perks: string[]
 }
 
 export interface BillingSubscriptionRecord {
@@ -132,6 +138,8 @@ export interface BillingSummary {
   payments: PaymentHistoryItem[]
   trialEligible: boolean
   customerEmail?: string
+  /** True for billing administrators. Shows the administration entry without any client email list. */
+  isAdmin?: boolean
 }
 
 export interface PublicPlan {
@@ -141,6 +149,8 @@ export interface PublicPlan {
   monthly: PlanDefinition['monthly']
   annual: PlanDefinition['annual']
   highlight?: boolean
+  badge?: string
+  perks: string[]
   features: Array<{
     key: FeatureKey
     label: string

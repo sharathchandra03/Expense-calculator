@@ -8,13 +8,28 @@ export const dynamic = 'force-dynamic'
 
 const Body = z.discriminatedUnion('action', [
   z.object({
-    action: z.literal('assign_plus'),
+    action: z.literal('assign_plan'),
     userId: z.string().uuid(),
-    endsAt: z.string().datetime(),
+    planCode: z.enum(['plus', 'pro']),
+    /** Omit for access with no expiry (creator and complimentary accounts). */
+    endsAt: z.string().datetime().optional(),
     reason: z.string().trim().min(3).max(500),
   }),
   z.object({
-    action: z.literal('remove_manual_plus'),
+    action: z.literal('grant_access'),
+    email: z.string().trim().toLowerCase().email().max(254),
+    planCode: z.enum(['plus', 'pro']),
+    /** 7, 14, 30 or any 1-365; null means no expiry. Counted from the person's first sign-in. */
+    durationDays: z.number().int().min(1).max(365).nullable(),
+    reason: z.string().trim().min(3).max(500),
+  }),
+  z.object({
+    action: z.literal('revoke_grant'),
+    grantId: z.string().uuid(),
+    reason: z.string().trim().min(3).max(500),
+  }),
+  z.object({
+    action: z.literal('remove_manual_plan'),
     userId: z.string().uuid(),
     reason: z.string().trim().min(3).max(500),
   }),
@@ -48,12 +63,13 @@ export async function GET(req: Request) {
   try {
     const auth = await admin(req)
     if ('response' in auth) return auth.response
-    const [customers, events, overrides] = await Promise.all([
+    const [customers, events, overrides, grants] = await Promise.all([
       auth.store.adminCustomers(),
       auth.store.adminEvents(),
       auth.store.adminOverrides(),
+      auth.store.adminAccessGrants(),
     ])
-    return billingJson({ customers, events, overrides })
+    return billingJson({ customers, events, overrides, grants })
   } catch (error) {
     return billingServerError('admin:list', error)
   }
@@ -70,16 +86,28 @@ export async function POST(req: Request) {
     if (!parsed.success) return billingFail(400, 'invalid_request', 'Invalid administrative request.')
     const body = parsed.data
 
-    if (body.action === 'assign_plus') {
-      if (Date.parse(body.endsAt) <= Date.now()) return billingFail(400, 'invalid_expiry', 'Expiry must be in the future.')
-      await auth.store.assignManualPlus({
+    if (body.action === 'grant_access') {
+      const result = await auth.store.createAccessGrant({
         actorUserId: auth.user.id,
-        userId: body.userId,
-        endsAt: body.endsAt,
+        email: body.email,
+        planCode: body.planCode,
+        durationDays: body.durationDays,
         reason: body.reason,
       })
-    } else if (body.action === 'remove_manual_plus') {
-      await auth.store.removeManualPlus({
+      return billingJson({ updated: true, claimed: result.claimed, grantId: result.grantId })
+    } else if (body.action === 'revoke_grant') {
+      await auth.store.revokeAccessGrant({ actorUserId: auth.user.id, grantId: body.grantId, reason: body.reason })
+    } else if (body.action === 'assign_plan') {
+      if (body.endsAt && Date.parse(body.endsAt) <= Date.now()) return billingFail(400, 'invalid_expiry', 'Expiry must be in the future.')
+      await auth.store.assignManualPlan({
+        actorUserId: auth.user.id,
+        userId: body.userId,
+        planCode: body.planCode,
+        endsAt: body.endsAt ?? null,
+        reason: body.reason,
+      })
+    } else if (body.action === 'remove_manual_plan') {
+      await auth.store.removeManualPlan({
         actorUserId: auth.user.id,
         userId: body.userId,
         reason: body.reason,

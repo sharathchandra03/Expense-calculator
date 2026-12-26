@@ -27,6 +27,9 @@ import { formatCurrency } from '@/lib/utils'
 import { InvestmentLedgerService } from '@/services/InvestmentLedgerService'
 import { localDateKey } from '@/lib/planned-payment-schedule'
 import { getAppConfig } from '@/lib/app-config'
+import { daysUntilRenewal, renewalReminderText } from '@/lib/subscription-renewal'
+import { addDays, buildForecast, collectForecastEvents } from '@/lib/cash-flow-forecast'
+import { ownMoney } from '@/services/AccountBalanceService'
 
 const DISMISSED_KEY = 'pennyflow-dismissed-notifications'
 const DISMISSED_MAX = 500
@@ -118,6 +121,8 @@ export class NotificationGenerator {
         this.generateGoalMilestones(),
         this.generateLendingReminders(),
         this.generateSipReminders(),
+        this.generateSubscriptionRenewals(),
+        this.generateCashFlowAlert(),
       ])
       return results.reduce((a, b) => a + b, 0)
     } catch {
@@ -232,6 +237,48 @@ export class NotificationGenerator {
     return created
   }
 
+  /** Active personal subscriptions renewing today or within the reminder window. */
+  static async generateSubscriptionRenewals(): Promise<number> {
+    const today = localDateKey()
+    const subs = await db.subscriptions.filter(s => s.isActive && !!s.nextBilling).toArray()
+    let created = 0
+    for (const sub of subs) {
+      const text = renewalReminderText(sub.name, formatCurrency(sub.amount), daysUntilRenewal(sub.nextBilling, today))
+      if (!text) continue
+      const notification: Notification = {
+        id: stableId('sub_renewal', sub.id, sub.nextBilling.slice(0, 10)),
+        type: 'bill_due',
+        ...text,
+        read: false,
+        timestamp: new Date().toISOString(),
+        actionUrl: '/subscriptions',
+      }
+      if (await upsertNotification(notification)) created++
+    }
+    return created
+  }
+  /** Warns once per shortfall date when cash, bank and wallet money would run out within two weeks. */
+  static async generateCashFlowAlert(): Promise<number> {
+    const from = localDateKey()
+    const [plannedPayments, bills, subscriptions, accounts] = await Promise.all([
+      db.plannedPayments.toArray(), db.bills.toArray(), db.subscriptions.toArray(), db.accounts.toArray(),
+    ])
+    const events = collectForecastEvents({ plannedPayments, bills, subscriptions }, from, addDays(from, 13))
+    if (events.length === 0) return 0
+    const short = buildForecast(ownMoney(accounts), events, from, 14).firstShortfall
+    if (!short) return 0
+    const when = new Date(`${short.date}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    const notification: Notification = {
+      id: stableId('cashflow_short', short.date, 'v1'),
+      type: 'system',
+      title: '⚠ Money may run short',
+      message: `Planned payments, bills and renewals could take your cash, bank and wallet money below zero on ${when}. Review what is coming up.`,
+      read: false,
+      timestamp: new Date().toISOString(),
+      actionUrl: '/plannedpayments',
+    }
+    return (await upsertNotification(notification)) ? 1 : 0
+  }
   /** Monthly SIP / RD instalments that are due and not recorded yet. */
   static async generateSipReminders(): Promise<number> {
     const today = localDateKey()

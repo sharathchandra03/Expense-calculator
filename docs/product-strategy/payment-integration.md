@@ -30,6 +30,8 @@ RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
 RAZORPAY_PLAN_PLUS_MONTHLY_ID=
 RAZORPAY_PLAN_PLUS_ANNUAL_ID=
+RAZORPAY_PLAN_PRO_MONTHLY_ID=
+RAZORPAY_PLAN_PRO_ANNUAL_ID=
 
 # Existing server storage
 SUPABASE_SERVICE_ROLE_KEY=
@@ -142,3 +144,12 @@ Code cannot complete these without account access:
 - GST/tax invoice configuration.
 - Refund policy and customer-facing legal text.
 - Live end-to-end test and explicit go-live authorization.
+
+## Razorpay plans to create (four, all INR, GST-inclusive)
+| Env variable | Plan | Period | Amount |
+|---|---|---|---|
+| `RAZORPAY_PLAN_PLUS_MONTHLY_ID` | Plus | 1 month | ₹49 |
+| `RAZORPAY_PLAN_PLUS_ANNUAL_ID` | Plus | 12 months | ₹399 |
+| `RAZORPAY_PLAN_PRO_MONTHLY_ID` | Pro | 1 month | ₹99 |
+| `RAZORPAY_PLAN_PRO_ANNUAL_ID` | Pro | 12 months | ₹799 |
+Billing reports "not configured" until all four IDs are set and are different from each other. Run migration `20261227000000_three_plans_and_creator.sql` before enabling Pro.

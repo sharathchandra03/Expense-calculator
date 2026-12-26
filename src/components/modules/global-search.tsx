@@ -7,6 +7,7 @@ import { db } from '@/db/schema'
 import { formatCurrency, cn } from '@/lib/utils'
 import { Search, X, Zap, TrendingUp, TrendingDown, Heart, Home, Target, Sparkles, ArrowRight } from 'lucide-react'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { searchDestination } from '@/lib/search-destination'
 
 interface SearchResult {
   id: string
@@ -19,7 +20,7 @@ interface SearchResult {
   priority?: 'high' | 'normal' | 'low'
 }
 
-export function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+export function GlobalSearch({ isOpen, onClose, onNavigate }: { isOpen: boolean; onClose: () => void; onNavigate?: (tab: string) => void }) {
   const [query, setQuery] = useState('')
 
   // Fetch all data
@@ -202,6 +203,10 @@ export function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onClose: ()
     setQuery('')
     onClose()
   }
+  const openResult = (result: SearchResult) => {
+    handleClose()
+    onNavigate?.(searchDestination(result.type))
+  }
 
   // Close on escape
   useEffect(() => {
@@ -258,7 +263,7 @@ export function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                       initial={{ opacity: 0, x: -10 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: i * 0.02 }}
-                      onClick={handleClose}
+                      onClick={() => openResult(result)}
                       className="w-full px-5 py-3 hover:bg-secondary/50 transition-colors text-left flex items-center justify-between group"
                     >
                       <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -355,7 +360,7 @@ export function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                         initial={{ opacity: 0, x: -10 }}
                         animate={{ opacity: 1, x: 0 }}
                         transition={{ delay: i * 0.05 }}
-                        onClick={handleClose}
+                        onClick={() => openResult(result)}
                         className="w-full p-3 rounded-lg bg-secondary/50 hover:bg-secondary transition-colors text-left flex items-center gap-3 group"
                       >
                         <Sparkles className="w-4 h-4 text-muted-foreground flex-shrink-0" />

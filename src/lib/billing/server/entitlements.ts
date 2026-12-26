@@ -39,12 +39,15 @@ export async function getBillingSummary(userId: string, email?: string): Promise
   let payments = [] as Awaited<ReturnType<ReturnType<typeof getBillingStore>['payments']>>
   let customer: Awaited<ReturnType<ReturnType<typeof getBillingStore>['customer']>> = null
   let databaseEnforcement = false
+  let isAdmin = false
   let storeOperational = false
 
   if (storeReady) {
     try {
       const store = getBillingStore()
       await store.upsertCustomer(userId, email)
+      // Email grants wait for the person to sign in; claim them now that they have.
+      await store.claimAccessGrants(userId)
       ;[subscriptions, overrides, usage, payments, customer, databaseEnforcement] = await Promise.all([
         store.subscriptions(userId),
         store.overrides(userId),
@@ -53,6 +56,7 @@ export async function getBillingSummary(userId: string, email?: string): Promise
         store.customer(userId),
         store.enforcementEnabled(),
       ])
+      isAdmin = await getBillingStore().isAdmin(userId).catch(() => false)
       storeOperational = true
     } catch (error) {
       if (enforcementRequested) {
@@ -97,6 +101,7 @@ export async function getBillingSummary(userId: string, email?: string): Promise
     payments,
     trialEligible: storeOperational && !customer?.trialStartedAt && !subscriptions.some((row) => row.status === 'trialing' || row.status === 'active'),
     customerEmail: customer?.email ?? email,
+    isAdmin,
   }
 }
 

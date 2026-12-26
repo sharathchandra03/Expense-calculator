@@ -29,6 +29,7 @@ import {
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast-notification'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { ForecastCard } from '@/components/modules/forecast-card'
 
 interface PlannedPaymentsProps {
   onNavigateToTab?: (tab: string) => void
@@ -208,6 +209,7 @@ export function PlannedPayments({ onNavigateToTab }: PlannedPaymentsProps) {
         </div>
       </div>
 
+      <ForecastCard onUpgrade={() => onNavigateToTab?.('billing')} />
       {/* Filters */}
       <SegmentedControl
         ariaLabel="Filter planned payments"

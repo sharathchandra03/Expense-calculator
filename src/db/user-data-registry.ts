@@ -83,6 +83,8 @@ export const BACKUP_PREFERENCE_KEYS = [
   'pennyflow-widget-config',
   'pennyflow-widget-data',
   'pennyflow-dismissed-notifications',
+  'pennyflow-automation-rules',
+  'pennyflow-health-history',
   'pennyflow-notification-quickadd',
   'pennyflow-recurring-last-run',
   'hiddenSuggestedTags',

@@ -30,6 +30,7 @@ import {
   type TransactionOverride,
 } from '@/db/schema'
 import { accountingFor, reconcile, type Reconcilable } from '@/lib/fin/engine/accounting'
+import { activeRules, findMatchingRule } from '@/lib/automation-rules'
 import { type CategoryHistory } from '@/lib/fin/engine/categorize'
 import { preferenceKey } from '@/lib/fin/engine/merchant'
 import { processBatch } from '@/lib/fin/engine/pipeline'
@@ -228,6 +229,24 @@ export class ImportService {
             importedAt,
           })
         })
+        // Plus rules: the user's own rule beats the built-in guess, but only for
+        // plain income/expense rows. Transfers, refunds and investments keep their meaning.
+        const rules = activeRules()
+        if (rules.length) {
+          for (const row of fresh) {
+            if (row.accounting !== 'expense' && row.accounting !== 'income') continue
+            const type = row.direction === 'credit' ? 'income' : 'expense'
+            const rule = findMatchingRule(rules, { description: row.narration, type, amount: row.amount })
+            if (!rule || rule.category === row.category) continue
+            const kind = accountingFor(rule.category, undefined, row.direction, { cardPurchasesTracked: tracked })
+            if (kind !== 'expense' && kind !== 'income') continue
+            row.category = rule.category
+            row.subcategory = undefined
+            row.accounting = kind
+            row.confidence = 1
+            row.needsReview = false
+          }
+        }
         // put (not add): even a concurrent duplicate run cannot throw or double-insert.
         if (fresh.length) await db.importedTransactions.bulkPut(fresh)
 

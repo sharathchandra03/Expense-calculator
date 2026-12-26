@@ -5,6 +5,7 @@ import type { Transaction } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
 import { Amount } from '@/components/ui/amount'
 import { CategoryBreakdown } from '@/components/ui/category-breakdown'
+import { CategoryDrillSheet } from './category-drill-sheet'
 import { CategoryIcon } from '@/components/ui/category-icon'
 import { CHART_COLORS } from '@/lib/category-icons'
 import {
@@ -218,6 +219,7 @@ function SideTab({ d, side }: { d: StatData; side: 'expense' | 'income' }) {
   const noun = isExp ? 'spending' : 'income'
 
   const rows = React.useMemo(() => categoryRows(d.curTx, d.prevTx, side), [d.curTx, d.prevTx, side])
+  const [drillCategory, setDrillCategory] = React.useState<string | null>(null)
   const top = React.useMemo(() => topTransactions(d.curTx, side, 5), [d.curTx, side])
   const biggest = top[0] ? Math.abs(top[0].amount) : 0
 
@@ -287,7 +289,9 @@ function SideTab({ d, side }: { d: StatData; side: 'expense' | 'income' }) {
             variant="donut"
             emptyText={`No ${noun} in this period.`}
             renderDelta={item => <DeltaChip value={item.delta ?? null} invert={isExp} />}
+            onDrill={setDrillCategory}
           />
+          <CategoryDrillSheet category={drillCategory} side={side} transactions={d.curTx} accounts={d.accounts} periodLabel={d.periodLabel} onClose={() => setDrillCategory(null)} />
         </div>
       </Card>
 

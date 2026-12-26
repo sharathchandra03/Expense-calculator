@@ -467,3 +467,13 @@ export function buildInsights({ cur, prev, window, todayYMD, money }: InsightInp
     .sort((a, b) => TONE_RANK[a.x.tone] - TONE_RANK[b.x.tone] || a.i - b.i)
     .map(({ x }) => x)
 }
+
+/**
+ * The entries behind one category row. Uses the same rule as `categoryRows`
+ * (cashFlowTransactions), so the list always adds up to the number shown.
+ */
+export function categoryEntries(txs: Transaction[], side: 'income' | 'expense', category: string): Transaction[] {
+  return cashFlowTransactions(txs, side)
+    .filter(t => t.category === category)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''))
+}

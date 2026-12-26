@@ -334,7 +334,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
           </div>
           {cfg.carryOverEnabled && (
             <p className="mt-1 text-[11px] text-white/70">
-              Includes {carried < 0 ? '-' : ''}{formatCurrency(Math.abs(carried))} carried forward
+              Includes {carried < 0 ? '-' : ''}{formatCurrency(Math.abs(carried))} carry forward
             </p>
           )}
         </div>

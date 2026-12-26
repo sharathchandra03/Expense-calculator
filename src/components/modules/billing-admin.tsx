@@ -1,18 +1,19 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Crown, History, RefreshCw, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react'
+import { Ban, Check, Crown, Mail, History, RefreshCw, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react'
 import { FEATURE_CATALOG } from '@/lib/billing/catalog'
 import { FEATURE_KEYS, type FeatureKey } from '@/lib/billing/types'
 import { billingRequest } from '@/lib/billing/client'
 import { PageHeader } from '@/components/ui/page-header'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useToast } from '@/components/ui/toast-notification'
+import { useConfirm } from '@/components/ui/use-confirm'
 
 interface Customer {
   userId: string
   email?: string
-  planCode: 'free' | 'plus'
+  planCode: 'free' | 'plus' | 'pro'
   status?: string
   provider?: string
   currentPeriodEndsAt?: string
@@ -40,7 +41,26 @@ interface Override {
   revokedAt?: string
 }
 
+interface AccessGrant {
+  id: string
+  email: string
+  planCode: 'plus' | 'pro'
+  durationDays: number | null
+  reason: string
+  createdAt: string
+  claimedAt?: string
+  expiresAt?: string
+  state: 'waiting' | 'active' | 'expired' | 'revoked'
+}
+type GrantDuration = '7' | '14' | '30' | 'none'
+const GRANT_STATE_LABEL: Record<AccessGrant['state'], string> = {
+  waiting: 'Waiting for sign-in',
+  active: 'Active',
+  expired: 'Expired',
+  revoked: 'Removed',
+}
 interface AdminData {
+  grants: AccessGrant[]
   customers: Customer[]
   events: BillingEvent[]
   overrides: Override[]
@@ -57,16 +77,22 @@ function endOfDay(value: string): string {
 
 export function BillingAdmin() {
   const { showToast } = useToast()
-  const [data, setData] = useState<AdminData>({ customers: [], events: [], overrides: [] })
-  const [tab, setTab] = useState<'customers' | 'events' | 'overrides'>('customers')
+  const [data, setData] = useState<AdminData>({ grants: [], customers: [], events: [], overrides: [] })
+  const [tab, setTab] = useState<'access' | 'customers' | 'events' | 'overrides'>('access')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Customer | null>(null)
   const [expires, setExpires] = useState(dateInput(30))
+  const [grantPlan, setGrantPlan] = useState<'plus' | 'pro'>('pro')
   const [reason, setReason] = useState('Promotional access')
   const [featureKey, setFeatureKey] = useState<FeatureKey>('advanced_analytics')
   const [allowed, setAllowed] = useState(true)
   const [limitValue, setLimitValue] = useState('')
   const [loading, setLoading] = useState(true)
+  const { confirm, dialog } = useConfirm()
+  const [grantEmail, setGrantEmail] = useState('')
+  const [grantTier, setGrantTier] = useState<'plus' | 'pro'>('plus')
+  const [grantDuration, setGrantDuration] = useState<GrantDuration>('30')
+  const [grantReason, setGrantReason] = useState('Complimentary access')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -107,21 +133,66 @@ export function BillingAdmin() {
     }
   }
 
-  const assignPlus = async () => {
+  const assignPlan = async () => {
     if (!selected) return
     await mutate({
-      action: 'assign_plus',
+      action: 'assign_plan',
       userId: selected.userId,
-      endsAt: endOfDay(expires),
+      planCode: grantPlan,
+      // Empty date = no expiry (creator or complimentary account).
+      ...(expires ? { endsAt: endOfDay(expires) } : {}),
       reason,
-    }, 'Temporary Plus access assigned.')
+    }, expires ? `${grantPlan === 'pro' ? 'Pro' : 'Plus'} access assigned until ${expires}.` : `${grantPlan === 'pro' ? 'Pro' : 'Plus'} access assigned with no expiry.`)
   }
 
   const removeManual = async () => {
     if (!selected) return
-    await mutate({ action: 'remove_manual_plus', userId: selected.userId, reason }, 'Manual Plus access removed.')
+    await mutate({ action: 'remove_manual_plan', userId: selected.userId, reason }, 'Complimentary access removed.')
   }
 
+  const grantAccess = async () => {
+    const email = grantEmail.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showToast('Enter a valid email address.', 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await billingRequest<{ claimed: boolean }>('/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'grant_access',
+          email,
+          planCode: grantTier,
+          durationDays: grantDuration === 'none' ? null : Number(grantDuration),
+          reason: grantReason,
+        }),
+      })
+      setGrantEmail('')
+      await load()
+      showToast(
+        result.claimed
+          ? `${email} already has an account. ${grantTier === 'pro' ? 'Pro' : 'Plus'} is active now.`
+          : `Saved. ${grantTier === 'pro' ? 'Pro' : 'Plus'} starts when ${email} signs in.`,
+        'success',
+      )
+    } catch (caught) {
+      showToast(caught instanceof Error ? caught.message : 'Could not give access.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const revokeGrant = async (grant: AccessGrant) => {
+    const ok = await confirm({
+      title: 'Remove this access?',
+      message: grant.state === 'waiting'
+        ? `${grant.email} will no longer get ${grant.planCode === 'pro' ? 'Pro' : 'Plus'} when they sign in.`
+        : `${grant.email} loses ${grant.planCode === 'pro' ? 'Pro' : 'Plus'} straight away. Their data is not deleted.`,
+      confirmLabel: 'Remove access',
+    })
+    if (!ok) return
+    await mutate({ action: 'revoke_grant', grantId: grant.id, reason: 'Removed by administrator' }, 'Access removed.')
+  }
   const createOverride = async () => {
     if (!selected) return
     await mutate({
@@ -147,6 +218,7 @@ export function BillingAdmin() {
         value={tab}
         onChange={setTab}
         options={[
+          { value: 'access', label: 'Give access' },
           { value: 'customers', label: 'Customers' },
           { value: 'events', label: 'Events' },
           { value: 'overrides', label: 'Overrides' },
@@ -157,6 +229,82 @@ export function BillingAdmin() {
 
       {loading ? (
         <div className="flex min-h-40 items-center justify-center"><RefreshCw className="h-5 w-5 animate-spin text-primary" /></div>
+      ) : tab === 'access' ? (
+        <section className="space-y-4">
+          <div className="space-y-3 rounded-[22px] border border-border bg-card p-4 shadow-card">
+            <div className="flex items-center gap-2">
+              <Mail className="h-4 w-4 text-primary" aria-hidden="true" />
+              <h2 className="text-[15px] font-bold text-foreground">Give access to an email</h2>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              The person signs in with this email and the plan turns on by itself. The days start from their first sign-in. No payment is taken.
+            </p>
+            <input
+              type="email"
+              inputMode="email"
+              autoComplete="off"
+              value={grantEmail}
+              onChange={(event) => setGrantEmail(event.target.value)}
+              placeholder="name@gmail.com"
+              aria-label="Email address"
+              className="h-11 w-full rounded-2xl border border-border bg-background px-3 text-[14px] text-foreground outline-none focus:ring-2 focus:ring-primary/30"
+            />
+            <SegmentedControl
+              value={grantTier}
+              onChange={setGrantTier}
+              options={[{ value: 'plus', label: 'Plus' }, { value: 'pro', label: 'Pro' }]}
+              ariaLabel="Plan to give"
+              size="sm"
+            />
+            <SegmentedControl
+              value={grantDuration}
+              onChange={setGrantDuration}
+              options={[
+                { value: '7', label: '7 days' },
+                { value: '14', label: '14 days' },
+                { value: '30', label: '30 days' },
+                { value: 'none', label: 'No expiry' },
+              ]}
+              ariaLabel="How long"
+              size="sm"
+            />
+            <input
+              value={grantReason}
+              onChange={(event) => setGrantReason(event.target.value)}
+              aria-label="Reason"
+              placeholder="Reason (kept in the audit log)"
+              className="h-11 w-full rounded-2xl border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:ring-2 focus:ring-primary/30"
+            />
+            <button
+              type="button"
+              disabled={busy || !grantEmail.trim() || grantReason.trim().length < 3}
+              onClick={() => void grantAccess()}
+              className="min-h-11 w-full rounded-2xl bg-primary px-4 text-[14px] font-bold text-primary-foreground disabled:opacity-50"
+            >
+              Give {grantTier === 'pro' ? 'Pro' : 'Plus'} {grantDuration === 'none' ? 'with no expiry' : `for ${grantDuration} days`}
+            </button>
+          </div>
+          <div className="overflow-hidden rounded-[22px] border border-border bg-card shadow-card">
+            {data.grants.length === 0 ? (
+              <p className="p-6 text-center text-[12px] text-muted-foreground">No access given yet.</p>
+            ) : data.grants.map((grant, index) => (
+              <div key={grant.id} className={`flex items-center gap-3 px-4 py-3 ${index < data.grants.length - 1 ? 'border-b border-border' : ''}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-semibold text-foreground">{grant.email}</p>
+                  <p className="truncate text-[10px] text-muted-foreground">
+                    {grant.planCode === 'pro' ? 'Pro' : 'Plus'} · {grant.durationDays === null ? 'no expiry' : `${grant.durationDays} days`} · {GRANT_STATE_LABEL[grant.state]}
+                    {grant.state === 'active' && grant.expiresAt ? ` until ${new Date(grant.expiresAt).toLocaleDateString()}` : ''}
+                  </p>
+                </div>
+                {(grant.state === 'waiting' || grant.state === 'active') && (
+                  <button type="button" onClick={() => void revokeGrant(grant)} aria-label={`Remove access for ${grant.email}`} className="flex h-10 w-10 items-center justify-center rounded-xl text-destructive">
+                    <Ban className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
       ) : tab === 'customers' ? (
         <section className="space-y-3">
           <div className="relative">
@@ -178,8 +326,8 @@ export function BillingAdmin() {
                 onClick={() => setSelected(customer)}
                 className={`flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left hover:bg-secondary/50 ${index < customers.length - 1 ? 'border-b border-border' : ''}`}
               >
-                <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${customer.planCode === 'plus' ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-foreground'}`}>
-                  {customer.planCode === 'plus' ? <Crown className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
+                <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${customer.planCode !== 'free' ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-foreground'}`}>
+                  {customer.planCode !== 'free' ? <Crown className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-semibold text-foreground">{customer.email ?? customer.userId}</span>
@@ -241,7 +389,13 @@ export function BillingAdmin() {
             </div>
 
             <div className="mt-5 space-y-4">
-              <label className="block text-[11px] font-semibold text-muted-foreground">Access expiry
+              <label className="block text-[11px] font-semibold text-muted-foreground">Plan to give
+                <select value={grantPlan} onChange={(event) => setGrantPlan(event.target.value as 'plus' | 'pro')} className="mt-1.5 h-11 w-full rounded-2xl border border-border bg-background px-3 text-[13px] text-foreground">
+                  <option value="pro">Pro</option>
+                  <option value="plus">Plus</option>
+                </select>
+              </label>
+              <label className="block text-[11px] font-semibold text-muted-foreground">Access expiry (leave empty for no expiry)
                 <input type="date" value={expires} min={new Date().toISOString().slice(0, 10)} onChange={(event) => setExpires(event.target.value)} className="mt-1.5 h-11 w-full rounded-2xl border border-border bg-background px-3 text-[13px] text-foreground" />
               </label>
               <label className="block text-[11px] font-semibold text-muted-foreground">Reason
@@ -249,8 +403,8 @@ export function BillingAdmin() {
               </label>
 
               <div className="grid grid-cols-2 gap-2.5">
-                <button type="button" disabled={busy || !expires || reason.trim().length < 3} onClick={() => void assignPlus()} className="min-h-11 rounded-2xl bg-primary px-3 text-[12px] font-bold text-primary-foreground disabled:opacity-50">Assign Plus</button>
-                <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void removeManual()} className="min-h-11 rounded-2xl border border-border px-3 text-[12px] font-semibold text-foreground disabled:opacity-50">Remove manual Plus</button>
+                <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void assignPlan()} className="min-h-11 rounded-2xl bg-primary px-3 text-[12px] font-bold text-primary-foreground disabled:opacity-50">Give access</button>
+                <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void removeManual()} className="min-h-11 rounded-2xl border border-border px-3 text-[12px] font-semibold text-foreground disabled:opacity-50">Remove free access</button>
               </div>
 
               <div className="border-t border-border pt-4">
@@ -273,6 +427,7 @@ export function BillingAdmin() {
       <button type="button" onClick={() => void load()} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-border text-[12px] font-semibold text-muted-foreground">
         <History className="h-4 w-4" /> Refresh administration
       </button>
+      {dialog}
     </div>
   )
 }

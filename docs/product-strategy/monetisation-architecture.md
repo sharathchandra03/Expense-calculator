@@ -109,7 +109,7 @@ Financial API policy:
 Cloud policy:
 
 - Owner `SELECT`/`DELETE` remains available for portability and cleanup.
-- `INSERT`/`UPDATE` on `user_data` requires `cloud_sync` when enforcement is on.
+- Cloud backup is free: `cloud_sync` is always on for signed-in users. Writes go through `save_user_snapshot`, which checks `auth.uid()`, the generation token and any active admin deny.
 
 ## Webhook safety
 

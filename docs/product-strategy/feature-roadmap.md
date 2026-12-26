@@ -30,10 +30,25 @@ This roadmap prioritizes trust and a narrow paid promise over adding more module
 
 **Exit criteria:** A customer can buy Plus in provider test mode; only verified server events can activate it; duplicate/stale events are safe; cancellation and downgrade preserve data; paid server APIs deny Free users.
 
+## Status (2026-12-27)
+Phase 1 is complete. Phase 2 is partly done.
+
+| Item | Status |
+|---|---|
+| Actionable search and notifications | Done |
+| Subscription renewal alerts | Done |
+| CSV/XLS mapping, per-account targeting, rollback | Done |
+| Merchant/category rules (`automation_rules`) | Done |
+| Health trends | Done |
+| Cash-flow forecast and shortfall alert | Done |
+| Report drill-down | Done |
+| Live Indian bank provider | Open. Needs FIU/provider onboarding |
+| Funnel telemetry, price tests | Open |
+
 ## Phase 2: Acquisition and conversion
 
 - Complete CSV/XLS mapping, per-account targeting, duplicate review and rollback.
-- Make global search and notifications actionable.
+- ~~Make global search and notifications actionable.~~ Done: search rows open their module; renewal and bill alerts open theirs.
 - Standardize advanced report drill-down and export UX.
 - Add explainable health trends and planned cash-flow alerts.
 - Implement merchant/category rules using the existing learned classification foundation.
@@ -46,7 +61,7 @@ This roadmap prioritizes trust and a narrow paid promise over adding more module
 ## Phase 3: Retention and customer lifetime value
 
 - Replace whole-table cloud snapshots with conflict-safe row/version sync.
-- Add proactive, actionable cash-flow and renewal alerts.
+- Add proactive, actionable cash-flow alerts. Renewal alerts for personal subscriptions are done; a projected-shortfall alert is open.
 - Add bank-sync health, transparent provider status and recovery tools.
 - Add real household identities, memberships, private/shared scopes and invitation redemption.
 - Launch a Family add-on only after privacy and cross-tenant tests pass.

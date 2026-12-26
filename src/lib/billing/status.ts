@@ -1,4 +1,4 @@
-import { PLAN_CATALOG, minimumPlanForFeature } from './catalog'
+import { PLAN_CATALOG, PLAN_RANK, minimumPlanForFeature } from './catalog'
 import type {
   BillingSubscriptionRecord,
   EntitlementOverrideRecord,
@@ -38,7 +38,7 @@ export function chooseEffectiveSubscription(
     .sort((a, b) => {
       const aEnd = at(a.currentPeriodEndsAt ?? a.trialEndsAt) || Number.MAX_SAFE_INTEGER
       const bEnd = at(b.currentPeriodEndsAt ?? b.trialEndsAt) || Number.MAX_SAFE_INTEGER
-      if (a.planCode !== b.planCode) return a.planCode === 'plus' ? -1 : 1
+      if (a.planCode !== b.planCode) return PLAN_RANK[b.planCode] - PLAN_RANK[a.planCode]
       return bEnd - aEnd
     })[0] ?? null
 }

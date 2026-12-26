@@ -3,26 +3,41 @@
 **Date:** 2026-12-23  
 **Status:** Recommended launch hypothesis. Competitor prices are verified separately in `competitor-analysis.md`; PennyFlow prices are proposals, not market facts.
 
-## Recommended model
+## Recommended model (revised 2026-12-27)
+Freemium with **three plans**: Free, Plus and Pro. Every monthly price is under ₹100. Each plan can be paid monthly or yearly, and the yearly price is shown as a per-month figure with the saving.
 
-Use a **freemium consumer subscription** with monthly and annual billing, one paid tier at launch, and later optional add-ons.
+| Plan | For | Monthly | Yearly | Yearly per month | You save yearly | Intl monthly | Intl yearly |
+|---|---|---:|---:|---:|---|---:|---:|
+| Free | Manual trackers | ₹0 | ₹0 | ₹0 | n/a | $0 | $0 |
+| Plus | People who want to understand their money | **₹49** | **₹399** | ₹33.3 | ₹189 (32%, about 4 months free) | $1.49 | $11.99 |
+| Pro | People who want the bank to do the typing | **₹99** | **₹799** | ₹66.6 | ₹389 (33%, about 4 months free) | $2.99 | $23.99 |
 
-Do not use per-seat business pricing or five artificial tiers. PennyFlow currently serves individuals. A simple Free + Plus model is easier to understand, cheaper to operate, and matches the strongest value boundary: local manual control versus maintained automation/cloud services.
+Prices are tax-inclusive display prices. The single source of truth is `src/lib/billing/catalog.ts`; `catalog.test.ts` fails if a monthly price reaches ₹100 or yearly stops being cheaper.
 
-### Why this model fits
+### What each plan includes, and why it is split this way
+| Feature | Free | Plus ₹49 | Pro ₹99 |
+|---|---|---|---|
+| Manual tracking, budgets, goals, debt, lending | Yes | Yes | Yes |
+| Cloud backup and restore | Yes | Yes | Yes |
+| Basic analysis, CSV export | Yes | Yes | Yes |
+| Auto-categorise rules | 3 | 25 | Unlimited |
+| 30-day cash-flow forecast and shortfall alert | Yes | Yes | Yes |
+| Statistics with category drill-down | Locked | Yes | Yes |
+| Insights, health-score trend, 90-day forecast | Locked | Yes | Yes |
+| Excel and report exports | Locked | Yes | Yes |
+| Bank and UPI auto-import | Locked | Locked | Yes |
+| On-demand bank syncs | None | None | 30 a month |
+| Support | Standard | Standard | Priority |
 
-- The local app has near-zero marginal cost for manual tracking, so a useful Free plan supports adoption.
-- Bank aggregation, cloud sync, support and future model inference have recurring costs, so subscriptions fit better than lifetime access.
-- Annual billing aligns with year-round budgeting and reduces payment churn.
-- Monthly billing lowers the commitment barrier and provides a price anchor.
-- A future Family add-on can monetize extra identities without forcing every individual into a higher tier.
+Design choices that push free users to pay without taking away trust features:
+1. **Free is useful but visibly capped.** The 3-rule limit is felt the first time someone sets up a fourth merchant. The Statistics, Insights and trend screens are previewed with a clear Plus prompt at the moment of intent.
+2. **Plus is an easy yes.** ₹49 is under the cost of a tea-and-snack. It unlocks the screens people already tap on (Statistics, Insights, Excel).
+3. **Pro holds the one feature with a real running cost.** Bank import costs money per sync, so it is only in Pro with a monthly sync cap.
+4. **Yearly is shown first.** The yearly toggle is selected by default and every card shows the per-month price next to the struck-through monthly price.
+5. **Backup, export and deletion are never paywalled.** That keeps trust and avoids store-policy and consumer-law problems.
 
-## Launch plans
-
-| Plan | Target customer | India monthly | India annual | International monthly | International annual | Included users | Main access | Usage limits |
-|---|---|---:|---:|---:|---:|---:|---|---|
-| Free | Manual tracker, privacy-first user, evaluator | ₹0 | ₹0 | $0 | $0 | 1 | Manual ledger/accounts, budgets, goals/debt/lending, basic analysis, planned items, local receipts, local backup, CSV export | No maintained cloud sync; no live bank sync; advanced reports preview only |
-| Plus | User who wants automation, continuity and deeper control | **₹129** | **₹899** | **$4.99** | **$39.99** | 1 | Free + cloud sync, bank import, advanced statistics, advanced insights, automation rules and paid support response target | Proposed 30 on-demand bank syncs/month; normal daily background sync; fair-use cloud storage |
+### Margin check (do before going live)
+At ₹99 inclusive of tax, a GST-registered seller keeps about ₹84 after 18% GST. Razorpay's fee comes out of that. Bank sync must therefore cost well under ₹30 per user per month. Confirm the Account Aggregator provider's per-fetch price before live billing. If it is higher, lower the 30-sync cap rather than raising the price above ₹99.
 
 ### Launch prerequisites
 
@@ -37,18 +52,9 @@ Do not charge for Plus until all of these are true:
 Until then, the billing implementation should remain in test mode or enforcement-off rollout mode.
 
 ## Price rationale
-
-### India
-
-Fold Plus is officially ₹999/year. It offers much stronger production aggregation today, while PennyFlow offers stronger manual budgeting, planned cash flow, debt and lending. A launch annual price of ₹899 acknowledges PennyFlow's earlier automation maturity while staying close enough to test real willingness to pay.
-
-₹129/month gives a low trial-to-paid step while making annual billing clearly better: ₹899 is about 42% below twelve monthly payments. This is deliberately more aggressive than the 15–25% annual discount common in mature SaaS because annual retention and mandate reliability matter at launch.
-
-### International
-
-Spendee Premium is officially $35.99/year; YNAB and Copilot are $109/year, and Monarch Core is $99.99/year. PennyFlow does not yet have their global bank coverage or cloud maturity. $39.99/year positions it near Spendee rather than claiming YNAB/Monarch value prematurely.
-
-International checkout should be deferred until the provider can support tax, currency, refunds and recurring payment requirements. Razorpay is the initial India choice; Stripe remains invite-only for new India accounts according to Stripe's official support page checked on 2026-12-23.
+- ₹49 and ₹99 sit under common impulse thresholds and below Fold Plus (₹999 a year) per month, so PennyFlow is cheap to try while its bank coverage is still growing.
+- Yearly at about a third off (4 months free) is large enough to be obvious and small enough to protect revenue. Yearly buyers also churn less.
+- International prices are display-only until a provider that bills in those currencies is connected.
 
 ## Price-testing ranges
 
@@ -72,7 +78,6 @@ Do not optimize only for checkout conversion. The winning price must also retain
 The best contextual triggers are:
 
 - The user wants to connect a bank or run an on-demand sync.
-- The user wants device recovery/cloud continuity.
 - The user opens advanced Statistics after already recording enough history.
 - The user creates a repeated categorization rule.
 - The user wants a deeper forecast or insight based on their own history.

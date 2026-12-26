@@ -14,7 +14,7 @@ import { ExportSheet } from '@/components/modules/export-sheet'
 import { BudgetOverview } from '@/components/ui/budget-overview'
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { cashFlowEffect, cashFlowTransactions, incomeAmount, isConsumption, isInvestmentBuy, moneyFlow, summarizeCashFlow, type MoneyFlow } from '@/services/LedgerAccountingService'
+import { carryForwardBefore, cashFlowEffect, cashFlowTransactions, incomeAmount, isConsumption, isInvestmentBuy, moneyFlow, summarizeCashFlow, type MoneyFlow } from '@/services/LedgerAccountingService'
 import { getAppConfig } from '@/lib/app-config'
 
 /* ------------------------------------------------------------------ *
@@ -216,6 +216,12 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
   const incomeTx = React.useMemo(() => cashFlowTransactions(periodTx, 'income'), [periodTx])
 
   /* ---- Summary: one canonical treatment for transfers, principal and refunds. ---- */
+  // Settings > "Carry forward balance": leftover (or shortfall) from before this period.
+  const carryOn = React.useMemo(() => getAppConfig().carryOverEnabled, [])
+  const carry = React.useMemo(
+    () => (carryOn ? carryForwardBefore(safeTx, toYMD(range.start)) : 0),
+    [carryOn, safeTx, range.start],
+  )
   const summary = React.useMemo(() => {
     const f = summarizeCashFlow(periodTx)
     const buys = moneyFlow(periodTx).out.invested
@@ -224,9 +230,9 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
       spending: f.expenses + (investAsSpending ? buys : 0),
       income: f.income,
       invested: investAsSpending ? 0 : f.invested,
-      net: f.leftover,
+      net: f.leftover + carry,
     }
-  }, [periodTx, investAsSpending])
+  }, [periodTx, investAsSpending, carry])
 
   /* ---- Labels: spending and income grouped by the labels you put on records ---- */
   const labelData = React.useMemo(() => {
@@ -590,8 +596,13 @@ export function Analytics({ onNavigateToTab }: { onNavigateToTab?: (tab: 'budget
           )
         })()}
 
+        {Math.abs(carry) >= 0.005 && (
+          <p className="mt-3 text-center text-[11.5px] text-muted-foreground">
+            Net balance includes {carry < 0 ? '-' : ''}{formatCurrency(Math.abs(carry))} carry forward
+          </p>
+        )}
         {/* Money in / Money out breakdown, folded away under the totals */}
-        <MoneyFlowBreakdown flow={flow} investAsSpending={investAsSpending} outstanding={outstanding} onOpen={onNavigateToTab} />
+        <MoneyFlowBreakdown flow={flow} carry={carry} investAsSpending={investAsSpending} outstanding={outstanding} onOpen={onNavigateToTab} />
       </section>
 
       {/* ===== Budget ===== */}
@@ -901,16 +912,23 @@ function FlowGroup({ title, tone, rows, total, onOpen }: { title: string; tone: 
  * income (market standard); lending, borrowing, investing and goals are
  * listed too so nothing that moved through your accounts is hidden.
  */
-function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
+function MoneyFlowBreakdown({ flow, carry, investAsSpending, outstanding, onOpen }: {
   flow: MoneyFlow
+  /** Carry forward from before this period (negative = shortfall). 0 when the setting is off. */
+  carry: number
   investAsSpending: boolean
   outstanding: { owedToYou: number; youOwe: number }
   onOpen?: (tab: FlowTab) => void
 }) {
   const [open, setOpen] = useState(false)
   const reduce = useReducedMotion()
+  const carryIn = Math.max(0, carry)
+  const carryOut = Math.max(0, -carry)
+  const totalIn = flow.totalIn + carryIn
+  const totalOut = flow.totalOut + carryOut
   const spent = flow.out.spent + (investAsSpending ? flow.out.invested : 0)
   const inRows: FlowRow[] = [
+    { key: 'carry', label: 'Carry forward', value: carryIn, color: '#8b5cf6', Icon: Wallet, hint: 'Left over from earlier' },
     { key: 'income', label: 'Income', value: flow.in.income, always: true, color: '#22c55e', Icon: Banknote,
       hint: flow.in.lendingInterest > 0 ? `Incl. ${formatCurrency(flow.in.lendingInterest)} lending interest` : 'Salary, payouts, profit, interest' },
     { key: 'repaid', label: 'Repaid to you', value: flow.in.repaidToYou, tab: 'lending', color: '#14b8a6', Icon: Handshake,
@@ -921,6 +939,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
     { key: 'otherin', label: 'Other', value: flow.in.other, color: '#94a3b8', Icon: Wallet, hint: 'Adjustments' },
   ]
   const outRows: FlowRow[] = [
+    { key: 'carryout', label: 'Carry forward', value: carryOut, color: '#8b5cf6', Icon: Wallet, hint: 'Overspent earlier' },
     { key: 'spent', label: 'Spent', value: spent, always: true, color: '#f43f5e', Icon: ShoppingBag,
       hint: [investAsSpending && flow.out.invested > 0 ? `Incl. ${formatCurrency(flow.out.invested)} invested` : '', flow.out.refunds > 0 ? `After ${formatCurrency(flow.out.refunds)} refunds` : ''].filter(Boolean).join(' · ') || 'Everyday spending' },
     { key: 'invested', label: 'Invested', value: investAsSpending ? 0 : flow.out.invested, tab: 'investments', color: '#0ea5e9', Icon: TrendingUp, hint: 'Still yours, in your portfolio' },
@@ -930,9 +949,9 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
     { key: 'goals', label: 'To goals', value: flow.out.savedToGoals, tab: 'goals', color: '#a855f7', Icon: PiggyBank, hint: 'Moved to savings' },
     { key: 'otherout', label: 'Other', value: flow.out.other, color: '#94a3b8', Icon: Wallet, hint: 'Adjustments' },
   ]
-  const net = flow.net
-  const kept = pctOf(Math.max(0, net), flow.totalIn)
-  const inShare = flow.totalIn + flow.totalOut > 0 ? (flow.totalIn / (flow.totalIn + flow.totalOut)) * 100 : 50
+  const net = flow.net + carry
+  const kept = pctOf(Math.max(0, net), totalIn)
+  const inShare = totalIn + totalOut > 0 ? (totalIn / (totalIn + totalOut)) * 100 : 50
 
   return (
     <div className="relative mt-5 border-t border-border pt-4">
@@ -957,8 +976,8 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
           <span className="h-full flex-1 rounded-full bg-negative" />
         </div>
         <div className="mt-2 flex items-center justify-between text-[12px] tabular-nums">
-          <span className="flex items-center gap-1.5 font-semibold text-positive"><span className="h-1.5 w-1.5 rounded-full bg-positive" />In {formatCurrency(flow.totalIn)}</span>
-          <span className="flex items-center gap-1.5 font-semibold text-negative">Out {formatCurrency(flow.totalOut)}<span className="h-1.5 w-1.5 rounded-full bg-negative" /></span>
+          <span className="flex items-center gap-1.5 font-semibold text-positive"><span className="h-1.5 w-1.5 rounded-full bg-positive" />In {formatCurrency(totalIn)}</span>
+          <span className="flex items-center gap-1.5 font-semibold text-negative">Out {formatCurrency(totalOut)}<span className="h-1.5 w-1.5 rounded-full bg-negative" /></span>
         </div>
       </button>
 
@@ -978,8 +997,8 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
               animate="show"
               variants={{ hidden: {}, show: { transition: { staggerChildren: reduce ? 0 : 0.07 } } }}
             >
-              <FlowGroup title="Money in" tone="in" rows={inRows} total={flow.totalIn} onOpen={onOpen} />
-              <FlowGroup title="Money out" tone="out" rows={outRows} total={flow.totalOut} onOpen={onOpen} />
+              <FlowGroup title="Money in" tone="in" rows={inRows} total={totalIn} onOpen={onOpen} />
+              <FlowGroup title="Money out" tone="out" rows={outRows} total={totalOut} onOpen={onOpen} />
 
               <motion.div
                 variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }}
@@ -996,7 +1015,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
                       {net < 0 ? '−' : ''}{formatCurrency(Math.abs(net))}
                     </p>
                   </div>
-                  {flow.totalIn > 0 && (
+                  {totalIn > 0 && (
                     <div className="relative h-14 w-14 flex-shrink-0">
                       <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
                         <circle cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" strokeWidth="3.5" className="text-secondary" />
@@ -1011,7 +1030,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
                       </svg>
                       <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
                         <span className="text-[11px] font-bold tabular-nums text-foreground">
-                          {net >= 0 ? fmtPct(kept) : `${Math.round((flow.totalOut / flow.totalIn) * 100)}%`}
+                          {net >= 0 ? fmtPct(kept) : `${Math.round((totalOut / totalIn) * 100)}%`}
                         </span>
                         <span className="mt-0.5 text-[8px] font-semibold uppercase text-muted-foreground">{net >= 0 ? 'kept' : 'out'}</span>
                       </span>
@@ -1021,7 +1040,7 @@ function MoneyFlowBreakdown({ flow, investAsSpending, outstanding, onOpen }: {
                 <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
                   {net >= 0
                     ? <>You kept <span className="font-semibold text-foreground">{fmtPct(kept)}</span> of the money that came in.</>
-                    : <>Money out was <span className="font-semibold text-foreground">{Math.round((flow.totalOut / Math.max(1, flow.totalIn)) * 100)}%</span> of money in, {formatCurrency(Math.abs(net))} more than came in.</>}
+                    : <>Money out was <span className="font-semibold text-foreground">{Math.round((totalOut / Math.max(1, totalIn)) * 100)}%</span> of money in, {formatCurrency(Math.abs(net))} more than came in.</>}
                   {' '}Transfers between your accounts are left out. Card spends count when you pay the bill.
                 </p>
               </motion.div>

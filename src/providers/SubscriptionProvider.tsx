@@ -6,6 +6,7 @@ import { PLAN_CATALOG } from '@/lib/billing/catalog'
 import { resolveFeatureEntitlement } from '@/lib/billing/status'
 import { billingRequest } from '@/lib/billing/client'
 import { useAuth } from '@/providers/AuthProvider'
+import { setAutomationRulesEntitled } from '@/lib/automation-rules'
 
 interface SubscriptionContextValue {
   summary: BillingSummary
@@ -88,6 +89,9 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     return () => window.removeEventListener('pennyflow:billing-refresh', onRefresh)
   }, [refresh])
 
+  const rulesEntitled = summary.entitlements.automation_rules.enabled
+  const rulesLimit = summary.entitlements.automation_rules.limit
+  useEffect(() => { setAutomationRulesEntitled(rulesEntitled, rulesLimit) }, [rulesEntitled, rulesLimit])
   const value = useMemo<SubscriptionContextValue>(() => ({
     summary,
     loading,

@@ -6,8 +6,8 @@ import {
   ArrowUpRight, Check, Clock3, Cloud, Crown, History, Landmark, LockKeyhole,
   ReceiptText, RefreshCw, ShieldCheck, Sparkles, X,
 } from 'lucide-react'
-import { FEATURE_CATALOG, PLAN_CATALOG } from '@/lib/billing/catalog'
-import type { BillingPeriod, FeatureKey } from '@/lib/billing/types'
+import { FEATURE_CATALOG, PLAN_CATALOG, PLAN_ORDER, annualSaving } from '@/lib/billing/catalog'
+import type { BillingPeriod, FeatureKey, PaidPlanCode } from '@/lib/billing/types'
 import { BillingApiError, billingRequest } from '@/lib/billing/client'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { useAuth } from '@/providers/AuthProvider'
@@ -25,7 +25,7 @@ interface BillingProps {
 type CheckoutResponse = {
   keyId: string
   subscriptionId: string
-  planCode: 'plus'
+  planCode: PaidPlanCode
   billingPeriod: BillingPeriod
   price: { amount: number; currency: string }
 }
@@ -33,11 +33,13 @@ type CheckoutResponse = {
 const comparisonFeatures: FeatureKey[] = [
   'core_tracking',
   'basic_analytics',
+  'cloud_sync',
+  'automation_rules',
   'advanced_analytics',
   'advanced_insights',
   'advanced_export',
+  'bank_sync',
 ]
-
 function loadRazorpay(): Promise<void> {
   if (window.Razorpay) return Promise.resolve()
   return new Promise((resolve, reject) => {
@@ -73,6 +75,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
   const { showToast } = useToast()
   const [period, setPeriod] = useState<BillingPeriod>('annual')
   const [busy, setBusy] = useState<'trial' | 'checkout' | 'cancel' | null>(null)
+  const [busyPlan, setBusyPlan] = useState<PaidPlanCode | null>(null)
   const [showCancel, setShowCancel] = useState(false)
   const isOperator = isOperatorEmail(user?.email)
 
@@ -94,7 +97,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
     }
   }
 
-  const openCheckout = async () => {
+  const openCheckout = async (planCode: PaidPlanCode) => {
     if (!user) {
       const result = await signInWithGoogle()
       if (result.error) showToast(result.error, 'error')
@@ -106,10 +109,11 @@ export function Billing({ onNavigateToTab }: BillingProps) {
     }
 
     setBusy('checkout')
+    setBusyPlan(planCode)
     try {
       const checkout = await billingRequest<CheckoutResponse>('/checkout', {
         method: 'POST',
-        body: JSON.stringify({ planCode: 'plus', billingPeriod: period }),
+        body: JSON.stringify({ planCode, billingPeriod: period }),
       })
       await loadRazorpay()
       if (!window.Razorpay) throw new Error('Secure checkout did not load.')
@@ -118,7 +122,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
         key: checkout.keyId,
         subscription_id: checkout.subscriptionId,
         name: 'PennyFlow',
-        description: `Plus · ${period === 'annual' ? 'Annual' : 'Monthly'}`,
+        description: `${PLAN_CATALOG[planCode].name} · ${period === 'annual' ? 'Yearly' : 'Monthly'}`,
         image: '/app-assets/pennyflow-logo.png',
         prefill: {
           email: user.email ?? undefined,
@@ -148,13 +152,15 @@ export function Billing({ onNavigateToTab }: BillingProps) {
             showToast(caught instanceof Error ? caught.message : 'Payment verification failed.', 'error')
           } finally {
             setBusy(null)
+            setBusyPlan(null)
           }
         },
-        modal: { ondismiss: () => setBusy(null) },
+        modal: { ondismiss: () => { setBusy(null); setBusyPlan(null) } },
       })
       instance.on('payment.failed', () => {
         showToast('Payment was not completed. No paid access was activated.', 'error')
         setBusy(null)
+        setBusyPlan(null)
       })
       instance.open()
     } catch (caught) {
@@ -177,7 +183,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
       await refresh()
       showToast(
         result.currentPeriodEndsAt
-          ? `Renewal cancelled. Plus stays active until ${formatDate(result.currentPeriodEndsAt)}.`
+          ? `Renewal cancelled. ${summary.planName} stays active until ${formatDate(result.currentPeriodEndsAt)}.`
           : 'Renewal cancelled.',
         'success',
       )
@@ -188,8 +194,9 @@ export function Billing({ onNavigateToTab }: BillingProps) {
     }
   }
 
-  const plusPrice = PLAN_CATALOG.plus[period].india
-  const annualSavings = PLAN_CATALOG.plus.monthly.india.amount * 12 - PLAN_CATALOG.plus.annual.india.amount
+  const sub = summary.subscription
+  const complimentary = sub?.provider === 'manual' && sub.status === 'active'
+  const neverExpires = complimentary && !sub?.currentPeriodEndsAt
   const managed = summary.managedSubscription
   const cancelAvailable = Boolean(managed)
     && !managed?.cancelAtPeriodEnd
@@ -216,23 +223,28 @@ export function Billing({ onNavigateToTab }: BillingProps) {
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/70">Current plan</p>
             <h2 className="mt-2 text-[28px] font-bold tracking-tight">{summary.planName}</h2>
-            <p className="mt-1 text-[12px] text-white/75">{statusLabel(summary.subscription?.status)}</p>
+            <p className="mt-1 text-[12px] text-white/75">{complimentary ? 'Complimentary access · no payment needed' : statusLabel(summary.subscription?.status)}</p>
           </div>
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/20">
-            {summary.planCode === 'plus' ? <Crown className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
+            {summary.planCode !== 'free' ? <Crown className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
           </span>
         </div>
+        {neverExpires && (
+          <div className="mt-5 flex items-center gap-2 rounded-2xl bg-black/10 px-3.5 py-3 text-[12px] text-white/85">
+            <ShieldCheck className="h-4 w-4" /> This access never expires and is never charged.
+          </div>
+        )}
         {summary.subscription?.currentPeriodEndsAt && (
           <div className="mt-5 flex items-center gap-2 rounded-2xl bg-black/10 px-3.5 py-3 text-[12px] text-white/85">
             <Clock3 className="h-4 w-4" />
-            {summary.subscription.cancelAtPeriodEnd ? 'Access ends' : 'Renews'} {formatDate(summary.subscription.currentPeriodEndsAt)}
+            {summary.subscription.cancelAtPeriodEnd || complimentary ? 'Access ends' : 'Renews'} {formatDate(summary.subscription.currentPeriodEndsAt)}
           </div>
         )}
         {loading && <p className="mt-4 flex items-center gap-2 text-[12px] text-white/75"><RefreshCw className="h-4 w-4 animate-spin" /> Refreshing plan…</p>}
         {error && <p className="mt-4 text-[12px] text-amber-100">{error}</p>}
       </section>
 
-      {summary.entitlements.bank_sync_runs.limit !== undefined && summary.planCode === 'plus' && (
+      {summary.entitlements.bank_sync_runs.limit !== undefined && summary.entitlements.bank_sync_runs.enabled && summary.entitlements.bank_sync_runs.limit > 0 && (
         <section className="rounded-[22px] border border-border bg-card p-4 shadow-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -253,53 +265,95 @@ export function Billing({ onNavigateToTab }: BillingProps) {
         </section>
       )}
 
-      {summary.planCode === 'free' && (
-        <section className="space-y-4 rounded-[26px] border border-primary/15 bg-card p-5 shadow-card">
-          <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Sparkles className="h-5 w-5" /></span>
-            <div>
-              <h2 className="text-[18px] font-bold tracking-tight text-foreground">Move to Plus when automation saves you time</h2>
-              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Manual tracking and data export stay free. Plus adds protected cloud backup, deeper analysis and advanced exports. Bank import and automation rules are coming soon and are not part of what you pay for today.</p>
-            </div>
+      {summary.planCode !== 'pro' && (
+        <section className="space-y-4" aria-label="Choose a plan">
+          <div className="px-1">
+            <h2 className="text-[20px] font-bold tracking-tight text-foreground">
+              {summary.planCode === 'free' ? 'Pick the plan that fits' : 'Want bank auto-import?'}
+            </h2>
+            <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+              Manual tracking, backup and CSV export stay free. Cancel any time. Your data is never deleted.
+            </p>
           </div>
-
           <SegmentedControl
             value={period}
             onChange={setPeriod}
             options={[
               { value: 'monthly', label: 'Monthly' },
-              { value: 'annual', label: `Annual · Save ₹${annualSavings}` },
+              { value: 'annual', label: `Yearly · Save ${Math.max(annualSaving('plus').percent, annualSaving('pro').percent)}%` },
             ]}
             ariaLabel="Billing period"
           />
-
-          <div className="flex items-end justify-between">
-            <div>
-              <span className="text-[30px] font-bold tracking-tight text-foreground">₹{plusPrice.amount}</span>
-              <span className="ml-1 text-[12px] text-muted-foreground">/{period === 'annual' ? 'year' : 'month'}</span>
-            </div>
-            {period === 'annual' && <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] font-bold text-emerald-600">Best value</span>}
-          </div>
-
-          <div className="space-y-2.5">
-            {['advanced_analytics', 'advanced_insights', 'advanced_export'].map((key) => (
-              <div key={key} className="flex items-center gap-2.5 text-[13px] text-foreground">
-                <Check className="h-4 w-4 text-emerald-500" />
-                {FEATURE_CATALOG[key as FeatureKey].label}
-              </div>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void openCheckout()}
-            disabled={busy !== null}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-4 text-[14px] font-bold text-primary-foreground disabled:opacity-60"
-          >
-            {busy === 'checkout' ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
-            {user ? 'Upgrade securely' : 'Sign in to upgrade'}
-          </button>
-
+          {PLAN_ORDER.map((code) => {
+            const plan = PLAN_CATALOG[code]
+            const isCurrent = summary.planCode === code
+            const paid = code !== 'free'
+            const saving = paid ? annualSaving(code as PaidPlanCode) : null
+            const rank = PLAN_ORDER.indexOf(code)
+            const currentRank = PLAN_ORDER.indexOf(summary.planCode)
+            return (
+              <article
+                key={code}
+                className={`relative overflow-hidden rounded-[26px] border bg-card p-5 shadow-card ${plan.highlight ? 'border-primary/50 ring-1 ring-primary/30' : 'border-border'}`}
+              >
+                {plan.badge && paid && (
+                  <span className="absolute right-4 top-4 rounded-full bg-primary px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-primary-foreground">{plan.badge}</span>
+                )}
+                <h3 className="text-[18px] font-bold text-foreground">{plan.name}</h3>
+                <p className="mt-0.5 pr-24 text-[12px] leading-relaxed text-muted-foreground">{plan.description}</p>
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
+                  {!paid ? (
+                    <span className="text-[30px] font-bold tracking-tight text-foreground">₹0</span>
+                  ) : period === 'annual' && saving ? (
+                    <>
+                      <span className="text-[30px] font-bold tracking-tight text-foreground">₹{Math.round(saving.perMonth)}</span>
+                      <span className="text-[12px] text-muted-foreground">/month</span>
+                      <span className="text-[12px] text-muted-foreground line-through">₹{plan.monthly.india.amount}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-[30px] font-bold tracking-tight text-foreground">₹{plan.monthly.india.amount}</span>
+                      <span className="text-[12px] text-muted-foreground">/month</span>
+                    </>
+                  )}
+                </div>
+                {paid && period === 'annual' && saving && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] text-muted-foreground">₹{saving.annual} billed once a year</span>
+                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600">
+                      Save ₹{saving.saved} · {saving.percent}% off
+                    </span>
+                  </div>
+                )}
+                {paid && period === 'monthly' && saving && (
+                  <p className="mt-1.5 text-[12px] text-muted-foreground">
+                    Pay yearly at ₹{saving.annual} and get {saving.monthsFree} months free.
+                  </p>
+                )}
+                <ul className="mt-4 space-y-2">
+                  {plan.perks.map((perk) => (
+                    <li key={perk} className="flex items-start gap-2.5 text-[13px] text-foreground">
+                      <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" aria-hidden="true" />
+                      {perk}
+                    </li>
+                  ))}
+                </ul>
+                {isCurrent ? (
+                  <p className="mt-5 rounded-2xl bg-secondary py-3 text-center text-[13px] font-semibold text-muted-foreground">Your current plan</p>
+                ) : paid && rank > currentRank ? (
+                  <button
+                    type="button"
+                    onClick={() => void openCheckout(code as PaidPlanCode)}
+                    disabled={busy !== null}
+                    className={`mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-[14px] font-bold disabled:opacity-60 ${plan.highlight ? 'bg-primary text-primary-foreground' : 'border border-primary/40 bg-primary/5 text-primary'}`}
+                  >
+                    {busy === 'checkout' && busyPlan === code ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
+                    {user ? (summary.planCode === 'free' ? `Get ${plan.name}` : `Upgrade to ${plan.name}`) : 'Sign in to upgrade'}
+                  </button>
+                ) : null}
+              </article>
+            )
+          })}
           {summary.trialEligible && (
             <button
               type="button"
@@ -307,10 +361,10 @@ export function Billing({ onNavigateToTab }: BillingProps) {
               disabled={busy !== null}
               className="min-h-11 w-full rounded-2xl border border-border bg-background px-4 text-[13px] font-semibold text-foreground disabled:opacity-60"
             >
-              {busy === 'trial' ? 'Starting trial…' : 'Try Plus free for 14 days'}
+              {busy === 'trial' ? 'Starting trial…' : 'Try Plus free for 14 days. No card needed.'}
             </button>
           )}
-          <p className="text-center text-[10px] leading-relaxed text-muted-foreground">No paid access starts until the server verifies the provider. Taxes may apply when live billing is enabled.</p>
+          <p className="text-center text-[10px] leading-relaxed text-muted-foreground">Prices include taxes. Paid access starts only after the server verifies your payment.</p>
         </section>
       )}
 
@@ -323,14 +377,24 @@ export function Billing({ onNavigateToTab }: BillingProps) {
           <LockKeyhole className="h-4 w-4 text-muted-foreground" />
         </div>
         <div className="overflow-hidden rounded-[22px] border border-border bg-card shadow-card">
-          <div className="grid grid-cols-[1fr_54px_54px] border-b border-border bg-secondary/40 px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            <span>Feature</span><span className="text-center">Free</span><span className="text-center text-primary">Plus</span>
+          <div className="grid grid-cols-[1fr_44px_44px_44px] border-b border-border bg-secondary/40 px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            <span>Feature</span><span className="text-center">Free</span><span className="text-center text-primary">Plus</span><span className="text-center text-primary">Pro</span>
           </div>
           {comparisonFeatures.map((key, index) => (
-            <div key={key} className={`grid min-h-12 grid-cols-[1fr_54px_54px] items-center px-4 py-2.5 ${index < comparisonFeatures.length - 1 ? 'border-b border-border' : ''}`}>
+            <div key={key} className={`grid min-h-12 grid-cols-[1fr_44px_44px_44px] items-center px-4 py-2.5 ${index < comparisonFeatures.length - 1 ? 'border-b border-border' : ''}`}>
               <span className="text-[12px] font-medium text-foreground">{FEATURE_CATALOG[key].label}</span>
-              <span className="flex justify-center">{PLAN_CATALOG.free.features[key].enabled ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-muted-foreground/50" />}</span>
-              <span className="flex justify-center">{PLAN_CATALOG.plus.features[key].enabled ? <Check className="h-4 w-4 text-primary" /> : <X className="h-4 w-4 text-muted-foreground/50" />}</span>
+              {PLAN_ORDER.map((code) => {
+                const feature = PLAN_CATALOG[code].features[key]
+                return (
+                  <span key={code} className="flex justify-center text-[11px] font-semibold text-foreground">
+                    {!feature.enabled
+                      ? <X className="h-4 w-4 text-muted-foreground/50" />
+                      : key === 'automation_rules' && feature.limit !== undefined
+                        ? (feature.limit >= 200 ? '∞' : feature.limit)
+                        : <Check className={`h-4 w-4 ${code === 'free' ? 'text-emerald-500' : 'text-primary'}`} />}
+                  </span>
+                )
+              })}
             </div>
           ))}
         </div>
@@ -386,7 +450,7 @@ export function Billing({ onNavigateToTab }: BillingProps) {
         <p className="rounded-2xl bg-secondary p-4 text-center text-[12px] text-muted-foreground">Renewal is cancelled. Your paid access continues through {formatDate(summary.subscription.currentPeriodEndsAt)}.</p>
       )}
 
-      {isOperator && onNavigateToTab && (
+      {(isOperator || summary.isAdmin) && onNavigateToTab && (
         <button type="button" onClick={() => onNavigateToTab('billingadmin')} className="min-h-11 w-full rounded-2xl border border-border text-[12px] font-semibold text-muted-foreground">
           Open billing administration
         </button>
@@ -394,10 +458,10 @@ export function Billing({ onNavigateToTab }: BillingProps) {
 
       <ConfirmDialog
         isOpen={showCancel}
-        title="Cancel Plus renewal?"
-        message={`Plus will stay active until ${formatDate(summary.subscription?.currentPeriodEndsAt)}. Your local data and free features remain available.`}
+        title={`Cancel ${summary.planName} renewal?`}
+        message={`${summary.planName} will stay active until ${formatDate(summary.subscription?.currentPeriodEndsAt)}. Your local data and free features remain available.`}
         confirmLabel="Cancel renewal"
-        cancelLabel="Keep Plus"
+        cancelLabel={`Keep ${summary.planName}`}
         variant="danger"
         onConfirm={() => void cancel()}
         onCancel={() => setShowCancel(false)}

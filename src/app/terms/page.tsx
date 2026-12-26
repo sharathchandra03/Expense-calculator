@@ -11,7 +11,7 @@ export default function TermsPage() {
     >
       <section>
         <h2>The service</h2>
-        <p>PennyFlow lets you record and analyse your own money. Core manual tracking, local backup and data export are free. Plus is an optional paid plan that adds maintained cloud backup, deeper analysis and advanced exports.</p>
+        <p>PennyFlow lets you record and analyse your own money. Core manual tracking, local backup and data export are free. Plus and Pro are optional paid plans. Plus adds deeper analysis, insights and advanced exports. Pro adds automatic bank and UPI import and unlimited auto-categorise rules.</p>
       </section>
       <section>
         <h2>Your data and your responsibility</h2>
@@ -20,9 +20,9 @@ export default function TermsPage() {
       <section>
         <h2>Subscriptions and cancellation</h2>
         <ul>
-          <li>Plus renews monthly or annually until cancelled. Prices and renewal dates are shown before you pay.</li>
-          <li>You can cancel renewal in Plan &amp; billing at any time. Plus stays active until the end of the paid period.</li>
-          <li>If Plus ends, your data stays on your device and remains readable and exportable. New cloud backups stop.</li>
+          <li>Plus and Pro renew monthly or yearly until cancelled. Prices and renewal dates are shown before you pay.</li>
+          <li>You can cancel renewal in Plan &amp; billing at any time. Your plan stays active until the end of the paid period. If you upgrade from Plus to Pro, the Plus renewal stops and Pro starts immediately.</li>
+          <li>If a paid plan ends, your data stays on your device and remains readable and exportable. Cloud backup stays free. Features above your new plan, such as extra rules, stop running but nothing is deleted.</li>
           <li>Refunds follow the policy shown at checkout and applicable law.</li>
         </ul>
       </section>

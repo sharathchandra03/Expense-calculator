@@ -309,6 +309,22 @@ export function summarizeCashBasis(transactions: Transaction[], cardAccountIds: 
   }
 }
 
+/**
+ * Carry forward: the money left over (or overspent) before `startDate`
+ * (YYYY-MM-DD). Same Money in − Money out rule as the period totals, so adding
+ * it to a period gives the running balance. Pass `cardAccountIds` to use the
+ * cash basis (Home), where credit card spending counts when the bill is paid.
+ */
+export function carryForwardBefore(
+  transactions: Transaction[],
+  startDate: string,
+  cardAccountIds?: ReadonlySet<string>,
+): number {
+  const earlier = transactions.filter(t => t.date && t.date < startDate)
+  if (!earlier.length) return 0
+  return cardAccountIds ? summarizeCashBasis(earlier, cardAccountIds).net : moneyFlow(earlier).net
+}
+
 /** Rows that add to income (earnings, payouts, profitable sales) or to spending. */
 export function cashFlowTransactions(transactions: Transaction[], side: 'income' | 'expense'): Transaction[] {
   return transactions.filter(transaction => side === 'income' ? incomeAmount(transaction) > 0 : isConsumption(transaction))

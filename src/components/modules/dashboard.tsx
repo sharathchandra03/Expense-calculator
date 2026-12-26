@@ -30,7 +30,7 @@ import { QuickActions } from '@/components/modules/quick-actions'
 import { BudgetPulse } from '@/components/modules/budget-pulse'
 import { MonthSpendChart } from '@/components/modules/month-spend-chart'
 import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
-import { currentMonthPrefix, isConsumption, moneyFlow, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { carryForwardBefore, currentMonthPrefix, isConsumption, moneyFlow, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
 import { getAppConfig } from '@/lib/app-config'
 
 interface DashboardProps {
@@ -298,6 +298,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   //  - paying a card bill (a transfer INTO a card) counts as the expense instead,
   //  - other transfers between your own accounts are ignored.
   // Budgets, Analytics and Insights still count card purchases when they happen.
+  const carryOn = React.useMemo(() => getAppConfig().carryOverEnabled, [])
   const heroStats = React.useMemo(() => {
     const cardIds = new Set(safeAccounts.filter(isCard).map(a => a.id))
     const now = new Date()
@@ -305,11 +306,16 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     const ym = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`
     const inPeriod = (d: string) => heroPeriod === 'all' || d.startsWith(heroPeriod === 'year' ? `${y}-` : ym)
     const flow = summarizeCashBasis(safeAllTransactions.filter(tx => tx.date && inPeriod(tx.date)), cardIds)
-    const { income, spent: totalOut, cardBills, skippedCardSpend, invested, net } = flow
+    // Settings > "Carry forward balance": what was left (or overspent) before this period starts.
+    const periodStart = heroPeriod === 'year' ? `${y}-01-01` : `${ym}-01`
+    const carry = carryOn && heroPeriod !== 'all' ? carryForwardBefore(safeAllTransactions, periodStart, cardIds) : 0
+    const { income, spent: totalOut, cardBills, skippedCardSpend, invested } = flow
+    const net = flow.net + carry
     const lendingIn = flow.flow.in.repaidToYou + flow.flow.in.borrowed
     const lendingOut = flow.flow.out.lentOut + flow.flow.out.repaidByYou
-    return { income, spent: totalOut, cardBills, skippedCardSpend, invested, lendingIn, lendingOut, net, pct: income > 0 ? Math.round((net / income) * 100) : 0, hasCards: cardIds.size > 0 }
-  }, [safeAllTransactions, safeAccounts, heroPeriod])
+    const moneyIn = income + Math.max(0, carry)
+    return { income, carry, spent: totalOut, cardBills, skippedCardSpend, invested, lendingIn, lendingOut, net, pct: moneyIn > 0 ? Math.round((net / moneyIn) * 100) : 0, hasCards: cardIds.size > 0 }
+  }, [safeAllTransactions, safeAccounts, heroPeriod, carryOn])
   const heroLabel = heroPeriod === 'all' ? 'overall' : HERO_PERIODS.find(p => p.value === heroPeriod)!.label.toLowerCase()
 
   return (
@@ -417,6 +423,11 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
               <span className="flex min-w-0 flex-1 flex-col leading-none">
                 <span className="text-[9.5px] font-medium uppercase tracking-wider text-white/60">Income</span>
                 <FitAmount max={20} min={12} className="mt-1 font-bold leading-none tabular-nums text-white">{formatCurrency(heroStats.income)}</FitAmount>
+                {Math.abs(heroStats.carry) >= 0.005 && (
+                  <span className="mt-1.5 truncate text-[10px] font-medium leading-none text-white/70">
+                    {heroStats.carry < 0 ? '−' : '+'}{formatCurrency(Math.abs(heroStats.carry))} carry forward
+                  </span>
+                )}
               </span>
             </div>
             <div className="flex w-[34%] flex-shrink-0 flex-col gap-1.5">

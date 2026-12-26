@@ -387,7 +387,7 @@ export function Settings({ onNavigateToTab }: { onNavigateToTab?: (tab: string) 
             />
             <ToggleRow
               label="Carry Forward Balance"
-              description="Add last months' leftover money to the next month's balance"
+              description="Add earlier leftover money to the next period's balance, shown as Carry forward in Transactions, Analytics and Home"
               value={config.carryOverEnabled}
               onChange={(v) => setCfg('carryOverEnabled', v)}
             />

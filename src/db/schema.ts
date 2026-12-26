@@ -26,6 +26,10 @@ export interface Transaction {
   plannedOccurrenceDate?: string; // YYYY-MM-DD; can differ from date when manually completed early/late
   // Automated bank import (all optional; manual transactions never set these).
   source?: 'manual' | 'imported';
+  /** File import this row came from. Lets the whole import be undone later. */
+  importBatchId?: string;
+  importBatchAt?: string; // ISO timestamp of the import
+  importBatchLabel?: string; // e.g. the file name
   importedId?: string; // ImportedTransaction.id (fingerprint) this row mirrors
   paymentMode?: string; // UPI | IMPS | NEFT | CARD | ATM | …
   confidence?: number; // 0..1 auto-categorisation confidence

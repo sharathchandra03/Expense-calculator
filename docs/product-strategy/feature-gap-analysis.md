@@ -31,7 +31,7 @@ Recommendations use a RICE-style relative score:
 | Real SaaS entitlements and billing | No customer can buy or securely receive paid access | All commercial benchmarks have a billing authority | Direct recurring revenue | High | 5 | 5 | 1.0 | 8 | 31.3 | P0 revenue |
 | Honest plan/billing/cancellation UX | Current Pro labels are cosmetic and restore purchase is fake | FTC action against hard-to-cancel subscriptions; all paid competitors expose plan management | Direct conversion and trust | Medium | 5 | 5 | 1.0 | 4 | 62.5 | P0 revenue |
 | Production India bank/UPI import | Manual logging is the largest ongoing effort | Fold's core positioning and paid limits; Spendee/Wallet reserve bank sync for Premium | Very high | Very high, includes FIU/provider work | 5 | 5 | 0.9 | 12 | 18.8 | P1 strategic |
-| Reliable cloud sync with conflict handling | Users want device recovery and continuity | Spendee includes sync even free; paid tools treat it as baseline | High if trustworthy | High | 4 | 5 | 0.9 | 8 | 22.5 | P1 strategic |
+| Reliable cloud sync with conflict handling | Users want device recovery and continuity | Spendee includes sync even free; paid tools treat it as baseline | Retention driver. Backup is free; conflict-safe multi-device sync may justify Plus later | High | 4 | 5 | 0.9 | 8 | 22.5 | P1 strategic |
 | Transaction rules and learned categorization | Repeated corrections waste time | Rocket Money and Copilot charge for rules/learning; PennyFlow already has a bank-import preference model | High | Medium | 4 | 4 | 0.9 | 5 | 28.8 | P1 growth |
 | Advanced analytics with correct drill-down | Users need reasons, not only totals | Monarch Plus, Copilot and paid Wallet/Spendee reports show WTP | Medium-high | Medium | 4 | 4 | 0.9 | 5 | 28.8 | P1 growth |
 | Explainable financial-health trends | A point-in-time score does not show progress | Competitors sell planning/forecasting; PennyFlow already computes the factors | Medium | Low-medium | 4 | 4 | 0.85 | 3 | 45.3 | Quick win after math fixes |
@@ -76,7 +76,7 @@ Useful for activation and retention, with some free access:
 
 These save recurring time or require a maintained service:
 
-- Reliable cloud sync and multi-device continuity.
+- Conflict-safe multi-device sync (cloud backup and restore are already free).
 - Live bank/UPI import and on-demand synchronization.
 - Learned transaction rules and bulk recategorization.
 - Advanced analytics, comparisons and drill-down reports.
@@ -115,6 +115,26 @@ Do not launch these before the underlying feature exists:
 - Enterprise administration.
 - Lifetime entitlement to services with recurring provider costs.
 
+## Status of quick wins (2026-12-27 audit)
+| Quick win | Status |
+|---|---|
+| Backup coverage and truthful labels | Done |
+| Transfer and credit-card semantics | Done (`LedgerAccountingService`) |
+| Search results open the record's module | Done. Rows open Ledger, Bills, Goals, Lending or Assets |
+| Notifications open their module | Done. Subscription renewal alerts added |
+| One export flow | Partly. Export Sheet gates XLSX; other screens keep simple CSV buttons |
+| Health factor history | Done. Daily snapshots; trend view is Plus |
+| Entitlement-aware Pro marker | Done (`PlanLock`, `FeatureGate`) |
+## Medium-term items built (2026-12-27)
+| Item | Status |
+|---|---|
+| Transaction rules | Done (Plus). Rules screen, Quick Add, file import, bank import, bulk apply |
+| Import mapping and rollback | Done. Target account picker, per-account duplicates, undo whole import |
+| Planned cash-flow forecast and alerts | Done. 30 days free, 90 days Plus, shortfall notification |
+| Renewal alerts | Done |
+| Report drill-down | Done. Statistics category rows open their entries |
+| Real split settlement | Already built before this audit (exact, percent, shares, reimbursement) |
+| Live bank provider, household collaboration, investment aggregation, API/MCP, AI chat | Not built. They need provider onboarding or a new server-side tenant model |
 ## Quick wins
 
 1. Fix backup table coverage and truthful labels.
