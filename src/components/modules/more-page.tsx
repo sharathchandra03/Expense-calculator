@@ -439,44 +439,80 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
         </motion.button>
 
-        <MoreSection title="Money" icon={Wallet} count={MONEY_GRID.length}>
-          <div className="grid grid-cols-2 gap-2.5">
-            {MONEY_GRID.map((item, index) => (
-              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} wide={MONEY_GRID.length % 2 === 1 && index === MONEY_GRID.length - 1} />
+        {/* ── 01 Money: one feature tile + compact light tiles ───── */}
+        <MoreSection index="01" title="Money" caption="Everyday tools" count={MONEY_GRID.length}>
+          <div className="grid grid-cols-2 gap-2">
+            {MONEY_GRID.map((item, index) => index === 0 ? (
+              <FeatureTile
+                key={item.id}
+                item={item}
+                hint={stats?.hints[item.id] ?? item.hint}
+                figure={stats ? kpiMoney(stats.monthSpent) : undefined}
+                figureLabel="spent this month"
+                art="bars"
+                className="col-span-2"
+                onClick={() => openItem(item)}
+              />
+            ) : (
+              <CompactTile key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
             ))}
           </div>
         </MoreSection>
-
-        <MoreSection title="Views & insights" icon={Sparkles} count={VIEW_GRID.length}>
-          <CellGrid cols={3}>
-            {VIEW_GRID.map((item) => (
-              <ViewCell key={item.id} item={item} onClick={() => openItem(item)} />
-            ))}
-          </CellGrid>
-        </MoreSection>
-
-        <MoreSection title="Manage" icon={Landmark} count={MANAGE_GRID.length}>
-          <div className="grid grid-cols-2 gap-2.5">
-            {MANAGE_GRID.map((item, index) => (
-              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} wide={MANAGE_GRID.length % 2 === 1 && index === MANAGE_GRID.length - 1} />
+        {/* ── 02 Views & insights: two dark feature tiles + a quick-view dock ── */}
+        <MoreSection index="02" title="Views & insights" caption="See it differently" count={VIEW_GRID.length}>
+          <div className="grid grid-cols-2 gap-2">
+            {VIEW_GRID.slice(0, 2).map((item, i) => (
+              <FeatureTile
+                key={item.id}
+                item={item}
+                hint={i === 0 ? 'Trends & reports' : 'What changed and why'}
+                art={i === 0 ? 'ring' : 'spark'}
+                compact
+                onClick={() => openItem(item)}
+              />
             ))}
           </div>
+          <Tray>
+            <div className="grid grid-cols-4">
+              {VIEW_GRID.slice(2).map((item) => (
+                <DockButton key={item.id} item={item} onClick={() => openItem(item)} />
+              ))}
+            </div>
+          </Tray>
         </MoreSection>
-
-        <MoreSection title="Help & app" icon={HelpCircle}>
-          <div className="pf-more-card overflow-hidden rounded-[20px]">
-            <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
-            <ListRow icon={Star} label="Rate app" onClick={() => setRateOpen(true)} />
-            <ListRow icon={Mail} label="Contact us" onClick={() => onNavigateToTab('contact')} />
-            <ListRow icon={MessageSquare} label="Query / feedback" onClick={() => onNavigateToTab('support')} />
-            <ListRow icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('faq')} />
-            <ListRow icon={Info} label="About app" onClick={() => onNavigateToTab('about')} last={!isOperator} />
-            {isOperator && (
-              <ListRow icon={ShieldCheck} label="Support Inbox" onClick={() => onNavigateToTab('supportadmin')} last />
-            )}
-          </div>
+        {/* ── 03 Manage: compact two-column rows in one tray ───────── */}
+        <MoreSection index="03" title="Manage" caption="Accounts, wealth and sharing" count={MANAGE_GRID.length}>
+          <Tray>
+            <div className="grid grid-cols-2">
+              {MANAGE_GRID.map((item, index) => (
+                <TrayRow
+                  key={item.id}
+                  item={item}
+                  hint={stats?.hints[item.id]}
+                  index={index}
+                  total={MANAGE_GRID.length}
+                  onClick={() => openItem(item)}
+                />
+              ))}
+            </div>
+          </Tray>
         </MoreSection>
-
+        {/* ── 04 Help & app: icon grid ─────────────────────────────── */}
+        <MoreSection index="04" title="Help & app" caption="We are here">
+          <Tray>
+            <div className="grid grid-cols-3">
+              <HelpCell icon={Megaphone} label="Invite" onClick={handleInvite} />
+              <HelpCell icon={Star} label="Rate app" onClick={() => setRateOpen(true)} />
+              <HelpCell icon={Mail} label="Contact us" onClick={() => onNavigateToTab('contact')} />
+              <HelpCell icon={MessageSquare} label="Feedback" onClick={() => onNavigateToTab('support')} />
+              <HelpCell icon={HelpCircle} label="FAQs" onClick={() => onNavigateToTab('faq')} />
+              <HelpCell icon={Info} label="About" onClick={() => onNavigateToTab('about')} />
+              {isOperator && (
+                <HelpCell icon={ShieldCheck} label="Support inbox" onClick={() => onNavigateToTab('supportadmin')} wide />
+              )}
+            </div>
+          </Tray>
+        </MoreSection>
         <motion.div variants={rise} className="space-y-3">
           <button
             onClick={() => setShowSignOutConfirm(true)}
@@ -663,40 +699,33 @@ function EditProfileSheet({
 }
 
 /* ── Reusable pieces ─────────────────────────────────────────────── */
-function MoreSection({ title, icon: Icon, count, children }: { title: string; icon: React.ElementType; count?: number; children: React.ReactNode }) {
+/** Editorial section header: gold index, title, quiet caption and item count. */
+function MoreSection({ index, title, caption, count, children }: {
+  index: string; title: string; caption: string; count?: number; children: React.ReactNode
+}) {
   return (
-    <motion.section variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }} className="space-y-3">
-      <div className="flex items-center gap-2.5 px-0.5">
-        <h2 className="pf-section-pill flex items-center gap-2 rounded-full py-1 pl-1 pr-3">
-          <span className="pf-jewel flex h-6 w-6 items-center justify-center rounded-full">
-            <Icon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-          </span>
-          <span className="text-[12.5px] font-bold tracking-tight text-foreground">{title}</span>
-        </h2>
-        <span aria-hidden="true" className="pf-section-rule h-px flex-1" />
+    <motion.section variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }} className="space-y-3" aria-label={title}>
+      <div className="flex items-start gap-2.5 px-1">
+        <span className="pf-index mt-[3px] text-[12px] font-bold tabular-nums leading-none">{index}</span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[17px] font-bold leading-none tracking-[-0.02em] text-foreground">{title}</h2>
+          <p className="mt-1.5 text-[11.5px] leading-none text-muted-foreground">{caption}</p>
+        </div>
         {typeof count === 'number' && (
-          <span className="text-[10.5px] font-semibold tabular-nums text-muted-foreground">{count}</span>
+          <span className="rounded-md bg-[color-mix(in_srgb,var(--primary)_8%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+            {count}
+          </span>
         )}
       </div>
       {children}
     </motion.section>
   )
 }
-
-/** One bordered card; 1px gaps over the border colour draw hairline dividers between cells. */
-function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }) {
+/** Double-bezel tray: a tinted outer shell holding one inner surface. */
+function Tray({ children }: { children: React.ReactNode }) {
   return (
-    <div className="pf-more-card overflow-hidden rounded-[20px]">
-      <div
-        className={cn(
-          'grid gap-px bg-[color-mix(in_srgb,var(--primary)_10%,var(--border))]',
-          cols === 2 ? 'grid-cols-2' : 'grid-cols-3'
-        )}
-      >
-        {children}
-        {/* Odd trailing cell: fill the gap so the divider grid stays clean */}
-        {React.Children.count(children) % cols !== 0 && <div className="bg-card" />}
-      </div>
+    <div className="pf-tray rounded-[24px] p-1.5">
+      <div className="pf-tray-core overflow-hidden rounded-[19px]">{children}</div>
     </div>
   )
 }
@@ -715,43 +744,89 @@ function KpiTile({ label, value, caption, onClick, warn, negative }: {
     </button>
   )
 }
-function IconTile({
-  icon: Icon,
-  size = 'md',
-  tone = 'default',
-}: {
-  icon: React.ElementType
-  size?: 'md' | 'lg'
-  tone?: 'default' | 'pro'
-}) {
+/** Decorative, static line art for the dark feature tiles. */
+function TileArt({ kind }: { kind: 'bars' | 'ring' | 'spark' }) {
+  if (kind === 'bars') {
+    const h = [10, 18, 13, 24, 16, 30, 21, 36]
+    return (
+      <svg viewBox="0 0 96 40" className="h-10 w-24" aria-hidden="true">
+        {h.map((v, i) => (
+          <rect key={i} x={i * 12 + 2} y={40 - v} width="7" height={v} rx="2.5"
+            fill={i === h.length - 1 ? '#f6d889' : 'rgba(255,255,255,0.18)'} />
+        ))}
+      </svg>
+    )
+  }
+  if (kind === 'ring') {
+    return (
+      <svg viewBox="0 0 44 44" className="h-11 w-11" aria-hidden="true">
+        <circle cx="22" cy="22" r="17" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="5" />
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#f6d889" strokeWidth="5" strokeLinecap="round"
+          strokeDasharray="70 107" transform="rotate(-90 22 22)" />
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#a89bff" strokeWidth="5" strokeLinecap="round"
+          strokeDasharray="22 107" strokeDashoffset="-76" transform="rotate(-90 22 22)" />
+      </svg>
+    )
+  }
   return (
-    <span
-      className={cn(
-        'flex flex-shrink-0 items-center justify-center rounded-xl',
-        size === 'lg' ? 'h-11 w-11' : 'h-10 w-10',
-        tone === 'pro' ? 'pf-jewel pf-jewel-gold' : 'pf-jewel'
-      )}
-    >
-      <Icon className="h-[19px] w-[19px]" strokeWidth={2} />
-    </span>
+    <svg viewBox="0 0 64 40" className="h-10 w-16" aria-hidden="true">
+      <path d="M2 32 C 14 30, 18 12, 30 18 S 48 28, 62 6" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" strokeLinecap="round" />
+      <path d="M2 32 C 14 30, 18 12, 30 18 S 48 28, 62 6" fill="none" stroke="#f6d889" strokeWidth="2" strokeLinecap="round" strokeDasharray="4 70" />
+      <circle cx="62" cy="6" r="3" fill="#f6d889" />
+    </svg>
   )
 }
-
-
-function ManageCard({ item, hint, onClick, wide }: { item: GridItem; hint?: string; onClick: () => void; wide?: boolean }) {
+/** Dark "ink" tile with a gold icon, used for the most important destination of a section. */
+function FeatureTile({ item, hint, figure, figureLabel, art, compact, className, onClick }: {
+  item: GridItem; hint: string; figure?: string; figureLabel?: string
+  art: 'bars' | 'ring' | 'spark'; compact?: boolean; className?: string; onClick: () => void
+}) {
   const Icon = item.icon
   return (
     <button
       onClick={onClick}
       className={cn(
-        'pf-more-card group relative flex min-h-[60px] items-center gap-2.5 overflow-hidden rounded-2xl px-2.5 py-2 text-left transition-transform duration-200 active:scale-[0.97]',
-        wide && 'col-span-2',
+        'pf-ink group relative flex overflow-hidden rounded-[22px] text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98]',
+        compact ? 'min-h-[118px] flex-col justify-between p-3.5' : 'min-h-[92px] items-center gap-3 p-4',
+        className,
       )}
     >
-      <span className="pf-jewel relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl">
-        <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
+      <span className="pf-ink-glow pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full" aria-hidden="true" />
+      <span className="relative flex items-start justify-between gap-2">
+        <span className="pf-gold-tile flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[13px]">
+          <Icon className="h-[19px] w-[19px]" strokeWidth={1.7} />
+        </span>
+        {compact && <TileArt kind={art} />}
       </span>
-      <span className="relative block min-w-0 flex-1">
+      <span className={cn('relative min-w-0', !compact && 'flex-1')}>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-white">{item.label}</span>
+          {item.feature && <PlanLock feature={item.feature} />}
+        </span>
+        <span className="mt-0.5 block truncate text-[11.5px] text-white/60">{hint}</span>
+        {figure && (
+          <span className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-[17px] font-bold tabular-nums tracking-[-0.02em] text-[#f6d889]">{figure}</span>
+            <span className="text-[10.5px] text-white/50">{figureLabel}</span>
+          </span>
+        )}
+      </span>
+      {!compact && <span className="relative flex-shrink-0 self-end"><TileArt kind={art} /></span>}
+    </button>
+  )
+}
+/** Light tile: lavender squircle with a fine violet line icon. */
+function CompactTile({ item, hint, onClick }: { item: GridItem; hint?: string; onClick: () => void }) {
+  const Icon = item.icon
+  return (
+    <button
+      onClick={onClick}
+      className="pf-soft-tile group flex min-h-[58px] items-center gap-2.5 rounded-[18px] px-2.5 py-2 text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97]"
+    >
+      <span className="pf-line-tile flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[12px]">
+        <Icon className="h-[18px] w-[18px]" strokeWidth={1.7} />
+      </span>
+      <span className="block min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">{item.label}</span>
           {item.feature && <PlanLock feature={item.feature} />}
@@ -761,37 +836,58 @@ function ManageCard({ item, hint, onClick, wide }: { item: GridItem; hint?: stri
     </button>
   )
 }
-function ViewCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
+/** Quick-view button inside the Views dock. */
+function DockButton({ item, onClick }: { item: GridItem; onClick: () => void }) {
+  const Icon = item.icon
   return (
     <button
       onClick={onClick}
-      className="flex flex-col items-center justify-center gap-2.5 bg-card py-5 transition-colors hover:bg-accent active:bg-accent/70"
+      className="flex flex-col items-center justify-center gap-1.5 py-3 transition-colors active:bg-accent/70"
     >
-      <IconTile icon={item.icon} size="lg" />
-      <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-        {item.label}
-        {item.feature && <PlanLock feature={item.feature} />}
+      <span className="pf-line-tile flex h-10 w-10 items-center justify-center rounded-full">
+        <Icon className="h-[18px] w-[18px]" strokeWidth={1.7} />
       </span>
+      <span className="text-[11.5px] font-semibold text-foreground">{item.label}</span>
     </button>
   )
 }
-
-function ListRow({
-  icon: Icon, label, onClick, last,
-}: { icon: React.ElementType; label: string; onClick: () => void; last?: boolean }) {
+/** Compact two-column row inside the Manage tray, with hairline dividers. */
+function TrayRow({ item, hint, index, total, onClick }: {
+  item: GridItem; hint?: string; index: number; total: number; onClick: () => void
+}) {
+  const Icon = item.icon
+  const lastRow = index >= total - (total % 2 === 0 ? 2 : 1)
   return (
     <button
       onClick={onClick}
       className={cn(
-        'flex min-h-[54px] w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors hover:bg-accent active:bg-accent/70',
-        !last && 'border-b border-border/70'
+        'flex min-h-[56px] items-center gap-2.5 px-3 py-2.5 text-left transition-colors active:bg-accent/70',
+        index % 2 === 0 && 'border-r border-[color-mix(in_srgb,var(--primary)_9%,var(--border))]',
+        !lastRow && 'border-b border-[color-mix(in_srgb,var(--primary)_9%,var(--border))]',
       )}
     >
-      <span className="pf-jewel flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
-        <Icon className="h-4 w-4" strokeWidth={2} />
+      <Icon className="h-[18px] w-[18px] flex-shrink-0 text-primary" strokeWidth={1.7} />
+      <span className="block min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">{item.label}</span>
+          {item.feature && <PlanLock feature={item.feature} />}
+        </span>
+        <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground">{hint ?? item.hint}</span>
       </span>
-      <span className="flex-1 text-[14px] font-medium text-foreground">{label}</span>
-      <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground/70" />
+    </button>
+  )
+}
+/** Icon-over-label cell for the Help & app grid. */
+function HelpCell({ icon: Icon, label, onClick, wide }: {
+  icon: React.ElementType; label: string; onClick: () => void; wide?: boolean
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn('flex flex-col items-center justify-center gap-1.5 py-3.5 transition-colors active:bg-accent/70', wide && 'col-span-3 border-t border-[color-mix(in_srgb,var(--primary)_9%,var(--border))]')}
+    >
+      <Icon className="h-5 w-5 text-primary" strokeWidth={1.6} />
+      <span className="text-[11.5px] font-semibold text-foreground">{label}</span>
     </button>
   )
 }

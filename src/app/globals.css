@@ -398,11 +398,59 @@ button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, 
   border: 1px solid transparent;
   box-shadow: 0 1px 2px rgba(36, 26, 82, 0.05), 0 10px 24px -18px rgba(76, 63, 214, 0.45);
 }
-.pf-section-pill {
-  background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 14%, var(--card)), var(--card));
-  border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
-  box-shadow: 0 4px 12px -8px rgba(76, 63, 214, 0.55), inset 0 1px 0 rgba(255,255,255,0.6);
+
+/* ---- More page v3: ink feature tiles, gold accents, soft light tiles, double-bezel trays. ---- */
+.pf-index {
+  background: linear-gradient(180deg, #e7c16c, #b98a2e);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  padding-bottom: 3px;
 }
-.pf-section-rule {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 28%, transparent), rgba(246, 216, 137, 0.35) 45%, transparent);
+.pf-ink {
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(124, 108, 255, 0.35) 0%, transparent 55%),
+    linear-gradient(150deg, #241b58 0%, #17123b 55%, #0f0c26 100%);
+  box-shadow:
+    0 14px 30px -18px rgba(23, 18, 59, 0.85),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.pf-ink::after {
+  /* fine dot texture, static */
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1.2px);
+  background-size: 12px 12px;
+  -webkit-mask-image: linear-gradient(110deg, transparent 35%, #000 100%);
+  mask-image: linear-gradient(110deg, transparent 35%, #000 100%);
+}
+.pf-ink-glow { background: radial-gradient(circle, rgba(246, 216, 137, 0.22), transparent 65%); }
+.pf-gold-tile {
+  color: #2a1f6b;
+  background: linear-gradient(150deg, #fdf0c4 0%, #f6d889 45%, #d6a548 100%);
+  box-shadow: 0 6px 16px -8px rgba(214, 165, 72, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.pf-soft-tile {
+  background: linear-gradient(160deg, var(--card) 0%, color-mix(in srgb, var(--primary) 4%, var(--card)) 100%);
+  box-shadow:
+    0 1px 2px rgba(36, 26, 82, 0.05),
+    0 8px 20px -16px rgba(76, 63, 214, 0.45),
+    inset 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.pf-line-tile {
+  color: var(--primary);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--primary) 12%, var(--card)), color-mix(in srgb, var(--primary) 5%, var(--card)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 16%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.pf-tray {
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.pf-tray-core {
+  background: var(--card);
+  box-shadow: 0 1px 2px rgba(36, 26, 82, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
