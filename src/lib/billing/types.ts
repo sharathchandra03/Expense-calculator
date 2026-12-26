@@ -140,6 +140,8 @@ export interface BillingSummary {
   customerEmail?: string
   /** True for billing administrators. Shows the administration entry without any client email list. */
   isAdmin?: boolean
+  /** False when the server cannot read plan records, so the plan shown is only the Free default. */
+  serverStorage?: boolean
 }
 
 export interface PublicPlan {

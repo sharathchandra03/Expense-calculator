@@ -206,6 +206,11 @@ export function Billing({ onNavigateToTab }: BillingProps) {
     <div className="space-y-6 pb-8">
       <PageHeader title="Plan & billing" subtitle="Clear access, limits and renewal details" />
 
+      {user && summary.serverStorage === false && (
+        <div role="alert" className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-[12px] leading-relaxed text-red-700 dark:text-red-300">
+          <strong>Your plan could not be read from the server.</strong> The screen is showing the Free default until this is fixed.
+        </div>
+      )}
       {!summary.enforcementEnabled && (
         <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-[12px] leading-relaxed text-amber-800 dark:text-amber-200">
           <strong>Billing rollout is not enforced.</strong> Existing app access remains open, and PennyFlow will not simulate a successful payment.

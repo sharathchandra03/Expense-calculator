@@ -22,5 +22,7 @@ export async function GET() {
     mode,
     checkoutConfigured,
     enforcementEnabled: mode !== 'off' && entitlementEnforcementRequested() && databaseEnforcement,
+    // True when the server can read plan records (SUPABASE_SERVICE_ROLE_KEY is set). No secret is exposed.
+    serverStorage: isBillingStoreConfigured(),
   })
 }

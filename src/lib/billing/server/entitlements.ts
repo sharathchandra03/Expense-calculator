@@ -102,6 +102,7 @@ export async function getBillingSummary(userId: string, email?: string): Promise
     trialEligible: storeOperational && !customer?.trialStartedAt && !subscriptions.some((row) => row.status === 'trialing' || row.status === 'active'),
     customerEmail: customer?.email ?? email,
     isAdmin,
+    serverStorage: storeOperational,
   }
 }
 
