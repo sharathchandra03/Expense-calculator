@@ -266,8 +266,12 @@ export default function Home() {
   useEffect(() => {
     if (!dbReady) return
     const refresh = () => {
-      if (document.visibilityState === 'visible') NotificationGenerator.generateAll().catch(() => {})
+      if (document.visibilityState !== 'visible') return
+      NotificationGenerator.generateAll().catch(() => {})
+      // Replies and status changes from support for this device's reports.
+      import('@/services/SupportService').then(m => m.refreshTicketUpdates()).catch(() => {})
     }
+    refresh()
     const timer = window.setInterval(refresh, 10 * 60 * 1000)
     document.addEventListener('visibilitychange', refresh)
     return () => {

@@ -21,7 +21,7 @@ import { HeroStars } from '@/components/ui/hero-stars'
 import { BackButton } from '@/components/ui/back-button'
 import { useToast } from '@/components/ui/toast-notification'
 import {
-  formatFileSize, readFileAsAttachment, submitSupportTicket, syncPendingTickets, validateAttachment,
+  formatFileSize, markRepliesSeen, readFileAsAttachment, refreshTicketUpdates, submitSupportTicket, syncPendingTickets, unreadReplies, validateAttachment,
   type SubmitTicketData,
 } from '@/services/SupportService'
 
@@ -89,9 +89,11 @@ export function HelpSupport({ onNavigateToTab }: { onNavigateToTab?: (tab: strin
   const { showToast } = useToast()
 
   useEffect(() => {
+    void refreshTicketUpdates()
     const handleOnline = async () => {
       const synced = await syncPendingTickets()
       if (synced > 0) showToast(`${synced} saved report${synced > 1 ? 's' : ''} sent`, 'success')
+      void refreshTicketUpdates()
     }
     window.addEventListener('online', handleOnline)
     return () => window.removeEventListener('online', handleOnline)
@@ -217,6 +219,7 @@ function SupportDashboard({ onCategorySelect, onViewHistory, onNavigate }: {
   const tickets = useLiveQuery(() => db.supportTickets.orderBy('createdAt').reverse().toArray(), []) ?? []
   const open = tickets.filter(t => t.status !== 'resolved' && t.status !== 'closed').length
   const pending = tickets.filter(t => t.syncStatus === 'pending').length
+  const newReplies = tickets.reduce((n, t) => n + unreadReplies(t), 0)
   const latest = tickets[0]
   const [featured, ...rest] = CATEGORIES
 
@@ -241,7 +244,10 @@ function SupportDashboard({ onCategorySelect, onViewHistory, onNavigate }: {
             {tickets.length}
           </span>
           <span className="relative min-w-0 flex-1">
-            <span className="block text-[14.5px] font-semibold text-white">Your reports</span>
+            <span className="flex items-center gap-2 text-[14.5px] font-semibold text-white">
+              Your reports
+              {newReplies > 0 && <span className="rounded-full bg-[#f6d889] px-2 py-0.5 text-[10.5px] font-bold text-[#2a1f6b]">{newReplies} new {newReplies === 1 ? 'reply' : 'replies'}</span>}
+            </span>
             <span className="block truncate text-[11.5px] text-white/60">
               {open ? `${open} open` : 'All answered'}{pending ? ` · ${pending} waiting to send` : ''}
               {latest ? ` · latest ${STATUS[latest.status].label.toLowerCase()}` : ''}
@@ -651,7 +657,7 @@ function TicketHistory({ onBack, onNew }: { onBack: () => void; onNew: () => voi
               return (
                 <li key={t.id} className={cn(i < list.length - 1 && 'border-b border-[color-mix(in_srgb,var(--primary)_9%,var(--border))]')}>
                   <button
-                    onClick={() => setOpenId(expanded ? null : t.id)}
+                    onClick={() => { setOpenId(expanded ? null : t.id); if (!expanded) void markRepliesSeen(t.id) }}
                     aria-expanded={expanded}
                     className="flex w-full items-center gap-3 px-3.5 py-3 text-left active:bg-accent/60"
                   >
@@ -659,7 +665,10 @@ function TicketHistory({ onBack, onNew }: { onBack: () => void; onNew: () => voi
                       <cat.icon className="h-[17px] w-[17px]" strokeWidth={1.7} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-semibold text-foreground">{t.subject}</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-semibold text-foreground">{t.subject}</span>
+                        {unreadReplies(t) > 0 && <span className="h-2 w-2 flex-shrink-0 rounded-full bg-primary" aria-label="New reply" />}
+                      </span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         <span className="font-mono">{t.id}</span>
                         <span aria-hidden="true">·</span>
@@ -686,6 +695,18 @@ function TicketHistory({ onBack, onNew }: { onBack: () => void; onNew: () => voi
                           {t.suggestion && <p className="whitespace-pre-wrap"><span className="font-semibold text-foreground">Idea: </span>{t.suggestion}</p>}
                           {typeof t.rating === 'number' && t.rating > 0 && <p>Rating: {'★'.repeat(t.rating)}</p>}
                           {t.attachments?.length ? <p>{t.attachments.length} image{t.attachments.length > 1 ? 's' : ''} attached</p> : null}
+                          {(t.messages ?? []).filter(m => m.sender === 'support').map(m => (
+                            <div key={m.id} className="mt-2 rounded-2xl rounded-tl-md bg-[color-mix(in_srgb,var(--primary)_8%,var(--card))] px-3.5 py-2.5 ring-1 ring-inset ring-[color-mix(in_srgb,var(--primary)_14%,transparent)]">
+                              <p className="mb-1 flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-primary">
+                                <ShieldCheck className="h-3.5 w-3.5" /> PennyFlow support
+                                <span className="font-medium normal-case tracking-normal text-muted-foreground">· {new Date(m.timestamp).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>
+                              </p>
+                              <p className="whitespace-pre-wrap text-[12.5px] text-foreground">{m.message}</p>
+                            </div>
+                          ))}
+                          {!(t.messages ?? []).some(m => m.sender === 'support') && t.syncStatus === 'synced' && (
+                            <p className="text-[11px] italic">No reply yet. You will get a notification when we answer.</p>
+                          )}
                         </div>
                       </motion.div>
                     )}

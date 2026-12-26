@@ -7,11 +7,11 @@ import {
   HelpCircle, MessageSquare, ImageIcon, Lock, Inbox, ChevronRight, Mail, User, Clock,
 } from 'lucide-react'
 import { useAuth } from '@/providers/AuthProvider'
-import { isOperatorEmail } from '@/lib/admin-config'
+import { useSupportOperator } from '@/lib/use-support-operator'
 import { useToast } from '@/components/ui/toast-notification'
 import { EmptyState } from '@/components/ui/empty-state'
 import {
-  adminListTickets, adminUpdateTicketStatus, adminSignAttachment, AdminTicket,
+  adminListTickets, adminUpdateTicketStatus, adminSignAttachment, adminListReplies, adminReply, AdminTicket, type AdminReply,
 } from '@/services/SupportService'
 import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/back-button'
@@ -47,7 +47,7 @@ export function SupportAdmin() {
   const [selected, setSelected] = useState<AdminTicket | null>(null)
   const [filter, setFilter] = useState<string>('all')
 
-  const isOperator = isOperatorEmail(user?.email)
+  const isOperator = useSupportOperator()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -64,11 +64,11 @@ export function SupportAdmin() {
 
   useEffect(() => {
     if (isOperator) load()
-    else setLoading(false)
+    else if (isOperator === false) setLoading(false)
   }, [isOperator, load])
 
   // Not signed in as an operator → locked screen (client-side; server also enforces)
-  if (!authLoading && !isOperator) {
+  if (!authLoading && isOperator === false) {
     return (
       <div className="max-w-2xl mx-auto pb-6">
         <EmptyState
@@ -199,12 +199,12 @@ export function SupportAdmin() {
           <TicketDetail
             ticket={selected}
             onClose={() => setSelected(null)}
-            onStatusChange={async (status) => {
+            onStatusChange={async (status, localOnly) => {
               try {
-                await adminUpdateTicketStatus(selected.id, status)
+                if (!localOnly) await adminUpdateTicketStatus(selected.id, status)
                 setTickets(prev => prev.map(t => t.id === selected.id ? { ...t, status } : t))
                 setSelected(prev => prev ? { ...prev, status } : prev)
-                showToast(`Marked ${status.replace('_', ' ')}`)
+                if (!localOnly) showToast(`Marked ${status.replace('_', ' ')}`)
               } catch (e) {
                 showToast(e instanceof Error ? e.message : 'Update failed')
               }
@@ -223,7 +223,8 @@ export function SupportAdmin() {
 function TicketDetail({ ticket, onClose, onStatusChange }: {
   ticket: AdminTicket
   onClose: () => void
-  onStatusChange: (status: string) => void
+  /** `localOnly` updates the list without calling the server again (the reply already did). */
+  onStatusChange: (status: string, localOnly?: boolean) => void
 }) {
   const meta = CATEGORY_META[ticket.category] || CATEGORY_META.question
   const Icon = meta.icon
@@ -244,6 +245,30 @@ function TicketDetail({ ticket, onClose, onStatusChange }: {
   }, [ticket])
 
   const d = ticket.diagnostics || {}
+  const { showToast } = useToast()
+  const [replies, setReplies] = useState<AdminReply[]>([])
+  const [draft, setDraft] = useState('')
+  const [resolve, setResolve] = useState(false)
+  const [sending, setSending] = useState(false)
+  useEffect(() => {
+    let active = true
+    adminListReplies(ticket.id).then(r => { if (active) setReplies(r) }).catch(() => {})
+    return () => { active = false }
+  }, [ticket.id])
+  const sendReply = async () => {
+    setSending(true)
+    try {
+      const row = await adminReply(ticket.id, draft, resolve ? 'resolved' : undefined)
+      setReplies(prev => [...prev, row])
+      setDraft('')
+      onStatusChange(resolve ? 'resolved' : ticket.status === 'open' ? 'in_review' : ticket.status, true)
+      showToast(ticket.user_email ? `Reply sent. ${ticket.user_email} will see it in the app and by email.` : 'Reply sent. They will see it in the app (guest, no email).', 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not send the reply', 'error')
+    } finally {
+      setSending(false)
+    }
+  }
   const field = (label: string, value: unknown) => {
     if (value === null || value === undefined || value === '') return null
     return (
@@ -346,6 +371,43 @@ function TicketDetail({ ticket, onClose, onStatusChange }: {
             </div>
           )}
 
+          {/* Replies */}
+          <div className="space-y-2">
+            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">Replies ({replies.length})</p>
+            {replies.map(r => (
+              <div key={r.id} className="rounded-2xl rounded-tl-md bg-primary/5 px-3.5 py-2.5 ring-1 ring-inset ring-primary/15">
+                <p className="mb-1 text-[10px] font-semibold text-primary">{new Date(r.created_at).toLocaleString()}</p>
+                <p className="whitespace-pre-wrap text-[13px] text-foreground">{r.body}</p>
+              </div>
+            ))}
+            <div className="rounded-2xl border border-border bg-card p-3">
+              <textarea
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                maxLength={5000}
+                rows={4}
+                placeholder={ticket.user_email ? `Reply to ${ticket.user_email}…` : 'Reply (guest: shown in their app only)…'}
+                aria-label="Reply"
+                className="w-full resize-none rounded-xl bg-background px-3 py-2.5 text-[13.5px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-[12px] font-medium text-foreground">
+                  <input type="checkbox" checked={resolve} onChange={e => setResolve(e.target.checked)} className="h-4 w-4 accent-primary" />
+                  Mark resolved
+                </label>
+                <button
+                  onClick={() => void sendReply()}
+                  disabled={sending || !draft.trim()}
+                  className="min-h-10 rounded-full bg-primary px-5 text-[13px] font-bold text-primary-foreground disabled:opacity-50"
+                >
+                  {sending ? 'Sending…' : 'Send reply'}
+                </button>
+              </div>
+              <p className="mt-2 text-[10.5px] text-muted-foreground">
+                {ticket.user_email ? 'They get an in-app notification and an email.' : 'Guest report: they get an in-app notification next time they open the app.'}
+              </p>
+            </div>
+          </div>
           {/* Diagnostics */}
           <div className="rounded-2xl border border-border bg-card px-4">
             {field('Device', [d['os'], d['osVersion'], d['deviceType'], d['platform']].filter(Boolean).join(' · '))}

@@ -15,7 +15,7 @@ import { cn, getCurrencySymbol } from '@/lib/utils'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getProfile, saveProfile } from '@/db/schema'
 import { useAuth } from '@/providers/AuthProvider'
-import { isOperatorEmail } from '@/lib/admin-config'
+import { useSupportOperator } from '@/lib/use-support-operator'
 import type { TabType } from '@/components/layout/bottom-nav'
 import { getLastBackup, type LastBackupInfo } from '@/services/DataExportService'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -190,7 +190,7 @@ function useMoreStats(): MoreStats | null {
 export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: MorePageProps) {
   const { user, signOut } = useAuth()
   const { showToast } = useToast()
-  const isOperator = isOperatorEmail(user?.email)
+  const isOperator = useSupportOperator()
   const stats = useMoreStats()
   const [rateOpen, setRateOpen] = useState(false)
   const { summary } = useSubscription()

@@ -405,6 +405,28 @@ export async function adminListTickets(): Promise<AdminTicket[]> {
   return (data ?? []) as AdminTicket[]
 }
 
+export interface AdminReply { id: string; ticket_id: string; body: string; created_at: string }
+
+/** Replies already sent on a ticket (operator only). */
+export async function adminListReplies(id: string): Promise<AdminReply[]> {
+  const { data, error } = await supabase.rpc('admin_list_ticket_replies', { p_id: id })
+  if (error) throw new Error(error.message)
+  return (data ?? []) as AdminReply[]
+}
+
+/**
+ * Sends a reply (operator only). The sender sees it in My reports and gets a
+ * notification; signed-in senders are also emailed. Optionally sets status.
+ */
+export async function adminReply(id: string, body: string, status?: string): Promise<AdminReply> {
+  const text = body.trim()
+  if (!text) throw new Error('Write a reply first.')
+  if (text.length > 5000) throw new Error('Keep the reply under 5,000 characters.')
+  const { data, error } = await supabase.rpc('admin_reply_ticket', { p_id: id, p_body: text, p_status: status ?? null })
+  if (error) throw new Error(error.message)
+  return data as AdminReply
+}
+
 /** Update a ticket's status (operator only). */
 export async function adminUpdateTicketStatus(id: string, status: string): Promise<void> {
   const { error } = await supabase.rpc('admin_update_ticket_status', { p_id: id, p_status: status })
@@ -421,4 +443,98 @@ export async function adminSignAttachment(path: string, expiresSec = 60 * 60): P
     .from(SUPPORT_BUCKET)
     .createSignedUrl(path, expiresSec)
   return data?.signedUrl ?? null
+}
+
+// ============================================================================
+// REPLIES AND STATUS FROM SUPPORT
+// ============================================================================
+
+const STATUS_WORD: Record<string, string> = {
+  open: 'received', in_review: 'in review', investigating: 'being investigated', resolved: 'resolved', closed: 'closed',
+}
+
+/** Replies the sender has not opened yet. */
+export function unreadReplies(ticket: SupportTicket): number {
+  const seen = ticket.repliesSeenAt ?? ''
+  return (ticket.messages ?? []).filter(m => m.sender === 'support' && m.timestamp > seen).length
+}
+
+/** Marks every reply on a ticket as read. */
+export async function markRepliesSeen(ticketId: string): Promise<void> {
+  const t = await db.supportTickets.get(ticketId)
+  const last = (t?.messages ?? []).filter(m => m.sender === 'support').map(m => m.timestamp).sort().at(-1)
+  if (t && last && (t.repliesSeenAt ?? '') < last) await db.supportTickets.update(ticketId, { repliesSeenAt: last })
+}
+
+let refreshing: Promise<number> | null = null
+
+/**
+ * Pulls status changes and support replies for this device's tickets and
+ * adds an in-app notification for each new reply. Never throws. Returns the
+ * number of new replies.
+ */
+export function refreshTicketUpdates(): Promise<number> {
+  if (refreshing) return refreshing
+  refreshing = (async () => {
+    try {
+      if (!isSupabaseConfigured || typeof navigator === 'undefined' || !navigator.onLine) return 0
+      const local = (await db.supportTickets.toArray()).filter(t => t.syncStatus === 'synced')
+      if (!local.length) return 0
+      const { data: { session } } = await supabase.auth.getSession()
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`
+      const body = {
+        tickets: local.slice(-50).map(t => {
+          const guestId = t.guestId ?? t.diagnostics?.sessionId
+          return { id: t.id, ...(guestId && /^guest_/.test(guestId) ? { guestId } : {}) }
+        }),
+      }
+      const res = await fetch('/api/support/updates', { method: 'POST', headers, cache: 'no-store', body: JSON.stringify(body) })
+      if (!res.ok) return 0
+      const json = await res.json() as { tickets?: Array<{ id: string; status: SupportTicket['status']; updatedAt: string; replies: Array<{ id: string; body: string; createdAt: string }> }> }
+      let fresh = 0
+      for (const remote of json.tickets ?? []) {
+        const t = local.find(x => x.id === remote.id)
+        if (!t) continue
+        const known = new Set((t.messages ?? []).map(m => m.id))
+        const added = remote.replies.filter(r => !known.has(r.id))
+        const statusChanged = remote.status && remote.status !== t.status
+        if (!added.length && !statusChanged) continue
+        const messages = [
+          ...(t.messages ?? []),
+          ...added.map(r => ({ id: r.id, sender: 'support' as const, message: r.body, timestamp: r.createdAt })),
+        ].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+        await db.supportTickets.update(t.id, { status: remote.status ?? t.status, messages, updatedAt: remote.updatedAt ?? t.updatedAt })
+        for (const r of added) {
+          fresh++
+          const id = `support_reply:${r.id}`
+          if (await db.notifications.get(id)) continue
+          await db.notifications.put({
+            id,
+            type: 'system',
+            title: `Support replied · ${t.id}`,
+            message: r.body.length > 140 ? `${r.body.slice(0, 137)}…` : r.body,
+            read: false,
+            timestamp: r.createdAt || new Date().toISOString(),
+            actionUrl: '/support',
+          })
+        }
+        if (!added.length && statusChanged) {
+          const id = `support_status:${t.id}:${remote.status}`
+          if (!(await db.notifications.get(id))) {
+            await db.notifications.put({
+              id, type: 'system', title: `Report ${t.id} is ${STATUS_WORD[remote.status] ?? remote.status}`,
+              message: t.subject, read: false, timestamp: new Date().toISOString(), actionUrl: '/support',
+            })
+          }
+        }
+      }
+      return fresh
+    } catch {
+      return 0
+    } finally {
+      refreshing = null
+    }
+  })()
+  return refreshing
 }

@@ -129,13 +129,15 @@ Deno.serve(async (req) => {
   }
 
   let ticket: TicketRow
+  let payload: Record<string, unknown>
   try {
-    const body = await req.json()
+    payload = await req.json()
     // pg_net / Supabase webhook sends { record: {...} }; direct calls send the row.
-    ticket = (body.record ?? body) as TicketRow
+    ticket = (payload.record ?? payload) as TicketRow
   } catch {
     return new Response('Bad payload', { status: 400 })
   }
+  if (payload.type === 'reply') return sendReplyEmail(payload)
 
   const submitter = ticket.user_email
     ? `${ticket.user_email} (account)`
@@ -211,3 +213,45 @@ Deno.serve(async (req) => {
     headers: { 'Content-Type': 'application/json' },
   })
 })
+
+// ---------------------------------------------------------------------------
+// Reply emails: the trigger on support_ticket_replies sends
+// { type: 'reply', reply: { body, created_at }, ticket: { id, subject, status, user_email } }.
+// ---------------------------------------------------------------------------
+const STATUS_LABEL: Record<string, string> = {
+  open: 'Received', in_review: 'In review', investigating: 'Investigating', resolved: 'Resolved', closed: 'Closed',
+}
+async function sendReplyEmail(payload: Record<string, unknown>): Promise<Response> {
+  const reply = payload.reply as { body?: string } | undefined
+  const t = payload.ticket as { id?: string; subject?: string; status?: string; user_email?: string } | undefined
+  const to = String(t?.user_email ?? '').trim()
+  if (!reply?.body || !t?.id || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return new Response('Bad reply payload', { status: 400 })
+  }
+  const paragraphs = esc(reply.body).split(/\n{2,}/).map(p => `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#1f1b3a">${p.replace(/\n/g, '<br>')}</p>`).join('')
+  const html = `
+  <div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto">
+    <div style="background:linear-gradient(135deg,#6d5efc,#4c3fd6);padding:22px 24px;border-radius:16px 16px 0 0;color:#fff">
+      <p style="margin:0;font-size:12px;opacity:.85;text-transform:uppercase;letter-spacing:.08em">PennyFlow support · ${esc(t.id)}</p>
+      <h1 style="margin:6px 0 0;font-size:19px">${esc(t.subject)}</h1>
+      <p style="margin:8px 0 0;font-size:13px;opacity:.9">Status: ${esc(STATUS_LABEL[String(t.status)] ?? t.status)}</p>
+    </div>
+    <div style="border:1px solid #ececf0;border-top:0;border-radius:0 0 16px 16px;padding:20px 24px">
+      ${paragraphs}
+      <p style="margin:18px 0 0;font-size:12px;color:#6b7280">You can also read this in PennyFlow under More → Help &amp; app → Feedback → My reports.</p>
+    </div>
+  </div>`
+  const resp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: RESEND_FROM,
+      to: [to],
+      reply_to: SUPPORT_NOTIFY_EMAIL || undefined,
+      subject: `Re: ${t.subject} (${t.id})`,
+      html,
+    }),
+  })
+  if (!resp.ok) return new Response(`Email send failed: ${await resp.text()}`, { status: 502 })
+  return new Response(JSON.stringify({ ok: true, type: 'reply' }), { headers: { 'Content-Type': 'application/json' } })
+}

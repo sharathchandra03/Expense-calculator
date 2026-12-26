@@ -548,7 +548,9 @@ export interface SupportTicket {
   updatedAt: string;
   // Offline support
   syncStatus: 'pending' | 'synced' | 'failed';
-  // Future: messaging thread
+  /** Newest support reply the sender has opened (ISO). Unread = a reply after this. */
+  repliesSeenAt?: string;
+  /** Replies from PennyFlow support, pulled from the server (sender 'support'). */
   messages?: Array<{
     id: string;
     sender: 'user' | 'support';
