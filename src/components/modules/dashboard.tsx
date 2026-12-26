@@ -352,7 +352,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
         {/* Purple hero card — same horizontal margins as report card */}
         <div className="hero-gradient isolate relative z-20 rounded-[1.75rem] p-6 text-white">
           <HeroStars />
-          <div className="relative flex h-8 items-center justify-between gap-2 mb-3">
+          <div className="relative z-30 flex h-8 items-center justify-between gap-2 mb-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/20">
                 <Sparkles className="h-3 w-3 text-white" strokeWidth={2.2} />
