@@ -5,7 +5,8 @@
  */
 export const APP_NAME = 'PennyFlow'
 export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0'
-export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'support@pennyflow.app'
+/** Where users write to. Replies come from the same Gmail (see the support Edge Function). */
+export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'ksharath2003@gmail.com'
 /** Android package ID of the Play Store wrapper (permanent once published). */
 export const PLAY_PACKAGE_ID = process.env.NEXT_PUBLIC_PLAY_PACKAGE_ID || 'com.pennyflow.app'
 export const PLAY_STORE_URL =
