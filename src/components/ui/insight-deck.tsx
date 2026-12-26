@@ -12,6 +12,7 @@ export interface DeckInsight {
   /** Optional extras from InsightEngine. */
   recommendation?: string
   metric?: string
+  basis?: string
 }
 
 const INFO_THEMES = [
@@ -22,10 +23,10 @@ const INFO_THEMES = [
 const INFO_ICONS: LucideIcon[] = [Sparkles, Lightbulb, Target]
 
 function themeFor(insight: DeckInsight, index: number) {
-  if (insight.severity === 'warning') return { from: '#f59e0b', to: '#ea580c', Icon: AlertCircle, label: 'Heads up' }
-  if (insight.severity === 'positive') return { from: '#10b981', to: '#047857', Icon: TrendingDown, label: 'Good news' }
+  if (insight.severity === 'warning') return { from: '#f59e0b', to: '#ea580c', Icon: AlertCircle, label: 'Needs attention' }
+  if (insight.severity === 'positive') return { from: '#10b981', to: '#047857', Icon: TrendingDown, label: 'On track' }
   const t = INFO_THEMES[index % INFO_THEMES.length]
-  return { ...t, Icon: INFO_ICONS[index % INFO_ICONS.length], label: 'Tip' }
+  return { ...t, Icon: INFO_ICONS[index % INFO_ICONS.length], label: 'Observation' }
 }
 
 /** Long headlines step down in size instead of overflowing. */
@@ -85,17 +86,18 @@ export function InsightDeck({ insights }: { insights: DeckInsight[] }) {
             >
               <th.Icon className="pointer-events-none absolute -bottom-5 -right-4 h-24 w-24 text-white/12" strokeWidth={1.6} />
               <div className="relative flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
+                <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-white/20">
                   <th.Icon className="h-3.5 w-3.5" strokeWidth={2.4} />
                 </span>
-                <span className="flex-1 text-[10.5px] font-semibold uppercase tracking-wider text-white/80">{th.label}</span>
+                <span className="flex-1 truncate text-[10.5px] font-semibold uppercase tracking-wider text-white/80">{th.label}</span>
                 {insight.metric && (
                   <span className="max-w-[45%] truncate rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-bold tabular-nums">{insight.metric}</span>
                 )}
               </div>
               <p className={`relative mt-2 line-clamp-2 font-semibold leading-snug ${titleSize(insight.title)}`}>{insight.title}</p>
               <p className="relative mt-1 line-clamp-2 text-[12px] leading-snug text-white/85">{insight.message}</p>
-              <div className="relative mt-auto flex justify-end pt-1">
+              <div className="relative mt-auto flex items-center justify-between gap-2 pt-1">
+                <span className="min-w-0 truncate text-[10.5px] font-medium text-white/70">{insight.basis ? `Read from ${insight.basis.toLowerCase()}` : 'Based on your history'}</span>
                 <button
                   type="button"
                   onPointerDown={e => e.stopPropagation()}
@@ -163,9 +165,9 @@ export function InsightDeck({ insights }: { insights: DeckInsight[] }) {
                   <div className="space-y-3 px-5 pt-4">
                     <p className="text-[13.5px] leading-relaxed text-foreground">{detail.message}</p>
                     {detail.recommendation && (
-                      <div className="flex items-start gap-2.5 rounded-2xl bg-secondary/70 px-3.5 py-3">
-                        <Lightbulb className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500" />
-                        <p className="text-[13px] leading-relaxed text-foreground"><span className="font-semibold">What to do: </span>{detail.recommendation}</p>
+                      <div className="flex items-center gap-3 rounded-2xl bg-secondary/70 px-3.5 py-3">
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-amber-500/15"><Lightbulb className="h-4 w-4 text-amber-500" /></span>
+                        <p className="text-[13px] leading-relaxed text-foreground"><span className="font-semibold">Recommended: </span>{detail.recommendation}</p>
                       </div>
                     )}
                   </div>

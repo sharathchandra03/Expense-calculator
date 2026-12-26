@@ -38,6 +38,8 @@ export interface RichInsight {
   category?: string
   amount?: number
   action?: InsightAction
+  /** Which of the user's own data this finding was read from, e.g. "Labels". */
+  basis?: string
 }
 
 export interface InsightInput {
@@ -735,6 +737,11 @@ export class InsightEngine {
       })
     }
 
+    /* ---------- 18. Deep signals: labels, descriptions, notes, payment mode ---------- */
+    out.push(...deepSignals({
+      spend, income, accounts: input.accounts ?? [], now, today, since90, total90, usualMonth, nBase, last90, last30, flexible90, topCategory,
+    }))
+
     /* ---------- Getting started ---------- */
     if (!out.length) {
       out.push({
@@ -867,4 +874,270 @@ function detectPaydays(income: Transaction[], now: Date): string[] {
 function dedupe(xs: RichInsight[]) {
   const seen = new Set<string>()
   return xs.filter(i => (seen.has(i.id) ? false : (seen.add(i.id), true)))
+}
+
+/* ------------------------------------------------------------------ */
+/* Deep signals                                                        */
+/* ------------------------------------------------------------------ */
+
+interface DeepCtx {
+  spend: Transaction[]
+  income: Transaction[]
+  accounts: Account[]
+  now: Date
+  today: string
+  since90: string
+  total90: number
+  usualMonth: number | null
+  nBase: number
+  last90: Transaction[]
+  last30: Transaction[]
+  flexible90: Transaction[]
+  topCategory: InsightReport['meta']['topCategory']
+}
+
+interface Theme { id: string; name: string; re: RegExp; noun: string; cut: number; tip: string }
+
+/** Spending themes read from descriptions, notes, labels and categories together. */
+const THEMES: Theme[] = [
+  { id: 'delivery', name: 'Food delivery', re: /\b(swiggy|zomato|eatsure|uber ?eats|food delivery|dunzo)\b/i, noun: 'orders', cut: 0.3, tip: 'Cooking at home for just 1 in 3 orders' },
+  { id: 'quick', name: 'Quick commerce', re: /\b(blinkit|zepto|instamart|bigbasket|jiomart|grofers)\b/i, noun: 'orders', cut: 0.25, tip: 'Consolidating into one weekly order' },
+  { id: 'cabs', name: 'Cabs and rides', re: /\b(uber|ola|rapido|cab|taxi|auto ?rickshaw)\b/i, noun: 'rides', cut: 0.25, tip: 'Using metro, bus or a shared ride for short trips' },
+  { id: 'shopping', name: 'Online shopping', re: /\b(amazon|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq)\b/i, noun: 'orders', cut: 0.2, tip: 'A 48-hour wait before checkout' },
+  { id: 'streaming', name: 'Streaming and apps', re: /\b(netflix|prime video|hotstar|spotify|youtube premium|disney|sony ?liv|zee5|jio ?cinema|apple music)\b/i, noun: 'payments', cut: 0.4, tip: 'Keeping one service at a time' },
+  { id: 'dining', name: 'Eating out', re: /\b(restaurant|dining|dine|cafe|caf\u00e9|starbucks|mcdonald\w*|kfc|burger|pizza|bar|pub|brewery|lunch|dinner|brunch)\b/i, noun: 'meals', cut: 0.2, tip: 'Swapping one outing a week for home cooking' },
+  { id: 'coffee', name: 'Coffee and chai', re: /\b(coffee|chai|tea|latte|cappuccino|starbucks|barista|chaayos)\b/i, noun: 'cups', cut: 0.3, tip: 'Making half of them at home' },
+  { id: 'gifts', name: 'Gifts and occasions', re: /\b(gift|birthday|anniversary|wedding|party|festival|diwali|christmas)\b/i, noun: 'purchases', cut: 0.15, tip: 'Setting an occasion budget up front' },
+  { id: 'fuel', name: 'Fuel', re: /\b(petrol|diesel|fuel|cng|indian oil|bharat petroleum|hp pump|shell)\b/i, noun: 'fill-ups', cut: 0.1, tip: 'Combining errands into fewer trips' },
+  { id: 'vices', name: 'Alcohol and tobacco', re: /\b(liquor|wine|beer|whisky|vodka|cigarette|smoke|tobacco|vape)\b/i, noun: 'purchases', cut: 0.3, tip: 'Cutting back by a third' },
+]
+
+const IMPULSE_RE = /\b(impulse|impulsive|craving|treat|splurge|unplanned|on a whim|sale|offer|discount|deal|cashback)\b/i
+
+const textOf = (t: Transaction) => [t.description, t.notes, (t.tags ?? []).join(' '), t.category].filter(Boolean).join(' ')
+const labelsOf = (t: Transaction) => (t.tags ?? []).map(x => x.replace(/^#/, '').trim()).filter(Boolean)
+
+function deepSignals(c: DeepCtx): RichInsight[] {
+  const out: RichInsight[] = []
+  const { last90, last30, flexible90, total90, now, today, since90 } = c
+  if (last90.length < 6 || total90 <= 0) return out
+  const since30 = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29))
+  const since60 = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 59))
+
+  /* ---- Labels ---- */
+  const byLabel = new Map<string, { name: string; tx: Transaction[] }>()
+  for (const t of last90) {
+    for (const l of labelsOf(t)) {
+      const k = l.toLowerCase()
+      if (!byLabel.has(k)) byLabel.set(k, { name: l, tx: [] })
+      byLabel.get(k)!.tx.push(t)
+    }
+  }
+  const labelRows = [...byLabel.values()]
+    .map(l => ({ ...l, total: sum(l.tx.map(t => t.amount)) }))
+    .sort((a, b) => b.total - a.total)
+
+  const clusterIds = new Set<string>()
+  for (const l of labelRows) {
+    const dates = l.tx.map(t => t.date).sort()
+    const span = daysBetween(dates[0], dates[dates.length - 1]) + 1
+    if (l.tx.length >= 4 && span <= 10 && l.total >= Math.max(2000, total90 * 0.08) && clusterIds.size < 1) {
+      clusterIds.add(l.name.toLowerCase())
+      const cats = [...groupSum(l.tx, t => t.category).entries()].sort((a, b) => b[1] - a[1])
+      out.push({
+        id: `label-event-${l.name.toLowerCase()}`,
+        kind: 'pattern', type: 'trend', severity: 'info', basis: 'Labels',
+        title: `"${l.name}" cost ${money(l.total)} over ${span} days`,
+        message: `${l.tx.length} transactions labelled ${l.name} on ${dates[0] === dates[dates.length - 1] ? 'one day' : `${span} consecutive days`}, about ${money(l.total / span)} a day. ${cats[0][0]} was ${Math.round((cats[0][1] / l.total) * 100)}% of it${cats[1] ? `, then ${cats[1][0]} (${Math.round((cats[1][1] / l.total) * 100)}%)` : ''}.`,
+        recommendation: `Use this as the budget for the next "${l.name}"-type event. It is ${Math.round((l.total / total90) * 100)}% of everything you spent in the last 90 days.`,
+        metric: money(l.total),
+        priority: 68, amount: l.total,
+        action: { label: 'Open ledger', tab: 'ledger' },
+      })
+    }
+  }
+  let labelOut = 0
+  for (const l of labelRows) {
+    if (labelOut >= 2 || clusterIds.has(l.name.toLowerCase())) continue
+    if (l.tx.length < 4 || l.total < Math.max(1200, total90 * 0.05)) continue
+    const recent = sum(l.tx.filter(t => t.date >= since30).map(t => t.amount))
+    const before = sum(l.tx.filter(t => t.date >= since90 && t.date < since30).map(t => t.amount)) / 2
+    const cats = [...groupSum(l.tx, t => t.category).entries()].sort((a, b) => b[1] - a[1])
+    const spread = cats.length > 1 ? `, spread across ${cats.slice(0, 3).map(([k]) => k).join(', ')}` : ''
+    if (before > 0 && recent > before * 1.5 && recent - before > 800) {
+      out.push({
+        id: `label-up-${l.name.toLowerCase()}`,
+        kind: 'alert', type: 'trend', severity: 'warning', basis: 'Labels',
+        title: `"${l.name}" spending is ${Math.round((recent / before - 1) * 100)}% above its usual pace`,
+        message: `${money(recent)} labelled ${l.name} in the last 30 days against about ${money(before)} a month before that${spread}.`,
+        recommendation: `Decide whether this is a phase or the new normal. If it will continue, plan for ${money(recent)} a month.`,
+        metric: pct((recent / before - 1) * 100),
+        priority: 79,
+        action: { label: 'Open ledger', tab: 'ledger' },
+      })
+    } else {
+      out.push({
+        id: `label-top-${l.name.toLowerCase()}`,
+        kind: 'pattern', type: 'suggestion', severity: 'info', basis: 'Labels',
+        title: `"${l.name}" is ${Math.round((l.total / total90) * 100)}% of what you spend`,
+        message: `${l.tx.length} transactions, ${money(l.total)} in 90 days, about ${money(l.total / l.tx.length)} each${spread}. A category view would split this up and hide it.`,
+        recommendation: `At this pace "${l.name}" costs ${money((l.total / 90) * 365)} a year. Check it matches how much it matters to you.`,
+        metric: `${Math.round((l.total / total90) * 100)}%`,
+        priority: 61,
+        action: { label: 'See labels', tab: 'analytics' },
+      })
+    }
+    labelOut++
+  }
+  if (!labelRows.length && last90.length >= 20) {
+    out.push({
+      id: 'label-none',
+      kind: 'opportunity', type: 'suggestion', severity: 'info', basis: 'Labels',
+      title: 'Labels would make these insights sharper',
+      message: `None of your ${last90.length} recent expenses carry a label. Categories say what you bought, labels say why: a trip, a person, work, an event.`,
+      recommendation: 'Label a few expenses (Work, Family, Trip) and the cost of each shows up here on its own.',
+      priority: 30,
+    })
+  }
+
+  /* ---- Themes read from descriptions, notes, labels and category together ---- */
+  const themeOut: RichInsight[] = []
+  for (const th of THEMES) {
+    const hits = last90.filter(t => th.re.test(textOf(t)))
+    if (hits.length < 4) continue
+    const total = sum(hits.map(t => t.amount))
+    if (total < Math.max(1200, total90 * 0.04)) continue
+    const cats = [...groupSum(hits, t => t.category).entries()].sort((a, b) => b[1] - a[1])
+    const recent = sum(hits.filter(t => t.date >= since30).map(t => t.amount))
+    const before = sum(hits.filter(t => t.date >= since90 && t.date < since30).map(t => t.amount)) / 2
+    const perWeek = hits.length / (90 / 7)
+    const spread = cats.length > 1 ? ` It's spread over ${cats.slice(0, 3).map(([k]) => k).join(', ')}, so no single category shows the full cost.` : ''
+    const rising = before > 0 && recent > before * 1.5 && recent - before > 700
+    themeOut.push({
+      id: `theme-${th.id}`,
+      kind: rising ? 'alert' : 'pattern', type: 'trend', severity: rising ? 'warning' : 'info', basis: 'Descriptions & notes',
+      title: rising ? `${th.name} is up ${Math.round((recent / before - 1) * 100)}% this month` : `${th.name}: ${money(total)} in 90 days`,
+      message: `${hits.length} ${th.noun} (about ${perWeek.toFixed(1)} a week) at ${money(total / hits.length)} each.${rising ? ` The last 30 days alone were ${money(recent)}.` : ''}${spread}`,
+      recommendation: `${th.tip} would save about ${money(((total / 90) * 365) * th.cut)} a year.`,
+      metric: rising ? pct((recent / before - 1) * 100) : `${money((total / 90) * 365)}/yr`,
+      priority: rising ? 77 : 64, amount: total,
+      action: { label: 'Review transactions', tab: 'ledger' },
+    })
+  }
+  out.push(...themeOut.sort((a, b) => b.priority - a.priority || (b.amount ?? 0) - (a.amount ?? 0)).slice(0, 3))
+
+  /* ---- Impulse and sale-driven purchases, from the words the user wrote ---- */
+  const impulse = last90.filter(t => IMPULSE_RE.test([t.description, t.notes, (t.tags ?? []).join(' ')].filter(Boolean).join(' ')))
+  const impulseTotal = sum(impulse.map(t => t.amount))
+  if (impulse.length >= 3 && impulseTotal >= Math.max(1000, total90 * 0.03)) {
+    out.push({
+      id: 'impulse-notes',
+      kind: 'opportunity', type: 'suggestion', severity: 'info', basis: 'Descriptions & notes',
+      title: `${impulse.length} purchases were treats, deals or impulse buys`,
+      message: `Based on your own notes and descriptions, ${money(impulseTotal)} went on purchases you described as treats, sales or impulse buys${topCategories(impulse, 2) ? `, mostly ${topCategories(impulse, 2)}` : ''}.`,
+      recommendation: `Give these a monthly allowance of ${money(Math.round((impulseTotal / 3) / 100) * 100)}. A discount only saves money on things you were going to buy anyway.`,
+      metric: money(impulseTotal),
+      priority: 59, amount: impulseTotal,
+    })
+  }
+
+  /* ---- Payment mode: card, cash and digital, from the account used or the import ---- */
+  const acc = new Map(c.accounts.map(a => [a.id, a]))
+  const modeOf = (t: Transaction): 'card' | 'cash' | 'digital' => {
+    const pm = (t.paymentMode ?? '').toUpperCase()
+    const a = acc.get(t.accountId)
+    if (a?.type === 'card' || pm === 'CARD' || pm === 'CREDIT') return 'card'
+    if (a?.type === 'cash' || pm === 'ATM' || pm === 'CASH') return 'cash'
+    return 'digital'
+  }
+  if (flexible90.length >= 10) {
+    const flexTotal = sum(flexible90.map(t => t.amount))
+    const card = flexible90.filter(t => modeOf(t) === 'card')
+    const cash = flexible90.filter(t => modeOf(t) === 'cash')
+    const digital = flexible90.filter(t => modeOf(t) === 'digital')
+    const cardTotal = sum(card.map(t => t.amount))
+    const cashTotal = sum(cash.map(t => t.amount))
+    if (card.length >= 6 && cardTotal >= flexTotal * 0.45) {
+      const cardAvg = cardTotal / card.length
+      const digAvg = digital.length >= 5 ? sum(digital.map(t => t.amount)) / digital.length : 0
+      const cards = c.accounts.filter(a => a.type === 'card' && (a.creditLimit ?? 0) > 0)
+      const dues = sum(cards.map(a => Math.max(0, (a.creditLimit ?? 0) - (a.balance || 0))))
+      out.push({
+        id: 'mode-card-heavy',
+        kind: 'pattern', type: 'trend', severity: 'info', basis: 'Payment mode',
+        title: `${Math.round((cardTotal / flexTotal) * 100)}% of everyday spending goes on cards`,
+        message: `${money(cardTotal)} across ${card.length} card payments in 90 days, mostly ${topCategories(card, 2)}.${digAvg > 0 && cardAvg > digAvg * 1.4 ? ` A card purchase averages ${money(cardAvg)} against ${money(digAvg)} by UPI or bank, so cards carry your bigger buys.` : ''}`,
+        recommendation: dues > 0
+          ? `Card dues stand at ${money(dues)} right now. Treat that as already spent when you plan the month.`
+          : `Spending on credit is billed later, so it's easy to lose track. Review the card total weekly, not at statement time.`,
+        metric: `${Math.round((cardTotal / flexTotal) * 100)}%`,
+        priority: 60,
+        action: { label: 'Accounts', tab: 'accounts' },
+      })
+    }
+    if (cash.length >= 8 && cashTotal >= flexTotal * 0.3) {
+      out.push({
+        id: 'mode-cash-heavy',
+        kind: 'pattern', type: 'trend', severity: 'info', basis: 'Payment mode',
+        title: `${Math.round((cashTotal / flexTotal) * 100)}% of your spending is in cash`,
+        message: `${cash.length} cash payments worth ${money(cashTotal)} in 90 days, mostly ${topCategories(cash, 2)}. Cash is the easiest money to lose track of.`,
+        recommendation: `Log each cash spend the same day. If your cash balance and this total drift apart, unlogged spending is the likely gap.`,
+        metric: `${Math.round((cashTotal / flexTotal) * 100)}%`,
+        priority: 57,
+        action: { label: 'Accounts', tab: 'accounts' },
+      })
+    }
+  }
+
+  /* ---- Categories that rose three months in a row ---- */
+  const months = monthsBack(now, 3).reverse() // oldest first
+  const monthTx = months.map(m => c.spend.filter(t => monthKey(t.date) === m))
+  if (monthTx.every(x => x.length > 0)) {
+    const cats = new Set(monthTx.flat().map(t => t.category))
+    const floor = Math.max(1500, (c.usualMonth ?? 0) * 0.05)
+    const creeping = [...cats]
+      .filter(cat => !isFixedCategory(cat))
+      .map(cat => monthTx.map(x => sum(x.filter(t => t.category === cat).map(t => t.amount))))
+      .map((v, i) => ({ cat: [...cats].filter(k => !isFixedCategory(k))[i], v }))
+      .filter(({ v }) => v[0] > 0 && v[1] >= v[0] * 1.1 && v[2] >= v[1] * 1.1 && v[2] >= floor)
+      .sort((a, b) => b.v[2] - b.v[0] - (a.v[2] - a.v[0]))[0]
+    if (creeping) {
+      const [a, b, d] = creeping.v
+      out.push({
+        id: `creep-${creeping.cat}`,
+        kind: 'alert', type: 'trend', severity: 'warning', basis: 'Spending history',
+        title: `${creeping.cat} has grown three months running`,
+        message: `${money(a)}, then ${money(b)}, then ${money(d)}. That is ${Math.round((d / a - 1) * 100)}% higher than three months ago, with no single large purchase behind it. Slow increases like this rarely get noticed.`,
+        recommendation: `Cap ${creeping.cat} at ${money(Math.round(b / 100) * 100)} for next month. Going back to that level saves about ${money((d - b) * 12)} a year.`,
+        metric: pct((d / a - 1) * 100),
+        priority: 76, category: creeping.cat,
+        action: { label: 'Set a budget', tab: 'budgets' },
+      })
+    }
+  }
+
+  /* ---- Income stability ---- */
+  const incMonths = monthsBack(now, 4)
+    .map(m => sum(c.income.filter(t => monthKey(t.date) === m).map(t => t.amount)))
+    .filter(v => v > 0)
+  if (incMonths.length >= 3) {
+    const mean = sum(incMonths) / incMonths.length
+    const sd = Math.sqrt(sum(incMonths.map(v => (v - mean) ** 2)) / incMonths.length)
+    const cv = sd / mean
+    if (cv > 0.25) {
+      const low = Math.min(...incMonths), high = Math.max(...incMonths)
+      out.push({
+        id: 'income-variable',
+        kind: 'pattern', type: 'trend', severity: 'info', basis: 'Income',
+        title: `Your income swings ${Math.round(cv * 100)}% from month to month`,
+        message: `Monthly income ranged from ${money(low)} to ${money(high)} over the last ${incMonths.length} months, averaging ${money(mean)}.`,
+        recommendation: `Plan fixed costs against your lowest month (${money(low)}), not the average, and keep ${c.usualMonth ? money(c.usualMonth * 3) : 'three months of spending'} as a buffer.`,
+        metric: `±${Math.round(cv * 100)}%`,
+        priority: 57,
+        action: { label: 'Goals', tab: 'goals' },
+      })
+    }
+  }
+
+  return out
 }

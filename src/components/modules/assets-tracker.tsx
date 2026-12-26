@@ -7,18 +7,27 @@ import { localDateKey } from '@/lib/planned-payment-schedule'
 import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { Card, CardTitle, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
+import { CurrencyIcon } from '@/components/ui/currency-icon'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { PageHeader } from '@/components/ui/page-header'
 import { formatCurrency, getCurrencySymbol } from '@/lib/utils'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
-import { TrendingUp, Handshake, Shield, CheckCircle, Calculator, Trash2, Plus } from 'lucide-react'
+import { TrendingUp, Handshake, Shield, CheckCircle, Calculator, Trash2, Plus, Landmark, Banknote, LineChart as StockIcon, Bitcoin, Home, Coins, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
 import { LendingService } from '@/services/LendingService'
 import { useConfirm } from '@/components/ui/use-confirm'
+
+const ASSET_TYPES: { value: Asset['type']; label: string; icon: LucideIcon; example: string }[] = [
+  { value: 'bank', label: 'Bank', icon: Landmark, example: 'e.g., Savings account' },
+  { value: 'cash', label: 'Cash', icon: Banknote, example: 'e.g., Cash at home' },
+  { value: 'stock', label: 'Stock', icon: StockIcon, example: 'e.g., Apple shares' },
+  { value: 'crypto', label: 'Crypto', icon: Bitcoin, example: 'e.g., Bitcoin' },
+  { value: 'real_estate', label: 'Property', icon: Home, example: 'e.g., Apartment' },
+  { value: 'gold', label: 'Gold', icon: Coins, example: 'e.g., Gold jewellery' },
+]
 
 export function AssetsTracker() {
   const { confirm, dialog: confirmDialog } = useConfirm()
@@ -30,6 +39,8 @@ export function AssetsTracker() {
   const [newName, setNewName] = useState('')
   const [newType, setNewType] = useState<Asset['type']>('bank')
   const [newValue, setNewValue] = useState('')
+
+  const selected = ASSET_TYPES.find((t) => t.value === newType) ?? ASSET_TYPES[0]
 
   useEffect(() => {
     setMounted(true)
@@ -307,22 +318,74 @@ export function AssetsTracker() {
             </div>
 
             {adding && (
-              <div className="p-4 rounded-2xl bg-card border border-border/50 shadow-sm space-y-3">
-                <Input placeholder="Asset name (e.g., Apartment)" value={newName} onChange={(e) => setNewName(e.target.value)} className="h-9 text-xs rounded-xl" />
-                <Select value={newType} onChange={(e) => setNewType(e.target.value as Asset['type'])}>
-                  <option value="bank">Bank Account</option>
-                  <option value="cash">Cash</option>
-                  <option value="stock">Stock</option>
-                  <option value="crypto">Crypto</option>
-                  <option value="real_estate">Real Estate</option>
-                  <option value="gold">Gold</option>
-                </Select>
-                <Input type="number" step="0.01" placeholder="Current value" value={newValue} onChange={(e) => setNewValue(e.target.value)} className="h-9 text-xs rounded-xl" />
-                <div className="flex gap-2">
-                  <Button size="sm" className="flex-1" onClick={handleAddAsset} disabled={!newName.trim() || newValue === '' || isNaN(parseFloat(newValue))}>Save Asset</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+              <motion.div
+                initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="overflow-hidden rounded-[1.75rem] border border-border/50 bg-card shadow-card"
+              >
+                {/* Live preview header */}
+                <div className="hero-gradient relative p-5 text-white">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 ring-1 ring-white/30">
+                      <selected.icon className="h-5 w-5" strokeWidth={2.2} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-white/70">New asset · {selected.label}</p>
+                      <p className="truncate text-sm font-semibold">{newName.trim() || 'Name your asset'}</p>
+                    </div>
+                  </div>
+                  <p className="mt-4 text-3xl font-bold tabular-nums tracking-tight">
+                    {formatCurrency(parseFloat(newValue) || 0)}
+                  </p>
                 </div>
-              </div>
+
+                <div className="space-y-4 p-4">
+                  <div>
+                    <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Type</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ASSET_TYPES.map((t) => {
+                        const on = newType === t.value
+                        return (
+                          <button
+                            key={t.value}
+                            type="button"
+                            onClick={() => setNewType(t.value)}
+                            aria-pressed={on}
+                            className={cn(
+                              'flex flex-col items-center gap-1.5 rounded-2xl border px-2 py-3 text-[11px] font-semibold transition-all active:scale-95',
+                              on ? 'border-primary bg-primary/10 text-primary' : 'border-border/60 bg-secondary/40 text-muted-foreground'
+                            )}
+                          >
+                            <t.icon className="h-5 w-5" strokeWidth={2} />
+                            {t.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Name</p>
+                    <Input placeholder={selected.example} value={newName} onChange={(e) => setNewName(e.target.value)} className="h-11 rounded-xl text-sm" />
+                  </div>
+
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Current value</p>
+                    <div className="relative">
+                      <CurrencyIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input type="number" inputMode="decimal" step="0.01" placeholder="0.00" value={newValue} onChange={(e) => setNewValue(e.target.value)} className="h-11 rounded-xl pl-9 text-base font-semibold" />
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <Button variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+                    <Button className="flex-1" onClick={handleAddAsset} disabled={!newName.trim() || newValue === '' || isNaN(parseFloat(newValue))}>
+                      <Plus className="mr-1 h-4 w-4" /> Save Asset
+                    </Button>
+                  </div>
+                </div>
+              </motion.div>
             )}
 
             {assets.length > 0 ? (

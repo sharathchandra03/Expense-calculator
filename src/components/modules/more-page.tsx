@@ -82,7 +82,7 @@ const MONEY_GRID: GridItem[] = [
 // Views & insights — different ways to look at the same data.
 const VIEW_GRID: GridItem[] = [
   { id: 'statistics', label: 'Statistics', hint: '', icon: PieChart, tab: 'statistics', feature: 'advanced_analytics' },
-  { id: 'insights', label: 'AI Insights', hint: '', icon: Sparkles, tab: 'insights', feature: 'advanced_insights' },
+  { id: 'insights', label: 'Money Intelligence', hint: '', icon: Sparkles, tab: 'insights', feature: 'advanced_insights' },
   { id: 'dayview', label: 'Day', hint: '', icon: Rows3, tab: 'ledger', ledgerView: 'daily' },
   { id: 'calendarview', label: 'Calendar', hint: '', icon: CalendarDays, tab: 'ledger', ledgerView: 'calendar' },
   { id: 'customview', label: 'Custom', hint: '', icon: SlidersHorizontal, tab: 'customview' },

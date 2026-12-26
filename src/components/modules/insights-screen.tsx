@@ -5,7 +5,7 @@ import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, ArrowLeft, ChevronRight, Lightbulb, PiggyBank, Sparkles, TrendingDown, Trophy, Waves } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ChevronRight, Lightbulb, PiggyBank, Radar, TrendingDown, Trophy, Waves, Tag } from 'lucide-react'
 import { db } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
 import { goBack } from '@/lib/navigation'
@@ -13,7 +13,7 @@ import { InsightEngine, type InsightKind, type RichInsight } from '@/services/In
 import { SegmentedControl } from '@/components/ui/segmented-control'
 
 /* ------------------------------------------------------------------ *
- * AI Insights: every finding from InsightEngine, grouped and explained,
+ * Money Intelligence: every finding from InsightEngine, grouped and explained,
  * with a concrete recommendation and a shortcut to act on it.
  * Recomputes live whenever data changes.
  * ------------------------------------------------------------------ */
@@ -66,10 +66,10 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
           </button>
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-[22px] font-bold leading-tight">
-              AI Insights <Sparkles className="h-5 w-5 text-[#fde68a]" />
+              Money Intelligence <Radar className="h-5 w-5 text-[#fde68a]" />
             </h1>
             <p className="text-[12px] text-white/70">
-              Analysed {m.transactionsAnalysed} transactions{m.baselineMonths ? `, compared with your last ${m.baselineMonths} month${m.baselineMonths > 1 ? 's' : ''}` : ''} · updates live
+              {m.transactionsAnalysed} transactions read across categories, labels, notes and payment modes{m.baselineMonths ? `, measured against your last ${m.baselineMonths} month${m.baselineMonths > 1 ? 's' : ''}` : ''}
             </p>
           </div>
         </div>
@@ -152,42 +152,57 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
 export function InsightCard({ insight, onAction, compact }: { insight: RichInsight; onAction?: (tab: string) => void; compact?: boolean }) {
   const st = KIND_STYLE[insight.kind]
   const Icon = st.icon
+  const showFooter = !compact && (insight.basis || (insight.action && onAction))
   return (
-    <div className="overflow-hidden rounded-[22px] border border-border bg-card shadow-card">
-      <div className="flex items-start gap-3 p-4">
-        <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[14px]" style={{ backgroundColor: `${st.color}1a` }}>
-          <Icon className="h-[18px] w-[18px]" style={{ color: st.color }} strokeWidth={2.2} />
+    <div className="relative overflow-hidden rounded-[22px] border border-border bg-card shadow-card">
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: `linear-gradient(180deg, ${st.color}, ${st.color}55)` }} />
+      <div className="flex items-center gap-3.5 py-4 pl-5 pr-4">
+        <span
+          className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl ring-1"
+          style={{ background: `linear-gradient(145deg, ${st.color}26, ${st.color}0d)`, ['--tw-ring-color' as string]: `${st.color}33` }}
+        >
+          <Icon className="h-5 w-5" style={{ color: st.color }} strokeWidth={2.1} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: st.color }}>{st.label}</p>
-              <p className="mt-0.5 text-[14px] font-semibold leading-snug text-foreground">{insight.title}</p>
-            </div>
+          <div className="flex min-h-[22px] items-center justify-between gap-2">
+            <p className="text-[10.5px] font-bold uppercase tracking-[0.08em]" style={{ color: st.color }}>{st.label}</p>
             {insight.metric && (
-              <span className="flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums" style={{ backgroundColor: `${st.color}14`, color: st.color }}>
+              <span className="flex-shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums" style={{ backgroundColor: `${st.color}14`, color: st.color }}>
                 {insight.metric}
               </span>
             )}
           </div>
+          <p className="text-[14.5px] font-semibold leading-snug text-foreground">{insight.title}</p>
           <p className={cn('mt-1 text-[12.5px] leading-relaxed text-muted-foreground', compact && 'line-clamp-2')}>{insight.message}</p>
         </div>
       </div>
       {!compact && insight.recommendation && (
-        <div className="mx-4 mb-3 flex items-start gap-2 rounded-2xl bg-secondary/60 px-3 py-2.5">
-          <Lightbulb className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-amber-500" />
-          <p className="text-[12px] leading-relaxed text-foreground"><span className="font-semibold">What to do: </span>{insight.recommendation}</p>
+        <div className="mx-4 mb-3 ml-5 flex items-center gap-3 rounded-2xl bg-secondary/60 px-3 py-2.5">
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-amber-500/15">
+            <Lightbulb className="h-4 w-4 text-amber-500" strokeWidth={2.2} />
+          </span>
+          <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-foreground"><span className="font-semibold">Recommended: </span>{insight.recommendation}</p>
         </div>
       )}
-      {!compact && insight.action && onAction && (
-        <button
-          type="button"
-          onClick={() => onAction(insight.action!.tab)}
-          className="flex min-h-[44px] w-full items-center justify-center gap-1 border-t border-border text-[12.5px] font-semibold text-primary hover:bg-secondary/40"
-        >
-          {insight.action.label}
-          <ChevronRight className="h-4 w-4" />
-        </button>
+      {showFooter && (
+        <div className="flex min-h-[44px] items-center justify-between gap-2 border-t border-border pl-5 pr-3">
+          {insight.basis ? (
+            <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-medium text-muted-foreground">
+              <Tag className="h-3 w-3 flex-shrink-0" strokeWidth={2.2} />
+              <span className="truncate">Read from {insight.basis.toLowerCase()}</span>
+            </span>
+          ) : <span />}
+          {insight.action && onAction && (
+            <button
+              type="button"
+              onClick={() => onAction(insight.action!.tab)}
+              className="flex h-8 flex-shrink-0 items-center gap-0.5 rounded-full px-3 text-[12px] font-semibold text-primary hover:bg-secondary/60"
+            >
+              {insight.action.label}
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

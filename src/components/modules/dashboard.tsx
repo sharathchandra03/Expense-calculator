@@ -136,8 +136,8 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
     return investAsSpending ? spent + moneyFlow(rows).out.invested : spent
   }, [safeAllTransactions, investAsSpending])
 
-  // Phase 2.7: Smart Insights
-  // AI insights: full on-device analysis; Home shows the highest-priority few.
+  // Money Intelligence
+  // Money Intelligence: full on-device analysis; Home shows the highest-priority few.
   const subscriptionsLive = useLiveQuery(() => db.subscriptions.toArray()) ?? []
   const plannedLive = useLiveQuery(() => db.plannedPayments.toArray()) ?? []
   const insightReport = React.useMemo(
@@ -317,7 +317,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
 
   return (
     <div className="flex flex-col pb-6 bg-background">
-      {/* === REFERENCE HOME: greeting → balance → AI insights → quick actions → recent === */}
+      {/* === REFERENCE HOME: greeting → balance → Money Intelligence → quick actions → recent === */}
       <div className="px-5 pt-4 space-y-6">
         {/* Greeting */}
         <header className="flex items-center justify-between">
@@ -495,10 +495,10 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
           )
         })()}
 
-        {/* AI Insights */}
-        <section aria-label="AI insights">
+        {/* Money Intelligence */}
+        <section aria-label="Money Intelligence">
           <SectionHeader
-            title="AI Insights"
+            title="Money Intelligence"
             action={insightReport.insights.length ? `View all ${insightReport.insights.length}` : undefined}
             onAction={() => onNavigateToTab('insights')}
           />
