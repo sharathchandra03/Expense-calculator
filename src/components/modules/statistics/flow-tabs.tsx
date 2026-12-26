@@ -9,7 +9,7 @@ import { CategoryDrillSheet } from './category-drill-sheet'
 import { CategoryIcon } from '@/components/ui/category-icon'
 import { CHART_COLORS } from '@/lib/category-icons'
 import {
-  buildBuckets, buildInsights, categoryRows, dailySpend, granularityFor, parseYMD,
+  buildBuckets, buildInsights, categoryRows, dailyIncome, dailySpend, granularityFor, parseYMD,
   pctChange, spendByAccount, toYMD, topTransactions, weekdayPattern,
 } from '@/lib/statistics-engine'
 import {
@@ -225,6 +225,7 @@ function SideTab({ d, side }: { d: StatData; side: 'expense' | 'income' }) {
 
   const weekday = React.useMemo(() => weekdayPattern(d.curTx, w.startYMD, w.endYMD), [d.curTx, w])
   const spendMap = React.useMemo(() => dailySpend(d.curTx), [d.curTx])
+  const incomeMap = React.useMemo(() => dailyIncome(d.curTx), [d.curTx])
   const byAccount = React.useMemo(() => {
     const map = spendByAccount(d.curTx)
     return [...map.entries()]
@@ -306,7 +307,7 @@ function SideTab({ d, side }: { d: StatData; side: 'expense' | 'income' }) {
           {w.days <= 120 && (
             <Card>
               <CardHead title="Spending calendar" subtitle="Every day at a glance" />
-              <Heatmap startYMD={w.startYMD} endYMD={w.endYMD} todayYMD={toYMD(new Date())} spend={spendMap} />
+              <Heatmap startYMD={w.startYMD} endYMD={w.endYMD} todayYMD={toYMD(new Date())} spend={spendMap} tone="spend" />
             </Card>
           )}
 
@@ -334,6 +335,12 @@ function SideTab({ d, side }: { d: StatData; side: 'expense' | 'income' }) {
         </>
       )}
 
+      {!isExp && w.days <= 120 && (
+        <Card>
+          <CardHead title="Income calendar" subtitle="Which days money came in" />
+          <Heatmap startYMD={w.startYMD} endYMD={w.endYMD} todayYMD={toYMD(new Date())} spend={incomeMap} tone="income" />
+        </Card>
+      )}
       <Card>
         <CardHead title={isExp ? 'Largest expenses' : 'Largest income'} subtitle="Top 5 in this period" />
         <div className="px-5 pb-4">

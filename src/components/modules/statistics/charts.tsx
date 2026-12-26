@@ -5,11 +5,11 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line,
   ReferenceLine, ResponsiveContainer, Tooltip, XAxis,
 } from 'recharts'
-import { cn } from '@/lib/utils'
+import { cn, getCurrencySymbol } from '@/lib/utils'
 import { Amount } from '@/components/ui/amount'
 import { Eyebrow } from './primitives'
 import {
-  addDays, parseYMD, type Bucket, type WeekdayStat,
+  addDays, buildHeatScale, heatLevel, parseYMD, type Bucket, type WeekdayStat,
 } from '@/lib/statistics-engine'
 
 const AXIS = { fontSize: 10.5, fill: 'var(--muted-foreground)' }
@@ -217,26 +217,57 @@ export function WeekdayChart({ stats }: { stats: WeekdayStat[] }) {
 /* ------------------------------------------------------------------ *
  * Day-by-day spending heatmap (weeks as columns, Monday on top).
  * ------------------------------------------------------------------ */
-export function Heatmap({ startYMD, endYMD, todayYMD, spend }: {
+/** Short legend amounts: 500, 2K, 1.5L, 2Cr (or K/M for other currencies). */
+function shortAmount(v: number): string {
+  const sym = getCurrencySymbol()
+  const trim = (n: number) => String(Math.round(n * 10) / 10)
+  if (sym === '₹') {
+    if (v >= 1e7) return `${sym}${trim(v / 1e7)}Cr`
+    if (v >= 1e5) return `${sym}${trim(v / 1e5)}L`
+  } else if (v >= 1e6) return `${sym}${trim(v / 1e6)}M`
+  if (v >= 1e3) return `${sym}${trim(v / 1e3)}K`
+  return `${sym}${Math.round(v)}`
+}
+
+/** Strength of the colour per band (band 0 = no activity). */
+const HEAT_MIX = [0, 20, 38, 58, 78, 100]
+
+/**
+ * Day calendar. Colours follow a log-spaced band scale (see buildHeatScale):
+ * a ₹100, a ₹1,000 and a ₹10,000 day each look different, and the legend
+ * shows the amount where each band starts.
+ */
+export function Heatmap({ startYMD, endYMD, todayYMD, spend, tone = 'spend' }: {
   startYMD: string
   endYMD: string
   todayYMD: string
+  /** Amount per day (spending or income). */
   spend: Map<string, number>
+  tone?: 'spend' | 'income'
 }) {
   const [sel, setSel] = React.useState<string | null>(null)
+  const colour = tone === 'income' ? 'var(--positive)' : 'var(--negative)'
   const lead = (parseYMD(startYMD).getDay() + 6) % 7
   const cells: { ymd: string | null; v: number; future: boolean }[] = Array.from({ length: lead }, () => ({ ymd: null, v: 0, future: false }))
-  let max = 0
+  const inRange: number[] = []
   for (let c = startYMD; c <= endYMD; c = addDays(c, 1)) {
     const v = spend.get(c) ?? 0
-    max = Math.max(max, v)
+    inRange.push(v)
     cells.push({ ymd: c, v, future: c > todayYMD })
   }
   while (cells.length % 7 !== 0) cells.push({ ymd: null, v: 0, future: false })
   const cols = cells.length / 7
-  const level = (v: number) => (v <= 0 || max <= 0 ? 0 : Math.min(4, Math.ceil((v / max) * 4)))
-  const bg = (l: number) => (l === 0 ? 'color-mix(in srgb, var(--muted-foreground) 14%, transparent)' : `color-mix(in srgb, var(--negative) ${[0, 28, 50, 74, 100][l]}%, transparent)`)
+  const scale = buildHeatScale(inRange)
+  const bg = (l: number) => (l === 0
+    ? 'color-mix(in srgb, var(--muted-foreground) 14%, transparent)'
+    : `color-mix(in srgb, ${colour} ${HEAT_MIX[l]}%, transparent)`)
   const picked = sel ? { ymd: sel, v: spend.get(sel) ?? 0 } : null
+  const activeDays = inRange.filter(v => v > 0).length
+  // Legend: one swatch per band that can actually occur, labelled with where it starts.
+  const bands = scale.thresholds.length
+    ? [{ level: 1, from: 0 }, ...scale.thresholds.map((t, i) => ({ level: i + 2, from: t }))]
+    : activeDays ? [{ level: heatLevel(scale, 1), from: 0 }] : []
+  const verb = tone === 'income' ? 'received' : 'spent'
 
   return (
     <div className="px-5 pb-5">
@@ -244,10 +275,10 @@ export function Heatmap({ startYMD, endYMD, todayYMD, spend }: {
         {picked ? (
           <div className="flex items-end justify-between gap-3">
             <Eyebrow>{parseYMD(picked.ymd).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'short' })}</Eyebrow>
-            <Amount value={picked.v} size="md" className="text-foreground" />
+            <Amount value={picked.v} size="md" className={picked.v > 0 ? (tone === 'income' ? 'text-positive' : 'text-negative') : 'text-muted-foreground'} />
           </div>
         ) : (
-          <Eyebrow>Tap a day · darker means more spent</Eyebrow>
+          <Eyebrow>Tap a day · darker means more {verb}</Eyebrow>
         )}
       </div>
       <div
@@ -259,13 +290,34 @@ export function Heatmap({ startYMD, endYMD, todayYMD, spend }: {
             key={c.ymd}
             type="button"
             disabled={c.future}
-            aria-label={`${c.ymd}: ${c.v}`}
+            aria-label={`${parseYMD(c.ymd).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })}: ${c.v > 0 ? `${shortAmount(c.v)} ${verb}` : `nothing ${verb}`}`}
             onClick={() => setSel(p => (p === c.ymd ? null : c.ymd))}
             className={cn('aspect-square rounded-[4px] transition-transform active:scale-90', sel === c.ymd && 'ring-2 ring-primary', c.future && 'opacity-30')}
-            style={{ background: bg(level(c.v)) }}
+            style={{ background: bg(heatLevel(scale, c.v)) }}
           />
         ) : <span key={`pad-${i}`} />)}
       </div>
+      {bands.length > 0 && (
+        <div className="mt-4" aria-label="Colour key">
+          <div className="flex items-stretch gap-1">
+            <div className="flex flex-col items-center gap-1">
+              <span className="h-3 w-7 rounded-[3px]" style={{ background: bg(0) }} />
+              <span className="text-[9.5px] font-semibold tabular-nums text-muted-foreground">None</span>
+            </div>
+            {bands.map((band, i) => (
+              <div key={band.level} className="flex flex-1 flex-col items-center gap-1">
+                <span className="h-3 w-full rounded-[3px]" style={{ background: bg(band.level) }} />
+                <span className="text-[9.5px] font-semibold tabular-nums text-muted-foreground">
+                  {i === 0 ? (bands.length > 1 ? `<${shortAmount(bands[1].from)}` : 'Any') : `${shortAmount(band.from)}+`}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {activeDays} of {inRange.length} days with money {verb}
+          </p>
+        </div>
+      )}
     </div>
   )
 }

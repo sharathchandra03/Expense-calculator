@@ -477,3 +477,64 @@ export function categoryEntries(txs: Transaction[], side: 'income' | 'expense', 
     .filter(t => t.category === category)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''))
 }
+
+/** Income received per calendar day (earnings, payouts and profitable sales). */
+export function dailyIncome(txs: Transaction[]): Map<string, number> {
+  const map = new Map<string, number>()
+  for (const t of txs) {
+    const v = incomeAmount(t)
+    if (v > 0) map.set(t.date, (map.get(t.date) ?? 0) + v)
+  }
+  return map
+}
+
+/* ---------- Calendar heat scale ---------- */
+/**
+ * Colour bands for the day calendars. Bands are spaced on a log scale between
+ * the smallest and the largest day, then rounded to friendly amounts (100, 200,
+ * 500, 1,000 ...). So ₹100, ₹1,000 and ₹10,000 days land in clearly different
+ * bands, and one very large day no longer turns every other day pale.
+ *
+ * `thresholds[i]` is the lowest amount of band i + 2 (band 1 starts above zero).
+ */
+export interface HeatScale {
+  levels: number
+  thresholds: number[]
+}
+
+/** Rounds to the nearest 1, 2 or 5 × 10^k. */
+export function niceAmount(v: number): number {
+  if (!(v > 0)) return 0
+  const exp = Math.floor(Math.log10(v))
+  const base = 10 ** exp
+  const steps = [1, 2, 5, 10]
+  let best = steps[0] * base
+  for (const s of steps) if (Math.abs(Math.log(s * base) - Math.log(v)) < Math.abs(Math.log(best) - Math.log(v))) best = s * base
+  return best
+}
+
+export function buildHeatScale(values: Iterable<number>, levels = 5): HeatScale {
+  const positive = [...values].filter(v => v > 0)
+  if (positive.length === 0) return { levels, thresholds: [] }
+  const hi = Math.max(...positive)
+  // Ignore crumbs: very small days should not stretch the scale.
+  const lo = Math.max(Math.min(...positive), hi / 10000)
+  if (hi / lo < 1.5) return { levels, thresholds: [] }
+  const a = Math.log(lo)
+  const b = Math.log(hi)
+  const thresholds: number[] = []
+  for (let i = 1; i < levels; i++) {
+    const t = niceAmount(Math.exp(a + ((b - a) * i) / levels))
+    if (t > (thresholds[thresholds.length - 1] ?? 0) && t <= hi) thresholds.push(t)
+  }
+  return { levels, thresholds }
+}
+
+/** 0 for no activity, otherwise 1..levels. */
+export function heatLevel(scale: HeatScale, v: number): number {
+  if (!(v > 0)) return 0
+  if (scale.thresholds.length === 0) return Math.ceil(scale.levels / 2)
+  let level = 1
+  for (const t of scale.thresholds) if (v >= t) level++
+  return Math.min(scale.levels, level)
+}

@@ -120,3 +120,48 @@ describe('categoryEntries', () => {
     expect(entries.reduce((s, e) => s + Math.abs(e.amount), 0)).toBe(row.value)
   })
 })
+
+describe('calendar heat scale', () => {
+  it('separates 100, 1,000 and 10,000 rupee days', async () => {
+    const { buildHeatScale, heatLevel } = await import('./statistics-engine')
+    const scale = buildHeatScale([100, 1000, 10000, 250, 4000])
+    const l100 = heatLevel(scale, 100)
+    const l1000 = heatLevel(scale, 1000)
+    const l10k = heatLevel(scale, 10000)
+    expect(l100).toBeLessThan(l1000)
+    expect(l1000).toBeLessThan(l10k)
+    expect(l10k).toBe(5)
+    expect(l100).toBe(1)
+  })
+  it('uses friendly, increasing thresholds', async () => {
+    const { buildHeatScale } = await import('./statistics-engine')
+    const { thresholds } = buildHeatScale([120, 900, 15000])
+    expect(thresholds.length).toBeGreaterThan(1)
+    for (let i = 1; i < thresholds.length; i++) expect(thresholds[i]).toBeGreaterThan(thresholds[i - 1])
+    for (const t of thresholds) expect(String(t)).toMatch(/^[125]0*$/)
+  })
+  it('handles empty, flat and zero days', async () => {
+    const { buildHeatScale, heatLevel } = await import('./statistics-engine')
+    expect(heatLevel(buildHeatScale([]), 0)).toBe(0)
+    const flat = buildHeatScale([500, 500, 520])
+    expect(flat.thresholds).toEqual([])
+    expect(heatLevel(flat, 500)).toBe(3)
+    expect(heatLevel(flat, 0)).toBe(0)
+  })
+  it('one huge day does not flatten everything else', async () => {
+    const { buildHeatScale, heatLevel } = await import('./statistics-engine')
+    const scale = buildHeatScale([50, 200, 800, 3000, 250000])
+    const levels = [50, 200, 800, 3000].map(v => heatLevel(scale, v))
+    expect(new Set(levels).size).toBeGreaterThanOrEqual(3)
+  })
+  it('sums income per day', async () => {
+    const { dailyIncome } = await import('./statistics-engine')
+    const m = dailyIncome([
+      { id: 'a', date: '2026-01-01', type: 'income', category: 'Salary', amount: 1000, accountId: 'x', description: '', isRecurring: false },
+      { id: 'b', date: '2026-01-01', type: 'income', category: 'Salary', amount: 500, accountId: 'x', description: '', isRecurring: false },
+      { id: 'c', date: '2026-01-02', type: 'expense', category: 'Food', amount: 70, accountId: 'x', description: '', isRecurring: false },
+    ])
+    expect(m.get('2026-01-01')).toBe(1500)
+    expect(m.has('2026-01-02')).toBe(false)
+  })
+})
