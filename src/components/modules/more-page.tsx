@@ -2,7 +2,7 @@
 
 import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useEffect, useState } from 'react'
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion, animate } from 'framer-motion'
 import {
   Clock, Wallet, Tag, RefreshCw, Crown, ChevronRight,
   Settings as SettingsIcon, PieChart,
@@ -31,6 +31,7 @@ import { getAppConfig } from '@/lib/app-config'
 import { haptic } from '@/lib/haptics'
 import { RateAppSheet, openFeedbackForm } from '@/components/modules/rate-app-sheet'
 import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import { Amount } from '@/components/ui/amount'
 import {
   buildRows, summarize, periodContaining, todayISO, inRange, compactAmount,
 } from '@/components/modules/ledger/ledger-utils'
@@ -329,7 +330,7 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Header: identity + backup ──────────────────────────────── */}
-      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-16 pt-6 text-white">
         <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center justify-between gap-3">
@@ -394,11 +395,18 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
       </header>
 
       <motion.div variants={container} initial="hidden" animate="show" className="space-y-7 px-4 pb-2 pt-6">
-        {/* ── KPI strip ────────────────────────────────────────────── */}
-        <motion.div variants={rise} className="grid grid-cols-3 gap-2.5">
-          <KpiTile label="Net worth" value={kpiMoney(stats?.netWorth ?? 0)} caption="All accounts" negative={(stats?.netWorth ?? 0) < 0} onClick={() => onNavigateToTab('assets')} />
-          <KpiTile label="This month" value={kpiMoney(stats?.monthSpent ?? 0)} caption="Spent" onClick={() => onNavigateToTab('ledger')} />
-          <KpiTile label="Bills due" value={kpiMoney(stats?.dueBillsAmount ?? 0)} caption={stats ? (stats.dueBills ? `${stats.dueBills} unpaid` : 'All paid') : ' '} warn={!!stats?.dueBills} onClick={() => onNavigateToTab('bills')} />
+        {/* ── Money snapshot: floats over the hero edge so it is the first thing you read ── */}
+        <motion.div variants={rise} className="relative z-10 -mt-[4.25rem]">
+          <MoneySnapshot
+            netWorth={stats?.netWorth ?? null}
+            monthSpent={stats?.monthSpent ?? 0}
+            monthCount={stats?.monthCount ?? 0}
+            dueBills={stats?.dueBills ?? 0}
+            dueBillsAmount={stats?.dueBillsAmount ?? 0}
+            onNetWorth={() => onNavigateToTab('assets')}
+            onMonth={() => onNavigateToTab('ledger')}
+            onBills={() => onNavigateToTab('bills')}
+          />
         </motion.div>
         {/* ── Financial health + plan: two small hero boxes side by side ── */}
         <motion.div variants={rise} className="grid grid-cols-2 gap-2.5">
@@ -707,18 +715,87 @@ function Tray({ children }: { children: React.ReactNode }) {
   )
 }
 const kpiMoney = (n: number) => `${n < 0 ? '-' : ''}${getCurrencySymbol()}${compactAmount(n)}`
-function KpiTile({ label, value, caption, onClick, warn, negative }: {
-  label: string; value: string; caption: string; onClick: () => void; warn?: boolean; negative?: boolean
+/** Counts up to `value` once when it first arrives or changes. */
+function useCountUp(value: number | null, reduce: boolean | null): number {
+  const [shown, setShown] = useState(0)
+  const from = React.useRef(0)
+  useEffect(() => {
+    if (value === null || reduce) return
+    const controls = animate(from.current, value, {
+      duration: 1.1,
+      ease: [0.32, 0.72, 0, 1],
+      onUpdate: (v) => setShown(v),
+    })
+    from.current = value
+    return () => controls.stop()
+  }, [value, reduce])
+  return reduce ? (value ?? 0) : shown
+}
+/**
+ * Net worth up top in large figures, with this month's spending and bills due
+ * underneath. Each part opens its own screen.
+ */
+function MoneySnapshot({ netWorth, monthSpent, monthCount, dueBills, dueBillsAmount, onNetWorth, onMonth, onBills }: {
+  netWorth: number | null; monthSpent: number; monthCount: number; dueBills: number; dueBillsAmount: number
+  onNetWorth: () => void; onMonth: () => void; onBills: () => void
 }) {
+  const reduce = useReducedMotion()
+  const shown = useCountUp(netWorth, reduce)
+  const negative = (netWorth ?? 0) < 0
   return (
-    <button
-      onClick={onClick}
-      className="flex min-h-[88px] min-w-0 flex-col items-start justify-between rounded-2xl border border-border bg-card px-3.5 py-3 text-left shadow-card transition-transform active:scale-[0.97]"
-    >
-      <span className="block w-full truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
-      <span className={cn('mt-1 block w-full truncate text-[19px] font-extrabold leading-none tabular-nums', warn ? 'text-amber-600 dark:text-amber-400' : negative ? 'text-negative' : 'text-foreground')}>{value}</span>
-      <span className="mt-1.5 block w-full truncate text-[11px] text-muted-foreground">{caption}</span>
-    </button>
+    <div className="pf-snapshot-shell rounded-[28px] p-1.5">
+      <div className="pf-snapshot overflow-hidden rounded-[23px]">
+        <button
+          onClick={onNetWorth}
+          className="group relative block w-full px-4 pb-3.5 pt-4 text-left transition-colors active:bg-accent/60"
+          aria-label="Net worth, open assets"
+        >
+          <span className="pf-snapshot-glow pointer-events-none absolute -right-8 -top-16 h-40 w-40 rounded-full" aria-hidden="true" />
+          <span className="relative flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+              Net worth
+            </span>
+            <span className="flex items-center gap-0.5 rounded-full bg-[color-mix(in_srgb,var(--primary)_9%,transparent)] px-2 py-0.5 text-[10.5px] font-semibold text-primary">
+              All accounts <ChevronRight className="h-3 w-3 transition-transform duration-300 group-hover:translate-x-0.5" />
+            </span>
+          </span>
+          <span className="relative mt-1.5 block">
+            <Amount
+              value={Math.round(shown)}
+              signed
+              size="hero"
+              className={cn('font-extrabold tracking-[-0.03em] !text-[34px] leading-none', negative ? 'text-negative' : 'pf-snapshot-figure')}
+            />
+          </span>
+        </button>
+        <div className="grid grid-cols-2 border-t border-[color-mix(in_srgb,var(--primary)_10%,var(--border))]">
+          <button onClick={onMonth} className="flex items-center gap-2.5 px-4 py-3 text-left transition-colors active:bg-accent/60">
+            <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[12px] bg-[color-mix(in_srgb,var(--negative)_12%,transparent)] text-negative">
+              <TrendingDown className="h-[17px] w-[17px]" strokeWidth={1.8} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">This month</span>
+              <span className="block truncate text-[16px] font-bold leading-tight tabular-nums text-foreground">{kpiMoney(monthSpent)}</span>
+              <span className="block truncate text-[10.5px] text-muted-foreground">{monthCount ? `${monthCount} ${monthCount === 1 ? 'entry' : 'entries'}` : 'Spent'}</span>
+            </span>
+          </button>
+          <button onClick={onBills} className="flex items-center gap-2.5 border-l border-[color-mix(in_srgb,var(--primary)_10%,var(--border))] px-4 py-3 text-left transition-colors active:bg-accent/60">
+            <span className={cn(
+              'flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[12px]',
+              dueBills ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+            )}>
+              {dueBills ? <CalendarClock className="h-[17px] w-[17px]" strokeWidth={1.8} /> : <Check className="h-[17px] w-[17px]" strokeWidth={2.2} />}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Bills due</span>
+              <span className={cn('block truncate text-[16px] font-bold leading-tight tabular-nums', dueBills ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')}>{kpiMoney(dueBillsAmount)}</span>
+              <span className="block truncate text-[10.5px] text-muted-foreground">{dueBills ? `${dueBills} unpaid` : 'All paid'}</span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 /** Financial health: emerald box with a score ring that fills once when it appears. */
