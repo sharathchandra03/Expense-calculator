@@ -295,3 +295,73 @@ button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, 
 @media (prefers-reduced-motion: reduce) {
   .rox-stars { animation: none; }
 }
+
+/* ---- Plan buttons (Get Plus / Get Pro). The button never moves; only the
+   shine, glow and arrow inside it animate. ---- */
+.pf-cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #fff;
+  letter-spacing: 0.01em;
+  transition: box-shadow 0.25s ease, filter 0.25s ease;
+}
+.pf-cta::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--pf-cta-bg);
+}
+.pf-cta::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 42%;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 0%, rgba(255,255,255,0.55) 50%, transparent 100%);
+  transform: translateX(-140%) skewX(-18deg);
+  animation: pf-cta-shine 3.8s ease-in-out infinite;
+}
+.pf-cta-plus {
+  --pf-cta-bg: linear-gradient(120deg, #9a8cff 0%, #6d5efc 45%, #4c3fd6 100%);
+  box-shadow: 0 10px 24px -10px rgba(109, 94, 252, 0.75), inset 0 1px 0 rgba(255,255,255,0.35);
+  animation: pf-cta-glow-plus 2.8s ease-in-out infinite;
+}
+.pf-cta-pro {
+  --pf-cta-bg: linear-gradient(120deg, #2a1f6b 0%, #4c3fd6 48%, #8b5cf6 100%);
+  box-shadow: 0 10px 24px -10px rgba(76, 63, 214, 0.8), inset 0 0 0 1px rgba(246, 216, 137, 0.55), inset 0 1px 0 rgba(255,255,255,0.25);
+  animation: pf-cta-glow-pro 2.8s ease-in-out 0.9s infinite;
+}
+.pf-cta-pro::after { animation-delay: 1.6s; background: linear-gradient(105deg, transparent 0%, rgba(246,216,137,0.6) 50%, transparent 100%); }
+.pf-cta-icon { transition: transform 0.25s ease; }
+.pf-cta:hover .pf-cta-icon, .pf-cta:focus-visible .pf-cta-icon { transform: translate(2px, -2px) scale(1.12); }
+.pf-cta-pro .pf-cta-crown { animation: pf-cta-crown 2.4s ease-in-out infinite; transform-origin: 50% 80%; }
+.pf-cta:disabled { animation: none; filter: saturate(0.7); }
+.pf-cta:disabled::after { animation: none; opacity: 0; }
+@keyframes pf-cta-shine {
+  0%, 55% { transform: translateX(-140%) skewX(-18deg); }
+  100% { transform: translateX(380%) skewX(-18deg); }
+}
+@keyframes pf-cta-glow-plus {
+  0%, 100% { box-shadow: 0 10px 24px -10px rgba(109,94,252,0.65), inset 0 1px 0 rgba(255,255,255,0.35); }
+  50% { box-shadow: 0 14px 32px -8px rgba(109,94,252,0.95), inset 0 1px 0 rgba(255,255,255,0.35); }
+}
+@keyframes pf-cta-glow-pro {
+  0%, 100% { box-shadow: 0 10px 24px -10px rgba(76,63,214,0.7), inset 0 0 0 1px rgba(246,216,137,0.45), inset 0 1px 0 rgba(255,255,255,0.25); }
+  50% { box-shadow: 0 14px 34px -8px rgba(139,92,246,0.95), inset 0 0 0 1px rgba(246,216,137,0.85), inset 0 1px 0 rgba(255,255,255,0.25); }
+}
+@keyframes pf-cta-crown {
+  0%, 70%, 100% { transform: rotate(0deg); }
+  78% { transform: rotate(-14deg); }
+  86% { transform: rotate(10deg); }
+  94% { transform: rotate(-5deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-cta, .pf-cta-plus, .pf-cta-pro, .pf-cta-pro .pf-cta-crown { animation: none; }
+  .pf-cta::after { animation: none; opacity: 0; }
+  .pf-cta-icon { transition: none; }
+}

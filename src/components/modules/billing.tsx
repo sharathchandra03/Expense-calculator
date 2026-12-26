@@ -345,10 +345,15 @@ export function Billing({ onNavigateToTab }: BillingProps) {
                     type="button"
                     onClick={() => void openCheckout(code as PaidPlanCode)}
                     disabled={busy !== null}
-                    className={`mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-[14px] font-bold disabled:opacity-60 ${plan.highlight ? 'bg-primary text-primary-foreground' : 'border border-primary/40 bg-primary/5 text-primary'}`}
+                    className={`pf-cta ${code === 'pro' ? 'pf-cta-pro' : 'pf-cta-plus'} mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-[15px] font-bold disabled:opacity-70`}
                   >
-                    {busy === 'checkout' && busyPlan === code ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
-                    {user ? (summary.planCode === 'free' ? `Get ${plan.name}` : `Upgrade to ${plan.name}`) : 'Sign in to upgrade'}
+                    {busy === 'checkout' && busyPlan === code
+                      ? <RefreshCw className="h-[18px] w-[18px] animate-spin" aria-hidden="true" />
+                      : code === 'pro'
+                        ? <Crown className="pf-cta-crown pf-cta-icon h-[18px] w-[18px]" aria-hidden="true" />
+                        : <Sparkles className="pf-cta-icon h-[18px] w-[18px]" aria-hidden="true" />}
+                    <span>{user ? (summary.planCode === 'free' ? `Get ${plan.name}` : `Upgrade to ${plan.name}`) : 'Sign in to upgrade'}</span>
+                    <ArrowUpRight className="pf-cta-icon h-4 w-4 opacity-90" aria-hidden="true" />
                   </button>
                 ) : null}
               </article>
