@@ -10,6 +10,8 @@ import { Transaction, Lending, Asset, Bill, Budget, Goal, Investment, Account, D
 import { BudgetManagementService } from '@/services/BudgetManagementService'
 import { totalCardDues } from '@/services/AccountBalanceService'
 import { summarizeCashFlow } from '@/services/LedgerAccountingService'
+import { billState, onTimeRate } from '@/lib/bill-schedule'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -387,21 +389,17 @@ export class FinancialHealthService {
     let explanation = 'No bills tracked'
 
     if (available) {
-      const paid = allBills.filter(b => b.isPaid).length
-      const total = allBills.length
-      const paidRate = (paid / total) * 100
-
-      // Check overdue
-      const now = new Date()
-      const overdue = allBills.filter(b => !b.isPaid && new Date(b.dueDate) < now).length
-
-      if (overdue === 0 && paidRate >= 80) { score = 100; explanation = 'All bills on time' }
-      else if (overdue === 0) { score = 85; explanation = `${paid}/${total} bills paid` }
-      else if (overdue <= 1) { score = 60; explanation = `${overdue} bill overdue` }
+      // Overdue = unpaid and past due (shared rule); on-time = payments made by their due date.
+      const today = localDateKey()
+      const overdue = allBills.filter(b => billState(b, today).kind === 'overdue').length
+      const rate = onTimeRate(allBills)
+      const pct = rate === null ? null : Math.round(rate * 100)
+      if (overdue === 0 && (pct === null || pct >= 90)) { score = 100; explanation = pct === null ? 'Nothing overdue' : `All bills on time (${pct}% paid by the due date)` }
+      else if (overdue === 0) { score = Math.max(60, pct ?? 85); explanation = `${pct}% of payments made by the due date` }
+      else if (overdue === 1) { score = 60; explanation = '1 bill overdue' }
       else if (overdue <= 3) { score = 40; explanation = `${overdue} bills overdue` }
       else { score = 20; explanation = `${overdue} bills past due` }
     }
-
     return {
       id: 'billDiscipline',
       label: 'Bill Discipline',

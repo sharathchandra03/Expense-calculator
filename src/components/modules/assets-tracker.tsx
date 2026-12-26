@@ -2,16 +2,18 @@
 
 import { useState, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, Asset, Lending, generateUUID } from '@/db/schema'
+import { db, Asset, Lending, generateUUID, syncAccountToAsset } from '@/db/schema'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 import { AccountBalanceService } from '@/services/AccountBalanceService'
 import { Card, CardTitle, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { PageHeader } from '@/components/ui/page-header'
 import { formatCurrency, getCurrencySymbol } from '@/lib/utils'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
-import { TrendingUp, Handshake, Shield, CheckCircle, Calculator, Trash2 } from 'lucide-react'
+import { TrendingUp, Handshake, Shield, CheckCircle, Calculator, Trash2, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { motion } from 'framer-motion'
 import { NetWorthCard } from '@/components/ui/net-worth-card'
@@ -24,6 +26,10 @@ export function AssetsTracker() {
   const [mounted, setMounted] = useState(false)
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null)
   const [newValuation, setNewValuation] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newType, setNewType] = useState<Asset['type']>('bank')
+  const [newValue, setNewValue] = useState('')
 
   useEffect(() => {
     setMounted(true)
@@ -85,6 +91,22 @@ export function AssetsTracker() {
   // Check if an asset is linked to an account (pre-determined / system asset)
   const isSystemAsset = (asset: Asset) => {
     return accounts.some(acc => acc.name.toLowerCase() === asset.name.toLowerCase())
+  }
+
+  const handleAddAsset = async () => {
+    const name = newName.trim()
+    const value = parseFloat(newValue)
+    if (!name || isNaN(value) || value < 0) return
+    try {
+      await db.assets.add({
+        id: generateUUID(), name, type: newType, balance: value,
+        valuationHistory: [{ date: localDateKey(), value }],
+      })
+      await syncAccountToAsset(name, value)
+      setNewName(''); setNewValue(''); setNewType('bank'); setAdding(false)
+    } catch (err) {
+      console.error('Failed to add asset:', err)
+    }
   }
 
   // Delete a user-added asset (non-system only)
@@ -275,9 +297,33 @@ export function AssetsTracker() {
 
           {/* Assets Inventory List */}
           <div className="space-y-3">
-            <h3 className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider px-1">
-              Registered Assets
-            </h3>
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                Registered Assets
+              </h3>
+              <Button size="sm" onClick={() => setAdding(a => !a)}>
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Asset
+              </Button>
+            </div>
+
+            {adding && (
+              <div className="p-4 rounded-2xl bg-card border border-border/50 shadow-sm space-y-3">
+                <Input placeholder="Asset name (e.g., Apartment)" value={newName} onChange={(e) => setNewName(e.target.value)} className="h-9 text-xs rounded-xl" />
+                <Select value={newType} onChange={(e) => setNewType(e.target.value as Asset['type'])}>
+                  <option value="bank">Bank Account</option>
+                  <option value="cash">Cash</option>
+                  <option value="stock">Stock</option>
+                  <option value="crypto">Crypto</option>
+                  <option value="real_estate">Real Estate</option>
+                  <option value="gold">Gold</option>
+                </Select>
+                <Input type="number" step="0.01" placeholder="Current value" value={newValue} onChange={(e) => setNewValue(e.target.value)} className="h-9 text-xs rounded-xl" />
+                <div className="flex gap-2">
+                  <Button size="sm" className="flex-1" onClick={handleAddAsset} disabled={!newName.trim() || newValue === '' || isNaN(parseFloat(newValue))}>Save Asset</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+                </div>
+              </div>
+            )}
 
             {assets.length > 0 ? (
               assets.map((asset) => (
@@ -356,7 +402,7 @@ export function AssetsTracker() {
               <div className="text-center py-8 bg-secondary/20 rounded-3xl border border-dashed border-border/60">
                 <Shield className="h-8 w-8 text-muted-foreground/50 mx-auto mb-2" />
                 <p className="text-xs font-semibold text-muted-foreground">No assets added</p>
-                <p className="text-[10px] text-muted-foreground/80 mt-1">Tap the central + button to log a property.</p>
+                <p className="text-[10px] text-muted-foreground/80 mt-1">Tap Add Asset to log a property.</p>
               </div>
             )}
           </div>

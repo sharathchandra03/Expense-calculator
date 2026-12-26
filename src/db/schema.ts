@@ -136,6 +136,21 @@ export interface Bill {
   paidAt?: string;
   /** Recurring bill this occurrence was rolled from. */
   seriesId?: string;
+  /** First due date of a recurring bill; keeps month-end and leap-day schedules stable. */
+  anchorDate?: string;
+  /** Every recorded payment, newest last. Each one is a real ledger transaction. */
+  payments?: BillPayment[];
+}
+
+export interface BillPayment {
+  transactionId: string;
+  /** The due date this payment settled (YYYY-MM-DD). */
+  dueDate: string;
+  amount: number;
+  accountId: string;
+  /** Day the money was paid (YYYY-MM-DD). */
+  paidOn: string;
+  paidAt: string; // ISO timestamp
 }
 
 // Define goals structure

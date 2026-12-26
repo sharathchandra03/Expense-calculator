@@ -32,6 +32,8 @@ import { MonthSpendChart } from '@/components/modules/month-spend-chart'
 import { ProfileAvatar, SectionHeader, TransactionRow, formatTxDay, formatTxTime, useProfileIdentity } from '@/components/ui/fintech'
 import { carryForwardBefore, currentMonthPrefix, isConsumption, moneyFlow, summarizeCashBasis, summarizeCashFlow } from '@/services/LedgerAccountingService'
 import { getAppConfig } from '@/lib/app-config'
+import { billState, billStateLabel, billTotals } from '@/lib/bill-schedule'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 
 interface DashboardProps {
   onNavigateToTab: (tab: string) => void;
@@ -247,18 +249,13 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
   ]
 
   // Upcoming bills
+  // Same rules as the Bills screen: unpaid only, overdue first, due this month includes overdue.
+  const billToday = localDateKey()
   const upcomingBills = safeBills
     .filter(b => !b.isPaid)
-    .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     .slice(0, 2)
-
-  const totalBillsThisMonth = safeBills
-    .filter(b => {
-      const dueDate = new Date(b.dueDate)
-      const now = new Date()
-      return dueDate.getMonth() === now.getMonth() && dueDate.getFullYear() === now.getFullYear()
-    })
-    .reduce((sum, b) => sum + b.amount, 0)
+  const totalBillsThisMonth = billTotals(safeBills, billToday).dueThisMonthAmount
 
   // Primary Goal — highest-priority goal that isn't finished yet (falls back
   // to the first goal), with pacing so the card can show on-track status.
@@ -953,7 +950,7 @@ export function Dashboard({ onNavigateToTab, onQuickAdd }: DashboardProps) {
                             <div key={idx} className="flex items-center justify-between p-2.5 rounded-lg bg-secondary/50">
                               <div className="flex-1">
                                 <p className="text-xs font-semibold text-foreground">{bill.title}</p>
-                                <p className="text-[10px] text-muted-foreground">Due {new Date(bill.dueDate).toLocaleDateString()}</p>
+                                <p className={cn('text-[10px]', billState(bill, billToday).kind === 'overdue' ? 'font-semibold text-destructive' : 'text-muted-foreground')}>{billStateLabel(billState(bill, billToday))}</p>
                               </div>
                               <p className="text-sm font-bold text-foreground">{formatCurrency(bill.amount)}</p>
                             </div>

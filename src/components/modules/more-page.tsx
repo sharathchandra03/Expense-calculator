@@ -31,6 +31,8 @@ import { getAppConfig } from '@/lib/app-config'
 import { haptic } from '@/lib/haptics'
 import { RateAppSheet, openFeedbackForm } from '@/components/modules/rate-app-sheet'
 import { CurrencyReceiptIcon } from '@/components/ui/currency-icon'
+import { billTotals } from '@/lib/bill-schedule'
+import { localDateKey } from '@/lib/planned-payment-schedule'
 import { Amount } from '@/components/ui/amount'
 import {
   buildRows, summarize, periodContaining, todayISO, inRange, compactAmount,
@@ -131,7 +133,8 @@ function useMoreStats(): MoreStats | null {
     const totals = summarize(buildRows(monthTx))
 
     const unpaid = bills.filter(b => !b.isPaid)
-    const dueBillsAmount = unpaid.reduce((sum, b) => sum + (Number(b.amount) || 0), 0)
+    const billSum = billTotals(bills, localDateKey())
+    const dueBillsAmount = billSum.dueThisMonthAmount
 
     const upcoming = planned.filter(p => p.status === 'planned').length
     const activeBudgets = budgets.filter(b => b.isActive !== false)
@@ -159,7 +162,7 @@ function useMoreStats(): MoreStats | null {
     if (totals.count > 0) hints.ledger = `${plural(totals.count, 'entry', 'entries')} this month`
     if (planned.length > 0) hints.plannedpayments = upcoming ? `${upcoming} upcoming` : 'Nothing pending'
     if (budgets.length > 0) hints.budgets = budgetAlerts ? `${plural(budgetAlerts, 'alert')}` : `${activeBudgets.length} on track`
-    if (bills.length > 0) hints.bills = unpaid.length ? `${unpaid.length} unpaid · ${money(dueBillsAmount)}` : 'All paid'
+    if (bills.length > 0) hints.bills = billSum.overdueCount ? `${billSum.overdueCount} overdue` : unpaid.length ? `${unpaid.length} unpaid · ${money(billSum.unpaidAmount)}` : 'All paid'
     if (activeSubs.length > 0) hints.subscriptions = `${money(monthlySubs)}/month`
     if (goals.length > 0) hints.goals = activeGoals.length ? `${activeGoals.length} active` : 'All achieved'
     if (debts.length > 0) hints.debtplanner = activeDebts.length ? `${money(debtLeft)} left` : 'Debt-free'
@@ -176,7 +179,7 @@ function useMoreStats(): MoreStats | null {
       netWorth: nw.netWorth,
       monthSpent: totals.expense,
       monthCount: totals.count,
-      dueBills: unpaid.length,
+      dueBills: billSum.dueThisMonthCount,
       dueBillsAmount,
       health: { score: health.score, label: FinancialHealthService.getScoreLabel(health.score), hasData: health.hasData },
       hints,
@@ -426,21 +429,27 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         </motion.div>
         {/* ── 01 Money: one feature tile + compact light tiles ───── */}
         <MoreSection index="01" title="Money" caption="Everyday tools" count={MONEY_GRID.length}>
-          <div className="grid grid-cols-2 gap-2">
-            {MONEY_GRID.map((item, index) => index === 0 ? (
-              <FeatureTile
-                key={item.id}
-                item={item}
-                hint={stats?.hints[item.id] ?? item.hint}
-                figure={stats ? kpiMoney(stats.monthSpent) : undefined}
-                figureLabel="spent this month"
-                art="bars"
-                className="col-span-2"
-                onClick={() => openItem(item)}
-              />
-            ) : (
-              <CompactTile key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
-            ))}
+          <FeatureTile
+            item={MONEY_GRID[0]}
+            hint={stats?.hints[MONEY_GRID[0].id] ?? MONEY_GRID[0].hint}
+            figure={stats ? kpiMoney(stats.monthSpent) : undefined}
+            figureLabel="spent this month"
+            art="bars"
+            className="w-full"
+            onClick={() => openItem(MONEY_GRID[0])}
+          />
+          <div className="pf-tray mt-1 rounded-[24px] p-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {MONEY_GRID.slice(1).map((item, index, rest) => (
+                <CompactTile
+                  key={item.id}
+                  item={item}
+                  hint={stats?.hints[item.id]}
+                  wide={rest.length % 2 === 1 && index === rest.length - 1}
+                  onClick={() => openItem(item)}
+                />
+              ))}
+            </div>
           </div>
         </MoreSection>
         {/* ── 02 Views & insights: two dark feature tiles + a quick-view dock ── */}
@@ -790,7 +799,7 @@ function MoneySnapshot({ netWorth, monthSpent, monthCount, dueBills, dueBillsAmo
             <span className="min-w-0">
               <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Bills due</span>
               <span className={cn('block truncate text-[16px] font-bold leading-tight tabular-nums', dueBills ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')}>{kpiMoney(dueBillsAmount)}</span>
-              <span className="block truncate text-[10.5px] text-muted-foreground">{dueBills ? `${dueBills} unpaid` : 'All paid'}</span>
+              <span className="block truncate text-[10.5px] text-muted-foreground">{dueBills ? `${dueBills} due this month` : 'Nothing due'}</span>
             </span>
           </button>
         </div>
@@ -941,12 +950,15 @@ function FeatureTile({ item, hint, figure, figureLabel, art, compact, className,
   )
 }
 /** Light tile: lavender squircle with a fine violet line icon. */
-function CompactTile({ item, hint, onClick }: { item: GridItem; hint?: string; onClick: () => void }) {
+function CompactTile({ item, hint, onClick, wide }: { item: GridItem; hint?: string; onClick: () => void; wide?: boolean }) {
   const Icon = item.icon
   return (
     <button
       onClick={onClick}
-      className="pf-soft-tile group flex min-h-[58px] items-center gap-2.5 rounded-[18px] px-2.5 py-2 text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97]"
+      className={cn(
+        'pf-soft-tile group flex min-h-[58px] items-center gap-2.5 rounded-[18px] px-2.5 py-2 text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97]',
+        wide && 'col-span-2',
+      )}
     >
       <span className="pf-line-tile flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[12px]">
         <Icon className="h-[18px] w-[18px]" strokeWidth={1.7} />

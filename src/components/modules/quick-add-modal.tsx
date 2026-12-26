@@ -24,6 +24,7 @@ import { CategoryIcon } from '@/components/ui/category-icon'
 import { formatCurrency, cn, getCurrencySymbol } from '@/lib/utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import { DatePicker } from '@/components/ui/date-picker'
+import { useToast } from '@/components/ui/toast-notification'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { findMatchingRule, limitRules, loadRules } from '@/lib/automation-rules'
 import { ClockTimePicker } from '@/components/ui/clock-time-picker'
@@ -159,6 +160,7 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
   const [primary, setPrimary] = useState<PrimaryMode>('expense')
   const [step, setStep] = useState<'transaction' | 'select' | 'form' | 'planned'>('transaction')
   const [submitted, setSubmitted] = useState(false)
+  const { showToast } = useToast()
   const accounts = useLiveQuery(() => db.accounts.toArray()) || []
   const holdings = (useLiveQuery(() => db.investments.toArray()) || []).filter(h => h.status !== 'closed')
   // '' = new holding (expense) / not linked (income); otherwise a holding id.
@@ -451,13 +453,16 @@ export function QuickAddModal({ isOpen, onClose, onNavigateToTab, initialMode = 
 
   const onBillSubmit = async (data: any) => {
     try {
-      await db.bills.add({
-        id: generateUUID(), title: data.title, amount: data.amount, dueDate: data.dueDate,
-        category: data.category, isPaid: false, isRecurring: data.isRecurring,
-        recurrenceRule: data.isRecurring ? 'monthly' : undefined,
-      } as any)
+      const { BillService } = await import('@/services/BillService')
+      await BillService.create({
+        title: String(data.title ?? ''), amount: Number(data.amount), dueDate: data.dueDate,
+        category: data.category || 'Other', repeat: data.isRecurring ? 'monthly' : 'none',
+      })
       flashSaved()
-    } catch (err) { console.error('Error saving bill:', err) }
+    } catch (err) {
+      console.error('Error saving bill:', err)
+      showToast(err instanceof Error ? err.message : 'Could not save the bill', 'error')
+    }
   }
 
   const onGoalSubmit = async (data: any) => {
