@@ -100,29 +100,6 @@ const MANAGE_GRID: GridItem[] = [
   { id: 'backup', label: 'Backup', hint: 'Save your data', icon: DatabaseBackup, action: 'backup' },
 ]
 
-// Money & Manage cards — per-item gradient icon + soft corner glow.
-const MANAGE_STYLE: Record<string, { grad: string; glow: string; shadow: string }> = {
-  ledger: { grad: 'from-blue-400 to-indigo-600', glow: 'from-blue-500/15', shadow: 'shadow-blue-500/30' },
-  plannedpayments: { grad: 'from-purple-400 to-violet-600', glow: 'from-purple-500/15', shadow: 'shadow-purple-500/30' },
-  budgets: { grad: 'from-emerald-400 to-teal-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
-  rules: { grad: 'from-violet-400 to-indigo-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
-  categories: { grad: 'from-fuchsia-400 to-pink-600', glow: 'from-fuchsia-500/15', shadow: 'shadow-fuchsia-500/30' },
-  subscriptions: { grad: 'from-sky-400 to-cyan-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
-  bills: { grad: 'from-orange-400 to-amber-600', glow: 'from-orange-500/15', shadow: 'shadow-orange-500/30' },
-  goals: { grad: 'from-pink-400 to-rose-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
-  backup: { grad: 'from-violet-400 to-indigo-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
-  accounts: { grad: 'from-sky-400 to-blue-600', glow: 'from-sky-500/15', shadow: 'shadow-sky-500/30' },
-  connect: { grad: 'from-teal-400 to-emerald-600', glow: 'from-teal-500/15', shadow: 'shadow-teal-500/30' },
-  investments: { grad: 'from-emerald-400 to-green-600', glow: 'from-emerald-500/15', shadow: 'shadow-emerald-500/30' },
-  lending: { grad: 'from-rose-400 to-red-600', glow: 'from-rose-500/15', shadow: 'shadow-rose-500/30' },
-  assets: { grad: 'from-amber-400 to-orange-600', glow: 'from-amber-500/15', shadow: 'shadow-amber-500/30' },
-  splits: { grad: 'from-violet-400 to-purple-600', glow: 'from-violet-500/15', shadow: 'shadow-violet-500/30' },
-  sharedwallets: { grad: 'from-indigo-400 to-blue-700', glow: 'from-indigo-500/15', shadow: 'shadow-indigo-500/30' },
-  receipts: { grad: 'from-orange-400 to-rose-600', glow: 'from-orange-500/15', shadow: 'shadow-orange-500/30' },
-  debtplanner: { grad: 'from-red-400 to-rose-600', glow: 'from-pink-500/15', shadow: 'shadow-pink-500/30' },
-  csvimport: { grad: 'from-cyan-400 to-sky-600', glow: 'from-cyan-500/15', shadow: 'shadow-cyan-500/30' },
-}
-
 interface MoreStats {
   netWorth: number
   monthSpent: number
@@ -448,29 +425,29 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
         <motion.button
           variants={rise}
           onClick={() => onNavigateToTab('billing')}
-          className="flex min-h-[72px] w-full items-center gap-3 rounded-[20px] border border-primary/15 bg-card px-4 py-3.5 text-left shadow-card transition-colors hover:bg-accent active:scale-[0.99]"
+          className="pf-more-card flex min-h-[72px] w-full items-center gap-3 rounded-[20px] px-4 py-3.5 text-left transition-colors hover:bg-accent active:scale-[0.99]"
         >
-          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Crown className="h-5 w-5" strokeWidth={1.9} />
+          <span className="pf-jewel pf-jewel-gold flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl">
+            <Crown className="h-5 w-5" strokeWidth={2} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-semibold text-foreground">{isPlus ? 'Your Plus plan' : 'Get more with Plus'}</span>
+            <span className="block text-[14px] font-semibold text-foreground">{isPlus ? `Your ${summary.planName} plan` : 'Upgrade to Plus or Pro'}</span>
             <span className="mt-1 block max-w-[250px] text-[11.5px] leading-[1.45] text-muted-foreground">
-              {isPlus ? 'View your plan and renewal details.' : 'Get bank sync, advanced insights and richer exports.'}
+              {isPlus ? 'View your plan and renewal details.' : 'Deeper insights from ₹33 a month. Bank auto-import with Pro.'}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
         </motion.button>
 
-        <MoreSection title="Money">
+        <MoreSection title="Money" icon={Wallet} count={MONEY_GRID.length}>
           <div className="grid grid-cols-2 gap-2.5">
-            {MONEY_GRID.map((item) => (
-              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
+            {MONEY_GRID.map((item, index) => (
+              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} wide={MONEY_GRID.length % 2 === 1 && index === MONEY_GRID.length - 1} />
             ))}
           </div>
         </MoreSection>
 
-        <MoreSection title="Views & insights">
+        <MoreSection title="Views & insights" icon={Sparkles} count={VIEW_GRID.length}>
           <CellGrid cols={3}>
             {VIEW_GRID.map((item) => (
               <ViewCell key={item.id} item={item} onClick={() => openItem(item)} />
@@ -478,16 +455,16 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           </CellGrid>
         </MoreSection>
 
-        <MoreSection title="Manage">
+        <MoreSection title="Manage" icon={Landmark} count={MANAGE_GRID.length}>
           <div className="grid grid-cols-2 gap-2.5">
-            {MANAGE_GRID.map((item) => (
-              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} />
+            {MANAGE_GRID.map((item, index) => (
+              <ManageCard key={item.id} item={item} hint={stats?.hints[item.id]} onClick={() => openItem(item)} wide={MANAGE_GRID.length % 2 === 1 && index === MANAGE_GRID.length - 1} />
             ))}
           </div>
         </MoreSection>
 
-        <MoreSection title="Help & app">
-          <div className="overflow-hidden rounded-[20px] border border-border bg-card shadow-card">
+        <MoreSection title="Help & app" icon={HelpCircle}>
+          <div className="pf-more-card overflow-hidden rounded-[20px]">
             <ListRow icon={Megaphone} label="Invite a friend" onClick={handleInvite} />
             <ListRow icon={Star} label="Rate app" onClick={() => setRateOpen(true)} />
             <ListRow icon={Mail} label="Contact us" onClick={() => onNavigateToTab('contact')} />
@@ -686,10 +663,21 @@ function EditProfileSheet({
 }
 
 /* ── Reusable pieces ─────────────────────────────────────────────── */
-function MoreSection({ title, children }: { title: string; children: React.ReactNode }) {
+function MoreSection({ title, icon: Icon, count, children }: { title: string; icon: React.ElementType; count?: number; children: React.ReactNode }) {
   return (
-    <motion.section variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }} className="space-y-2.5">
-      <h2 className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{title}</h2>
+    <motion.section variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }} className="space-y-3">
+      <div className="flex items-center gap-2.5 px-0.5">
+        <h2 className="pf-section-pill flex items-center gap-2 rounded-full py-1 pl-1 pr-3">
+          <span className="pf-jewel flex h-6 w-6 items-center justify-center rounded-full">
+            <Icon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+          </span>
+          <span className="text-[12.5px] font-bold tracking-tight text-foreground">{title}</span>
+        </h2>
+        <span aria-hidden="true" className="pf-section-rule h-px flex-1" />
+        {typeof count === 'number' && (
+          <span className="text-[10.5px] font-semibold tabular-nums text-muted-foreground">{count}</span>
+        )}
+      </div>
       {children}
     </motion.section>
   )
@@ -698,19 +686,20 @@ function MoreSection({ title, children }: { title: string; children: React.React
 /** One bordered card; 1px gaps over the border colour draw hairline dividers between cells. */
 function CellGrid({ cols, children }: { cols: 2 | 3; children: React.ReactNode }) {
   return (
-    <div
-      className={cn(
-        'grid gap-px overflow-hidden rounded-[20px] border border-border bg-border shadow-card',
-        cols === 2 ? 'grid-cols-2' : 'grid-cols-3'
-      )}
-    >
-      {children}
-      {/* Odd trailing cell: fill the gap so the divider grid stays clean */}
-      {React.Children.count(children) % cols !== 0 && <div className="bg-card" />}
+    <div className="pf-more-card overflow-hidden rounded-[20px]">
+      <div
+        className={cn(
+          'grid gap-px bg-[color-mix(in_srgb,var(--primary)_10%,var(--border))]',
+          cols === 2 ? 'grid-cols-2' : 'grid-cols-3'
+        )}
+      >
+        {children}
+        {/* Odd trailing cell: fill the gap so the divider grid stays clean */}
+        {React.Children.count(children) % cols !== 0 && <div className="bg-card" />}
+      </div>
     </div>
   )
 }
-
 const kpiMoney = (n: number) => `${n < 0 ? '-' : ''}${getCurrencySymbol()}${compactAmount(n)}`
 function KpiTile({ label, value, caption, onClick, warn, negative }: {
   label: string; value: string; caption: string; onClick: () => void; warn?: boolean; negative?: boolean
@@ -740,27 +729,26 @@ function IconTile({
       className={cn(
         'flex flex-shrink-0 items-center justify-center rounded-xl',
         size === 'lg' ? 'h-11 w-11' : 'h-10 w-10',
-        tone === 'pro'
-          ? 'bg-amber-400/15 text-amber-500 ring-1 ring-inset ring-amber-400/25 dark:text-amber-300'
-          : 'bg-primary/10 text-primary'
+        tone === 'pro' ? 'pf-jewel pf-jewel-gold' : 'pf-jewel'
       )}
     >
-      <Icon className="h-[19px] w-[19px]" strokeWidth={1.8} />
+      <Icon className="h-[19px] w-[19px]" strokeWidth={2} />
     </span>
   )
 }
 
 
-function ManageCard({ item, hint, onClick }: { item: GridItem; hint?: string; onClick: () => void }) {
-  const st = MANAGE_STYLE[item.id]
+function ManageCard({ item, hint, onClick, wide }: { item: GridItem; hint?: string; onClick: () => void; wide?: boolean }) {
   const Icon = item.icon
   return (
     <button
       onClick={onClick}
-      className="group relative flex min-h-[60px] items-center gap-2.5 overflow-hidden rounded-2xl border border-border bg-card px-2.5 py-2 text-left shadow-card transition-transform duration-200 active:scale-[0.97]"
+      className={cn(
+        'pf-more-card group relative flex min-h-[60px] items-center gap-2.5 overflow-hidden rounded-2xl px-2.5 py-2 text-left transition-transform duration-200 active:scale-[0.97]',
+        wide && 'col-span-2',
+      )}
     >
-      <span className={cn('pointer-events-none absolute -right-6 -top-6 h-16 w-16 rounded-full bg-gradient-to-br to-transparent blur-xl', st.glow)} />
-      <span className={cn('relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-md ring-1 ring-inset ring-white/25', st.grad, st.shadow)}>
+      <span className="pf-jewel relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl">
         <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
       </span>
       <span className="relative block min-w-0 flex-1">
@@ -779,7 +767,7 @@ function ViewCell({ item, onClick }: { item: GridItem; onClick: () => void }) {
       onClick={onClick}
       className="flex flex-col items-center justify-center gap-2.5 bg-card py-5 transition-colors hover:bg-accent active:bg-accent/70"
     >
-      <IconTile icon={item.icon} />
+      <IconTile icon={item.icon} size="lg" />
       <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
         {item.label}
         {item.feature && <PlanLock feature={item.feature} />}
@@ -799,7 +787,9 @@ function ListRow({
         !last && 'border-b border-border/70'
       )}
     >
-      <Icon className="h-[19px] w-[19px] flex-shrink-0 text-primary" strokeWidth={1.8} />
+      <span className="pf-jewel flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+        <Icon className="h-4 w-4" strokeWidth={2} />
+      </span>
       <span className="flex-1 text-[14px] font-medium text-foreground">{label}</span>
       <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground/70" />
     </button>

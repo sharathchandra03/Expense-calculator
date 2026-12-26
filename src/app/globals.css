@@ -365,3 +365,44 @@ button, a, [role="button"] { transition: transform .14s ease, opacity .2s ease, 
   .pf-cta::after { animation: none; opacity: 0; }
   .pf-cta-icon { transition: none; }
 }
+
+/* ---- More page: one premium "jewel" icon tile and section pills. ---- */
+.pf-jewel {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(145deg, #8b7dff 0%, #6d5efc 42%, #3b2fb0 100%);
+  box-shadow:
+    0 6px 14px -6px rgba(76, 63, 214, 0.65),
+    inset 0 0 0 1px rgba(246, 216, 137, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.pf-jewel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 52% 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,0.32), rgba(255,255,255,0));
+  pointer-events: none;
+}
+.pf-jewel > svg { position: relative; filter: drop-shadow(0 1px 1px rgba(30, 20, 90, 0.35)); }
+.pf-jewel-gold {
+  color: #2a1f6b;
+  background: linear-gradient(145deg, #fbe7a6 0%, #f6d889 45%, #d9a94a 100%);
+  box-shadow: 0 6px 14px -6px rgba(217, 169, 74, 0.7), inset 0 1px 0 rgba(255,255,255,0.6);
+}
+.pf-more-card {
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(140deg, color-mix(in srgb, var(--primary) 28%, transparent), color-mix(in srgb, var(--primary) 6%, transparent) 55%, rgba(246, 216, 137, 0.45)) border-box;
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px rgba(36, 26, 82, 0.05), 0 10px 24px -18px rgba(76, 63, 214, 0.45);
+}
+.pf-section-pill {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 14%, var(--card)), var(--card));
+  border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
+  box-shadow: 0 4px 12px -8px rgba(76, 63, 214, 0.55), inset 0 1px 0 rgba(255,255,255,0.6);
+}
+.pf-section-rule {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 28%, transparent), rgba(246, 216, 137, 0.35) 45%, transparent);
+}
