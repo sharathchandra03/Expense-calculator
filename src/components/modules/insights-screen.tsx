@@ -53,7 +53,7 @@ export function InsightsScreen({ onNavigateToTab }: { onNavigateToTab: (tab: str
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background pb-8">
       {/* Header */}
-      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-6 pt-6 text-white">
         <HeroStars />
         <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl" />
         <div className="relative flex items-center gap-3">

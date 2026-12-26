@@ -33,7 +33,7 @@ export function ScreenHero({
   onBack?: () => void
 }) {
   return (
-    <header className={cn('hero-gradient isolate relative -mx-5 -mt-6 overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white', className)}>
+    <header className={cn('hero-gradient isolate relative -mx-5 -mt-6 overflow-hidden px-5 pb-5 pt-6 text-white', className)}>
       <HeroStars />
       <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
       <div className="relative flex items-start justify-between gap-3">

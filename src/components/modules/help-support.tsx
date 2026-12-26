@@ -154,7 +154,7 @@ export function HelpSupport({ onNavigateToTab }: { onNavigateToTab?: (tab: strin
 /** Full-bleed purple header used by every view of this screen. */
 function Hero({ title, subtitle, onBack, children }: { title: string; subtitle: string; onBack?: () => void; children?: React.ReactNode }) {
   return (
-    <header className="hero-gradient relative isolate -mx-5 -mt-6 overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white">
+    <header className="hero-gradient relative isolate -mx-5 -mt-6 overflow-hidden px-5 pb-6 pt-6 text-white">
       <HeroStars />
       <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
       <div className="relative flex items-center gap-3">

@@ -208,7 +208,7 @@ export function TransactionsLedger({ onNavigateToTab, onQuickAdd }: {
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background pb-6">
       {/* ── Header ─────────────────────────────────────────────── */}
-      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-5 pt-6 text-white">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-5 pt-6 text-white">
         <HeroStars />
         <div className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
 

@@ -403,7 +403,7 @@ function HealthHero({
   const updatedAt = new Date(health.lastCalculated).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
   return (
-    <header className="hero-gradient isolate relative overflow-hidden rounded-b-[34px] px-5 pb-7 pt-6 text-white shadow-elevated">
+    <header className="hero-gradient isolate relative overflow-hidden px-5 pb-7 pt-6 text-white shadow-elevated">
       <HeroStars />
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.14]"

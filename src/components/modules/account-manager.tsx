@@ -161,7 +161,7 @@ export function AccountManager() {
   return (
     <div className="-mx-5 -mt-6 min-h-full bg-background">
       {/* ── Hero ───────────────────────────────────────────────────── */}
-      <header className="hero-gradient isolate relative overflow-hidden rounded-b-[28px] px-5 pb-6 pt-6 text-white shadow-[0_18px_40px_-18px_rgba(79,63,214,0.55)]">
+      <header className="hero-gradient isolate relative overflow-hidden px-5 pb-6 pt-6 text-white shadow-[0_18px_40px_-18px_rgba(79,63,214,0.55)]">
         <HeroStars />
         <div className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-white/12 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 -left-10 h-48 w-48 rounded-full bg-[#b9a8ff]/25 blur-3xl" />
