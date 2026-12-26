@@ -461,8 +461,19 @@ export function Billing({ onNavigateToTab }: BillingProps) {
       )}
 
       {(isOperator || summary.isAdmin) && onNavigateToTab && (
-        <button type="button" onClick={() => onNavigateToTab('billingadmin')} className="min-h-11 w-full rounded-2xl border border-border text-[12px] font-semibold text-muted-foreground">
-          Open billing administration
+        <button
+          type="button"
+          onClick={() => onNavigateToTab('billingadmin')}
+          className="pf-cta pf-cta-pro flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-4 text-left"
+        >
+          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-[#f6d889]/50">
+            <ShieldCheck className="pf-cta-icon h-5 w-5 text-[#f6d889]" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold">Open billing administration</span>
+            <span className="block text-[11px] font-medium text-white/75">Give access, manage plans and overrides</span>
+          </span>
+          <ArrowUpRight className="pf-cta-icon h-5 w-5 flex-shrink-0 opacity-90" aria-hidden="true" />
         </button>
       )}
 
