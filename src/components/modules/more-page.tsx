@@ -2,7 +2,7 @@
 
 import { HeroStars } from '@/components/ui/hero-stars'
 import React, { useEffect, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Clock, Wallet, Tag, RefreshCw, Crown, ChevronRight,
   Settings as SettingsIcon, PieChart,
@@ -400,45 +400,22 @@ export function MorePage({ onNavigateToTab, onBackupClick, backupVersion }: More
           <KpiTile label="This month" value={kpiMoney(stats?.monthSpent ?? 0)} caption="Spent" onClick={() => onNavigateToTab('ledger')} />
           <KpiTile label="Bills due" value={kpiMoney(stats?.dueBillsAmount ?? 0)} caption={stats ? (stats.dueBills ? `${stats.dueBills} unpaid` : 'All paid') : ' '} warn={!!stats?.dueBills} onClick={() => onNavigateToTab('bills')} />
         </motion.div>
-        {/* ── Financial health ─────────────────────────────────────── */}
-        <motion.button
-          variants={rise}
-          onClick={() => onNavigateToTab('health')}
-          className="flex w-full items-center gap-4 overflow-hidden rounded-[20px] bg-gradient-to-br from-[#1d1745] to-[#0f0c26] p-4 text-left shadow-elevated ring-1 ring-white/10 active:scale-[0.99] transition-transform"
-        >
-          <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-amber-300/15 ring-1 ring-amber-300/30">
-            {stats?.health.hasData ? (
-              <span className="text-[16px] font-bold tabular-nums text-amber-300">{stats.health.score}</span>
-            ) : (
-              <Crown className="h-5 w-5 text-amber-300" strokeWidth={1.8} />
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-semibold text-white">Financial health</span>
-            <span className="mt-0.5 block text-[12px] leading-snug text-white/60">
-              {stats?.health.hasData ? `${stats.health.label} · score out of 100` : 'Add a few transactions to get your score'}
-            </span>
-          </span>
-          <ChevronRight className="h-5 w-5 flex-shrink-0 text-white/50" />
-        </motion.button>
-
-        <motion.button
-          variants={rise}
-          onClick={() => onNavigateToTab('billing')}
-          className="pf-more-card flex min-h-[72px] w-full items-center gap-3 rounded-[20px] px-4 py-3.5 text-left transition-colors hover:bg-accent active:scale-[0.99]"
-        >
-          <span className="pf-jewel pf-jewel-gold flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl">
-            <Crown className="h-5 w-5" strokeWidth={2} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-semibold text-foreground">{isPlus ? `Your ${summary.planName} plan` : 'Upgrade to Plus or Pro'}</span>
-            <span className="mt-1 block max-w-[250px] text-[11.5px] leading-[1.45] text-muted-foreground">
-              {isPlus ? 'View your plan and renewal details.' : 'Deeper insights from ₹33 a month. Bank auto-import with Pro.'}
-            </span>
-          </span>
-          <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-        </motion.button>
-
+        {/* ── Financial health + plan: two small hero boxes side by side ── */}
+        <motion.div variants={rise} className="grid grid-cols-2 gap-2.5">
+          <HealthBox
+            score={stats?.health.hasData ? stats.health.score : null}
+            label={stats?.health.hasData ? stats.health.label : 'Add a few entries'}
+            onClick={() => onNavigateToTab('health')}
+          />
+          <PlanBox
+            paid={isPlus}
+            planName={summary.planName}
+            caption={isPlus
+              ? (summary.subscription?.provider === 'manual' && !summary.subscription.currentPeriodEndsAt ? 'Never expires' : 'Plan & renewal')
+              : 'Plus from ₹33/mo'}
+            onClick={() => onNavigateToTab('billing')}
+          />
+        </motion.div>
         {/* ── 01 Money: one feature tile + compact light tiles ───── */}
         <MoreSection index="01" title="Money" caption="Everyday tools" count={MONEY_GRID.length}>
           <div className="grid grid-cols-2 gap-2">
@@ -741,6 +718,77 @@ function KpiTile({ label, value, caption, onClick, warn, negative }: {
       <span className="block w-full truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
       <span className={cn('mt-1 block w-full truncate text-[19px] font-extrabold leading-none tabular-nums', warn ? 'text-amber-600 dark:text-amber-400' : negative ? 'text-negative' : 'text-foreground')}>{value}</span>
       <span className="mt-1.5 block w-full truncate text-[11px] text-muted-foreground">{caption}</span>
+    </button>
+  )
+}
+/** Financial health: emerald box with a score ring that fills once when it appears. */
+function HealthBox({ score, label, onClick }: { score: number | null; label: string; onClick: () => void }) {
+  const reduce = useReducedMotion()
+  const r = 19
+  const c = 2 * Math.PI * r
+  const pct = score === null ? 0 : Math.max(0, Math.min(100, score)) / 100
+  return (
+    <button
+      onClick={onClick}
+      aria-label={score === null ? 'Financial health, no score yet' : `Financial health ${score} out of 100, ${label}`}
+      className="pf-health-box group relative flex min-h-[112px] flex-col justify-between overflow-hidden rounded-[22px] p-3.5 text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97]"
+    >
+      <span className="pf-box-shine" aria-hidden="true" />
+      <span className="relative flex items-start justify-between">
+        <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-emerald-100/80">Health</span>
+        <span className="relative h-12 w-12">
+          <svg viewBox="0 0 48 48" className="h-12 w-12 -rotate-90" aria-hidden="true">
+            <circle cx="24" cy="24" r={r} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="5" />
+            <motion.circle
+              cx="24" cy="24" r={r} fill="none" stroke="url(#pf-health-grad)" strokeWidth="5" strokeLinecap="round"
+              strokeDasharray={c}
+              initial={{ strokeDashoffset: c }}
+              animate={{ strokeDashoffset: c * (1 - pct) }}
+              transition={{ duration: reduce ? 0 : 1.2, ease: [0.32, 0.72, 0, 1], delay: reduce ? 0 : 0.25 }}
+            />
+            <defs>
+              <linearGradient id="pf-health-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#a7f3d0" />
+                <stop offset="100%" stopColor="#facc15" />
+              </linearGradient>
+            </defs>
+          </svg>
+          <span className="absolute inset-0 flex items-center justify-center text-[13px] font-bold tabular-nums text-white">
+            {score ?? '–'}
+          </span>
+        </span>
+      </span>
+      <span className="relative">
+        <span className="block text-[14px] font-semibold tracking-[-0.01em] text-white">Financial health</span>
+        <span className="mt-0.5 flex items-center gap-1 text-[11px] text-emerald-100/75">
+          <span className="truncate">{label}</span>
+          <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 transition-transform duration-300 group-hover:translate-x-0.5" />
+        </span>
+      </span>
+    </button>
+  )
+}
+/** Plan: champagne-gold box with a slow shine and a crown that tilts now and then. */
+function PlanBox({ paid, planName, caption, onClick }: { paid: boolean; planName: string; caption: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="pf-plan-box group relative flex min-h-[112px] flex-col justify-between overflow-hidden rounded-[22px] p-3.5 text-left transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.97]"
+    >
+      <span className="pf-plan-shine" aria-hidden="true" />
+      <span className="relative flex items-start justify-between">
+        <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#6b4a12]/80">{paid ? 'Your plan' : 'Upgrade'}</span>
+        <span className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-[#2a1f6b] text-[#f6d889] shadow-[0_8px_18px_-8px_rgba(42,31,107,0.8)]">
+          <Crown className="pf-crown-tilt h-[20px] w-[20px]" strokeWidth={1.8} />
+        </span>
+      </span>
+      <span className="relative">
+        <span className="block text-[14px] font-bold tracking-[-0.01em] text-[#2a1f12]">{paid ? planName : 'Plus or Pro'}</span>
+        <span className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#6b4a12]">
+          <span className="truncate">{caption}</span>
+          <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 transition-transform duration-300 group-hover:translate-x-0.5" />
+        </span>
+      </span>
     </button>
   )
 }
