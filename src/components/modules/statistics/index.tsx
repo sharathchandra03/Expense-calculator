@@ -6,7 +6,7 @@ import { motion } from 'framer-motion'
 import { Download } from 'lucide-react'
 import { db, type Account, type Transaction } from '@/db/schema'
 import { cn } from '@/lib/utils'
-import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
+import { CalendarRangePicker } from '@/components/ui/calendar-range-picker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { BackButton } from '@/components/ui/back-button'
 import { ExportSheet } from '@/components/modules/export-sheet'
@@ -137,29 +137,17 @@ export function Statistics() {
         </div>
       )}
 
-      <CalendarDatePicker
-        key={`s-${customStart}`}
-        open={picker === 'start'}
-        value={customStart}
-        onConfirm={date => {
-          setCustomStart(date)
-          if (date > customEnd) setCustomEnd(date)
+      <CalendarRangePicker
+        open={picker !== null}
+        start={customStart}
+        end={customEnd}
+        onConfirm={(start, end) => {
+          setCustomStart(start)
+          setCustomEnd(end)
           setPicker(null)
         }}
         onCancel={() => setPicker(null)}
       />
-      <CalendarDatePicker
-        key={`e-${customEnd}`}
-        open={picker === 'end'}
-        value={customEnd}
-        onConfirm={date => {
-          setCustomEnd(date)
-          if (date < customStart) setCustomStart(date)
-          setPicker(null)
-        }}
-        onCancel={() => setPicker(null)}
-      />
-
       {/* ===== Section tabs ===== */}
       <div role="tablist" aria-label="Statistics sections" className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto border-b border-border/50 px-1">
         {TABS.map(t => {

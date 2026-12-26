@@ -10,6 +10,7 @@ import { goBack } from '@/lib/navigation'
 import { getCategoryConfig } from '@/lib/category-icons'
 import type { TabType } from '@/components/layout/bottom-nav'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { CalendarRangePicker } from '@/components/ui/calendar-range-picker'
 import { summarizeCashFlow } from '@/services/LedgerAccountingService'
 
 interface CustomViewProps {
@@ -453,6 +454,7 @@ function RangePicker({
   const [mode, setMode] = useState<RangeMode>(filters.rangeMode)
   const [from, setFrom] = useState(filters.from || defaultFrom)
   const [to, setTo] = useState(filters.to || defaultTo)
+  const [calendarOpen, setCalendarOpen] = useState(false)
 
   const done = () => {
     setFilters(prev => ({
@@ -512,35 +514,34 @@ function RangePicker({
 
         {/* Range inputs */}
         {mode === 'range' ? (
-          <div className="mt-5 rounded-2xl border border-border/60 p-4 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-[14px] text-muted-foreground">From</label>
-              <input
-                type="date"
-                value={from}
-                max={to}
-                onChange={(e) => setFrom(e.target.value)}
-                className="rounded-lg bg-secondary border border-border/60 px-3 py-2 text-[14px] font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-              />
-            </div>
-            <div className="h-px w-full bg-border/50" />
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-[14px] text-muted-foreground">To</label>
-              <input
-                type="date"
-                value={to}
-                min={from}
-                onChange={(e) => setTo(e.target.value)}
-                className="rounded-lg bg-secondary border border-border/60 px-3 py-2 text-[14px] font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-              />
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setCalendarOpen(true)}
+            className="mt-5 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-border/60 p-4 text-left transition-colors hover:bg-secondary/40"
+          >
+            <span className="min-w-0">
+              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">From</span>
+              <span className="block truncate text-[14px] font-semibold text-foreground">{formatRangeLabel(from)}</span>
+            </span>
+            <span className="text-[13px] font-bold text-muted-foreground">→</span>
+            <span className="min-w-0">
+              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">To</span>
+              <span className="block truncate text-[14px] font-semibold text-foreground">{formatRangeLabel(to)}</span>
+            </span>
+          </button>
         ) : (
           <p className="mt-5 rounded-2xl border border-border/60 p-4 text-center text-[13px] text-muted-foreground">
             Showing transactions from all time.
           </p>
         )}
       </motion.div>
+      <CalendarRangePicker
+        open={calendarOpen}
+        start={from}
+        end={to}
+        onConfirm={(s, e) => { setFrom(s); setTo(e); setCalendarOpen(false) }}
+        onCancel={() => setCalendarOpen(false)}
+      />
     </>
   )
 }

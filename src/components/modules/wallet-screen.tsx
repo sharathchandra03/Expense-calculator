@@ -1,7 +1,7 @@
 'use client'
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
+import { CalendarRangePicker } from '@/components/ui/calendar-range-picker'
 import React, { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { motion, AnimatePresence, useReducedMotion, useMotionValue, useTransform } from 'framer-motion'
@@ -549,27 +549,17 @@ export function WalletScreen({ onNavigateToTab, onQuickAdd, onSearch }: WalletSc
 
         </motion.section>
 
-        <CalendarDatePicker
-          open={customPicker === 'start'}
-          value={customRange.start}
-          onConfirm={(date) => {
-            const nextDate = date > todayKey ? todayKey : date
-            setCustomRange(range => ({ start: nextDate, end: nextDate > range.end ? nextDate : range.end }))
-            setCustomPicker('end')
-          }}
-          onCancel={() => setCustomPicker(null)}
-        />
-        <CalendarDatePicker
-          open={customPicker === 'end'}
-          value={customRange.end}
-          onConfirm={(date) => {
-            const nextDate = date > todayKey ? todayKey : date
-            setCustomRange(range => ({ start: nextDate < range.start ? nextDate : range.start, end: nextDate }))
+        <CalendarRangePicker
+          open={customPicker !== null}
+          start={customRange.start}
+          end={customRange.end}
+          max={todayKey}
+          onConfirm={(start, end) => {
+            setCustomRange({ start, end })
             setCustomPicker(null)
           }}
           onCancel={() => setCustomPicker(null)}
         />
-
         <div className="flex items-end justify-between gap-3 pt-1">
           <h2 className="text-[25px] font-bold tracking-tight text-foreground">Accounts</h2>
           <p className={cn(

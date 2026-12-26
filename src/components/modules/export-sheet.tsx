@@ -7,7 +7,7 @@ import { CalendarDays, Check, Download, FileSpreadsheet, FileText, Loader2, X } 
 import type { Account, Transaction } from '@/db/schema'
 import { cn, formatCurrency } from '@/lib/utils'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { CalendarDatePicker } from '@/components/ui/calendar-date-picker'
+import { CalendarRangePicker } from '@/components/ui/calendar-range-picker'
 import { useToast } from '@/components/ui/toast-notification'
 import { useSubscription } from '@/providers/SubscriptionProvider'
 import { PlanLock } from '@/components/billing/feature-gate'
@@ -403,22 +403,16 @@ export function ExportSheet({ open, onClose, transactions, accounts, currentRang
         )}
       </AnimatePresence>
 
-      <CalendarDatePicker
-        key={`${picker}-${start}-${end}`}
+      <CalendarRangePicker
         open={picker !== null}
-        value={picker === 'end' ? end : start}
+        start={start}
+        end={end}
         onCancel={() => setPicker(null)}
-        onConfirm={d => {
+        onConfirm={(s, e) => {
           setPreset('custom')
-          if (picker === 'start') {
-            setStart(d)
-            if (d > end) setEnd(d)
-            setPicker('end')
-          } else {
-            setEnd(d)
-            if (d < start) setStart(d)
-            setPicker(null)
-          }
+          setStart(s)
+          setEnd(e)
+          setPicker(null)
         }}
       />
     </>
