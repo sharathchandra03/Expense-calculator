@@ -9,10 +9,15 @@
 //   RESEND_FROM           - verified sender, e.g. "PennyFlow <support@yourdomain.com>"
 //   SUPPORT_NOTIFY_EMAIL  - where to deliver notifications (your inbox)
 //   NOTIFY_SHARED_SECRET  - shared secret; the trigger sends it as a header
+// Optional, preferred when set (send from your own Gmail):
+//   GMAIL_USER            - e.g. you@gmail.com
+//   GMAIL_APP_PASSWORD    - a Google App password (needs 2-Step Verification)
+//   SUPPORT_FROM_NAME     - display name, default "PennyFlow Support"
 //
 // Deploy: supabase functions deploy notify-support-ticket --no-verify-jwt
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { SMTPClient } from 'https://deno.land/x/denomailer@1.6.0/mod.ts'
 
 interface TicketAttachment {
   name: string
@@ -50,6 +55,42 @@ const NOTIFY_SHARED_SECRET = Deno.env.get('NOTIFY_SHARED_SECRET') ?? ''
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const SUPPORT_BUCKET = 'support-attachments'
+// Optional: send through your own Gmail (App password) so mail comes from and
+// returns to that inbox. When set, Gmail is used instead of Resend.
+const GMAIL_USER = Deno.env.get('GMAIL_USER') ?? ''
+const GMAIL_APP_PASSWORD = (Deno.env.get('GMAIL_APP_PASSWORD') ?? '').replace(/\s+/g, '')
+const FROM_NAME = Deno.env.get('SUPPORT_FROM_NAME') ?? 'PennyFlow Support'
+
+/** One sender for both email kinds. Gmail when configured, otherwise Resend. */
+async function sendMail(m: { to: string; subject: string; html: string; replyTo?: string }): Promise<{ ok: boolean; error?: string }> {
+  if (GMAIL_USER && GMAIL_APP_PASSWORD) {
+    const client = new SMTPClient({
+      connection: { hostname: 'smtp.gmail.com', port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_APP_PASSWORD } },
+    })
+    try {
+      await client.send({
+        from: `${FROM_NAME} <${GMAIL_USER}>`,
+        to: m.to,
+        replyTo: m.replyTo,
+        subject: m.subject,
+        html: m.html,
+        content: 'auto',
+      })
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : 'SMTP send failed' }
+    } finally {
+      try { await client.close() } catch { /* already closed */ }
+    }
+  }
+  if (!RESEND_API_KEY) return { ok: false, error: 'No email provider configured' }
+  const resp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: RESEND_FROM, to: [m.to], reply_to: m.replyTo, subject: m.subject, html: m.html }),
+  })
+  return resp.ok ? { ok: true } : { ok: false, error: await resp.text() }
+}
 
 function esc(s: unknown): string {
   return String(s ?? '')
@@ -124,7 +165,7 @@ Deno.serve(async (req) => {
     return new Response('Payload too large', { status: 413 })
   }
 
-  if (!RESEND_API_KEY || !SUPPORT_NOTIFY_EMAIL) {
+  if ((!RESEND_API_KEY && !(GMAIL_USER && GMAIL_APP_PASSWORD)) || !SUPPORT_NOTIFY_EMAIL) {
     return new Response('Email not configured', { status: 500 })
   }
 
@@ -189,25 +230,13 @@ Deno.serve(async (req) => {
     </div>
   </div>`
 
-  const resp = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: RESEND_FROM,
-      to: [SUPPORT_NOTIFY_EMAIL],
-      reply_to: ticket.user_email || undefined,
-      subject: `[PennyFlow ${ticket.category}] ${ticket.subject} (${ticket.id})`,
-      html,
-    }),
+  const sent = await sendMail({
+    to: SUPPORT_NOTIFY_EMAIL,
+    replyTo: ticket.user_email || undefined,
+    subject: `[PennyFlow ${ticket.category}] ${ticket.subject} (${ticket.id})`,
+    html,
   })
-
-  if (!resp.ok) {
-    const text = await resp.text()
-    return new Response(`Email send failed: ${text}`, { status: 502 })
-  }
+  if (!sent.ok) return new Response(`Email send failed: ${sent.error}`, { status: 502 })
 
   return new Response(JSON.stringify({ ok: true }), {
     headers: { 'Content-Type': 'application/json' },
@@ -241,17 +270,7 @@ async function sendReplyEmail(payload: Record<string, unknown>): Promise<Respons
       <p style="margin:18px 0 0;font-size:12px;color:#6b7280">You can also read this in PennyFlow under More → Help &amp; app → Feedback → My reports.</p>
     </div>
   </div>`
-  const resp = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: RESEND_FROM,
-      to: [to],
-      reply_to: SUPPORT_NOTIFY_EMAIL || undefined,
-      subject: `Re: ${t.subject} (${t.id})`,
-      html,
-    }),
-  })
-  if (!resp.ok) return new Response(`Email send failed: ${await resp.text()}`, { status: 502 })
+  const sent = await sendMail({ to, replyTo: GMAIL_USER || SUPPORT_NOTIFY_EMAIL || undefined, subject: `Re: ${t.subject} (${t.id})`, html })
+  if (!sent.ok) return new Response(`Email send failed: ${sent.error}`, { status: 502 })
   return new Response(JSON.stringify({ ok: true, type: 'reply' }), { headers: { 'Content-Type': 'application/json' } })
 }
